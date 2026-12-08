@@ -1,12 +1,12 @@
 /**
- * Project-Centric Google Spreadsheet CMS Initializer & Dashboard Sync.
+ * Project-Centric Google Spreadsheet CMS Initializer, Dashboard Sync & Table Styler.
  *
  * - DASHBOARD: Displays summary metrics + clickable list of all Website Projects.
- *   Clicking a project link jumps straight to that project's dedicated all-in-one sheet tab.
  * - WEBSITES: Directory of all target websites (Next.js, Static HTML/CSS/JS, Astro...)
  *   supporting both GitHub Repository and Bunny Storage publishing destinations.
  * - SITE: <websiteId>: All-in-one project sheet combining INBOX, REWRITE, EDITOR, SEO,
- *   MEDIA (JSON + Images), VALIDATION, and PUBLISH in one tab, with Row 1 quick-jump links.
+ *   MEDIA (JSON + Images), VALIDATION, and PUBLISH in one tab, with Row 1 quick-jump links,
+ *   section divider borders, full header wrapping, zebra striping, and status badges.
  * - PUBLISH LOG: Global immutable audit log of all GitHub commits & Bunny Storage uploads.
  */
 
@@ -30,6 +30,10 @@ const WEBSITES_HEADERS = [
   'Publishing Status'
 ];
 
+const WEBSITES_COL_WIDTHS = [
+  150, 175, 220, 105, 115, 210, 95, 175, 110, 145, 155, 165, 230, 230, 185, 220, 130
+];
+
 const PUBLISH_LOG_HEADERS = [
   'Timestamp',
   'Article ID',
@@ -41,6 +45,10 @@ const PUBLISH_LOG_HEADERS = [
   'Publication Time',
   'Deployment / CDN Result',
   'Error Details'
+];
+
+const PUBLISH_LOG_COL_WIDTHS = [
+  175, 155, 155, 110, 220, 230, 230, 175, 200, 260
 ];
 
 /**
@@ -106,6 +114,19 @@ const PROJECT_HEADERS = [
   'Deployment / CDN Status',
   'Last Preview URL',
   'Notes'
+];
+
+const PROJECT_COL_WIDTHS = [
+  // INBOX & REWRITE (11)
+  155, 230, 145, 115, 165, 135, 125, 220, 105, 220, 220,
+  // EDITOR (10)
+  260, 210, 260, 230, 130, 175, 135, 210, 130, 165,
+  // SEO (10)
+  240, 270, 175, 185, 210, 185, 200, 200, 130, 185,
+  // MEDIA (11)
+  220, 220, 175, 210, 200, 145, 210, 100, 100, 120, 220,
+  // VALIDATION & PUBLISH (7)
+  135, 270, 165, 200, 185, 230, 200
 ];
 
 const PROJECT_SECTIONS = {
@@ -189,9 +210,9 @@ function setupSpreadsheet() {
 
   syncAllProjectSheetsAndDashboard_();
   SpreadsheetApp.getUi().alert(
-    'PostCMS initialized!\n\n' +
+    'PostCMS initialized & styled!\n\n' +
     '- DASHBOARD shows all websites with clickable jump links.\n' +
-    '- Each website has its own all-in-one tab ("SITE: <Website ID>") with Quick-Jump buttons for INBOX, EDITOR, SEO, MEDIA, and PUBLISH.'
+    '- Each website has its own all-in-one tab ("SITE: <Website ID>") with full borders, wrapped titles, section dividers, and Quick-Jump buttons.'
   );
 }
 
@@ -200,24 +221,26 @@ function ensureBaseSheet_(ss, name, headers) {
   if (!sheet) sheet = ss.insertSheet(name);
   if (headers && sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    sheet.getRange(1, 1, 1, headers.length)
-      .setFontWeight('bold')
-      .setBackground('#111827')
-      .setFontColor('#ffffff');
     sheet.setFrozenRows(1);
   }
   return sheet;
 }
 
 /**
- * Creates/updates a dedicated all-in-one tab for every website in WEBSITES
- * and refreshes the DASHBOARD project directory with clickable #gid hyperlinks.
+ * Creates/updates a dedicated all-in-one tab for every website in WEBSITES,
+ * refreshes DASHBOARD hyperlinks, and applies clean visual table formatting to all sheets.
  */
 function syncAllProjectSheetsAndDashboard_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const dashboardSheet = ss.getSheetByName(SHEETS.DASHBOARD) || ss.insertSheet(SHEETS.DASHBOARD);
   const dashboardGid = dashboardSheet.getSheetId();
   const websites = getAllRowsAsObjects_(SHEETS.WEBSITES);
+
+  // Style global sheets (WEBSITES and PUBLISH LOG)
+  const sitesSheet = ss.getSheetByName(SHEETS.WEBSITES);
+  if (sitesSheet) styleStandardTable_(sitesSheet, WEBSITES_COL_WIDTHS, '#1e293b');
+  const logSheet = ss.getSheetByName(SHEETS.PUBLISH_LOG);
+  if (logSheet) styleStandardTable_(logSheet, PUBLISH_LOG_COL_WIDTHS, '#0f172a');
 
   websites.forEach(function (site) {
     const siteId = String(site['Website ID'] || '').trim();
@@ -227,6 +250,56 @@ function syncAllProjectSheetsAndDashboard_() {
 
   renderDashboard_(ss, dashboardSheet, websites);
   return websites.length;
+}
+
+function styleStandardTable_(sheet, colWidths, headerBg) {
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const totalRows = Math.max(sheet.getLastRow() + 12, 20);
+
+  // Header row (Row 1)
+  const headerRange = sheet.getRange(1, 1, 1, lastCol);
+  headerRange
+    .setBackground(headerBg || '#1e293b')
+    .setFontColor('#ffffff')
+    .setFontWeight('bold')
+    .setFontSize(10)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
+  sheet.setRowHeight(1, 38);
+  sheet.setFrozenRows(1);
+
+  // Data rows (Row 2..totalRows)
+  const dataRowCount = totalRows - 1;
+  const dataRange = sheet.getRange(2, 1, dataRowCount, lastCol);
+  dataRange
+    .setVerticalAlignment('middle')
+    .setFontSize(10)
+    .setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
+  sheet.setRowHeights(2, dataRowCount, 30);
+
+  // Zebra striping on data rows
+  const bgs = [];
+  for (let r = 0; r < dataRowCount; r++) {
+    const bg = r % 2 === 0 ? '#ffffff' : '#f8fafc';
+    bgs.push(new Array(lastCol).fill(bg));
+  }
+  dataRange.setBackgrounds(bgs);
+
+  // Full clean grid borders + thicker header bottom border
+  sheet.getRange(1, 1, totalRows, lastCol).setBorder(
+    true, true, true, true, true, true,
+    '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID
+  );
+  headerRange.setBorder(
+    true, true, true, true, true, false,
+    '#0f172a', SpreadsheetApp.BorderStyle.SOLID_MEDIUM
+  );
+
+  // Set generous column widths
+  for (let c = 0; c < lastCol; c++) {
+    sheet.setColumnWidth(c + 1, (colWidths && colWidths[c]) ? colWidths[c] : 165);
+  }
 }
 
 function ensureProjectSheet_(ss, site, dashboardGid) {
@@ -239,52 +312,60 @@ function ensureProjectSheet_(ss, site, dashboardGid) {
   }
 
   const gid = sheet.getSheetId();
+  const totalCols = PROJECT_HEADERS.length;
 
   // Row 1: Quick-Jump Navigation Bar (use ';' separator for universal locale compatibility, incl. vi_VN)
-  const navValues = new Array(PROJECT_HEADERS.length).fill('');
-  navValues[0] = '=HYPERLINK("#gid=' + dashboardGid + '&range=A1";"⬅ DASHBOARD")';
-  navValues[1] = 'Dự án: ' + (site['Website Name'] || siteId) + ' (' + (site['Framework'] || 'static') + ' / ' + (site['Storage Type'] || 'github') + ')';
-  navValues[2] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.INBOX.colLetter + '3";"📥 INBOX & REWRITE")';
-  navValues[3] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.EDITOR.colLetter + '3";"✍️ EDITOR")';
-  navValues[4] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.SEO.colLetter + '3";"🔍 SEO")';
-  navValues[5] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.MEDIA.colLetter + '3";"🖼️ MEDIA")';
-  navValues[6] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.PUBLISH.colLetter + '3";"🚀 PUBLISH")';
+  const navValues = new Array(totalCols).fill('');
+  const navBg = new Array(totalCols).fill('#f1f5f9');
+  const navFontColors = new Array(totalCols).fill('#1e293b');
 
-  // Repeat section jump links at each section start so editors can jump back from anywhere on the sheet!
+  function setNavPill(idx, formula) {
+    navValues[idx] = formula;
+    navBg[idx] = '#e0f2fe';
+    navFontColors[idx] = '#0369a1';
+  }
+
+  setNavPill(0, '=HYPERLINK("#gid=' + dashboardGid + '&range=A1";"⬅ DASHBOARD")');
+  navValues[1] = 'Dự án: ' + (site['Website Name'] || siteId) + ' (' + (site['Framework'] || 'static') + ' / ' + (site['Storage Type'] || 'github') + ')';
+  navBg[1] = '#e2e8f0';
+  setNavPill(2, '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.INBOX.colLetter + '3";"📥 INBOX")');
+  setNavPill(3, '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.EDITOR.colLetter + '3";"✍️ EDITOR")');
+  setNavPill(4, '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.SEO.colLetter + '3";"🔍 SEO")');
+  setNavPill(5, '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.MEDIA.colLetter + '3";"🖼️ MEDIA")');
+  setNavPill(6, '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.PUBLISH.colLetter + '3";"🚀 PUBLISH")');
+
+  // Repeat section jump links at each section start so editors can jump back from anywhere!
   Object.keys(PROJECT_SECTIONS).forEach(function (key) {
     const sec = PROJECT_SECTIONS[key];
     if (sec.startCol > 1) {
       navValues[sec.startCol - 1] = sec.label;
-      navValues[sec.startCol] = '=HYPERLINK("#gid=' + dashboardGid + '&range=A1";"⬅ DASHBOARD")';
-      navValues[sec.startCol + 1] = '=HYPERLINK("#gid=' + gid + '&range=A3";"📥 INBOX")';
-      navValues[sec.startCol + 2] = '=HYPERLINK("#gid=' + gid + '&range=L3";"✍️ EDITOR")';
-      navValues[sec.startCol + 3] = '=HYPERLINK("#gid=' + gid + '&range=V3";"🔍 SEO")';
-      navValues[sec.startCol + 4] = '=HYPERLINK("#gid=' + gid + '&range=AF3";"🖼️ MEDIA")';
-      navValues[sec.startCol + 5] = '=HYPERLINK("#gid=' + gid + '&range=AQ3";"🚀 PUBLISH")';
+      navBg[sec.startCol - 1] = sec.color;
+      navFontColors[sec.startCol - 1] = '#ffffff';
+      setNavPill(sec.startCol, '=HYPERLINK("#gid=' + dashboardGid + '&range=A1";"⬅ DASHBOARD")');
+      setNavPill(sec.startCol + 1, '=HYPERLINK("#gid=' + gid + '&range=A3";"📥 INBOX")');
+      setNavPill(sec.startCol + 2, '=HYPERLINK("#gid=' + gid + '&range=L3";"✍️ EDITOR")');
+      setNavPill(sec.startCol + 3, '=HYPERLINK("#gid=' + gid + '&range=V3";"🔍 SEO")');
+      setNavPill(sec.startCol + 4, '=HYPERLINK("#gid=' + gid + '&range=AF3";"🖼️ MEDIA")');
+      setNavPill(sec.startCol + 5, '=HYPERLINK("#gid=' + gid + '&range=AQ3";"🚀 PUBLISH")');
     }
   });
 
-  sheet.getRange(1, 1, 1, PROJECT_HEADERS.length).setValues([navValues]);
-  sheet.getRange(1, 1, 1, PROJECT_HEADERS.length)
-    .setBackground('#f3f4f6')
+  const navRange = sheet.getRange(1, 1, 1, totalCols);
+  navRange
+    .setValues([navValues])
+    .setBackgrounds([navBg])
+    .setFontColors([navFontColors])
     .setFontWeight('bold')
-    .setFontSize(10);
-  sheet.setRowHeight(1, 30);
+    .setFontSize(10)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+  sheet.setRowHeight(1, 34);
 
   if (isNew || sheet.getLastRow() < 2) {
-    sheet.getRange(2, 1, 1, PROJECT_HEADERS.length).setValues([PROJECT_HEADERS]);
-    sheet.getRange(2, 1, 1, PROJECT_HEADERS.length)
-      .setFontWeight('bold')
-      .setFontColor('#ffffff');
-
-    // Color-code section headers on Row 2
-    Object.keys(PROJECT_SECTIONS).forEach(function (key) {
-      const sec = PROJECT_SECTIONS[key];
-      sheet.getRange(2, sec.startCol, 1, sec.endCol - sec.startCol + 1).setBackground(sec.color);
-    });
-
+    sheet.getRange(2, 1, 1, totalCols).setValues([PROJECT_HEADERS]);
     sheet.setFrozenRows(2);
-    sheet.setFrozenColumns(1); // Keep Article ID visible while scrolling horizontally!
+    sheet.setFrozenColumns(1);
 
     // Data validations for dropdown columns (starting Row 3)
     sheet.getRange('F3:F500').setDataValidation(
@@ -301,47 +382,180 @@ function ensureProjectSheet_(ss, site, dashboardGid) {
     );
   }
 
+  styleProjectSheet_(sheet);
   return sheet;
+}
+
+function styleProjectSheet_(sheet) {
+  const totalCols = PROJECT_HEADERS.length;
+  const totalRows = Math.max(sheet.getLastRow() + 18, 25);
+  const dataRowCount = totalRows - 2;
+
+  // Row 2: Color-coded wrapped headers (show 100% of column title text!)
+  const headerRange = sheet.getRange(2, 1, 1, totalCols);
+  headerRange
+    .setFontWeight('bold')
+    .setFontColor('#ffffff')
+    .setFontSize(10)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
+  sheet.setRowHeight(2, 42);
+
+  Object.keys(PROJECT_SECTIONS).forEach(function (key) {
+    const sec = PROJECT_SECTIONS[key];
+    sheet.getRange(2, sec.startCol, 1, sec.endCol - sec.startCol + 1).setBackground(sec.color);
+  });
+
+  // Data rows (Row 3..totalRows): Zebra striping + comfortable padding
+  const dataRange = sheet.getRange(3, 1, dataRowCount, totalCols);
+  dataRange
+    .setVerticalAlignment('middle')
+    .setFontSize(10)
+    .setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
+  sheet.setRowHeights(3, dataRowCount, 30);
+
+  // Clip ultra-long raw JSON / Extracted Text columns so rows stay compact and clean
+  [10, 15, 19, 27, 28, 29, 42].forEach(function (colIdx) {
+    sheet.getRange(3, colIdx, dataRowCount, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+  });
+
+  // Center short badge/number columns
+  [4, 6, 7, 9, 20, 30, 39, 40, 41, 43].forEach(function (colIdx) {
+    sheet.getRange(3, colIdx, dataRowCount, 1).setHorizontalAlignment('center');
+  });
+
+  const bgs = [];
+  for (let r = 0; r < dataRowCount; r++) {
+    const bg = r % 2 === 0 ? '#ffffff' : '#f8fafc';
+    bgs.push(new Array(totalCols).fill(bg));
+  }
+  dataRange.setBackgrounds(bgs);
+
+  // Full grid borders across entire table
+  sheet.getRange(1, 1, totalRows, totalCols).setBorder(
+    true, true, true, true, true, true,
+    '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID
+  );
+  // Crisp medium bottom border under Row 1 nav bar and Row 2 header
+  sheet.getRange(1, 1, 1, totalCols).setBorder(
+    null, null, true, null, null, null,
+    '#94a3b8', SpreadsheetApp.BorderStyle.SOLID_MEDIUM
+  );
+  headerRange.setBorder(
+    null, null, true, null, null, null,
+    '#0f172a', SpreadsheetApp.BorderStyle.SOLID_MEDIUM
+  );
+
+  // Thick vertical divider border at the start of each section (EDITOR, SEO, MEDIA, PUBLISH)
+  Object.keys(PROJECT_SECTIONS).forEach(function (key) {
+    const sec = PROJECT_SECTIONS[key];
+    if (sec.startCol > 1) {
+      sheet.getRange(1, sec.startCol, totalRows, 1).setBorder(
+        null, true, null, null, null, null,
+        '#334155', SpreadsheetApp.BorderStyle.SOLID_THICK
+      );
+    }
+  });
+
+  // Set generous column widths so every title and value is readable
+  for (let c = 0; c < totalCols; c++) {
+    sheet.setColumnWidth(c + 1, PROJECT_COL_WIDTHS[c] || 165);
+  }
+
+  // Conditional formatting badges for statuses
+  const rules = [
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('published').setBackground('#dcfce7').setFontColor('#166534').setBold(true)
+      .setRanges([sheet.getRange('T3:T500')]).build(),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('approved').setBackground('#dbeafe').setFontColor('#1e40af').setBold(true)
+      .setRanges([sheet.getRange('T3:T500')]).build(),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('in_review').setBackground('#fef3c7').setFontColor('#92400e').setBold(true)
+      .setRanges([sheet.getRange('T3:T500')]).build(),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('PASS').setBackground('#dcfce7').setFontColor('#166534').setBold(true)
+      .setRanges([sheet.getRange('AQ3:AQ500')]).build(),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('WARNING').setBackground('#fef9c3').setFontColor('#854d0e').setBold(true)
+      .setRanges([sheet.getRange('AQ3:AQ500')]).build(),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('ERROR').setBackground('#fee2e2').setFontColor('#991b1b').setBold(true)
+      .setRanges([sheet.getRange('AQ3:AQ500')]).build(),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('error').setBackground('#fee2e2').setFontColor('#991b1b').setBold(true)
+      .setRanges([sheet.getRange('F3:F500')]).build(),
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('generated').setBackground('#dcfce7').setFontColor('#166534').setBold(true)
+      .setRanges([sheet.getRange('F3:F500')]).build()
+  ];
+  sheet.setConditionalFormatRules(rules);
 }
 
 function renderDashboard_(ss, sheet, websites) {
   sheet.clear();
+  sheet.clearConditionalFormatRules();
   const websitesSheet = ss.getSheetByName(SHEETS.WEBSITES);
   const logSheet = ss.getSheetByName(SHEETS.PUBLISH_LOG);
 
+  // Row 1: Main Banner
   sheet.getRange('A1:I1').merge()
-    .setValue('GOOGLE SHEETS CMS + AI NEWSROOM — PROJECT DASHBOARD')
+    .setValue('📰 GOOGLE SHEETS CMS + AI NEWSROOM — PROJECT DASHBOARD')
     .setFontWeight('bold')
     .setFontSize(14)
-    .setBackground('#111827')
-    .setFontColor('#ffffff');
-  sheet.setRowHeight(1, 36);
+    .setBackground('#0f172a')
+    .setFontColor('#ffffff')
+    .setVerticalAlignment('middle')
+    .setHorizontalAlignment('left');
+  sheet.setRowHeight(1, 44);
 
-  // Quick links to global sheets (use ';' separator for universal locale compatibility)
-  sheet.getRange('A2:D2').setValues([[
+  // Row 2: Quick Action Bar
+  sheet.getRange('A2:I2').setValues([[
     '=HYPERLINK("#gid=' + websitesSheet.getSheetId() + '&range=A1";"⚙️ QUẢN LÝ DANH SÁCH WEBSITES")',
     '=HYPERLINK("#gid=' + logSheet.getSheetId() + '&range=A1";"📜 XEM PUBLISH LOG")',
     'Tổng số dự án: ' + websites.length,
-    'Cập nhật: ' + new Date().toLocaleString()
+    'Cập nhật: ' + new Date().toLocaleString(),
+    '', '', '', '', ''
   ]]);
-  sheet.getRange('A2:D2').setFontWeight('bold').setBackground('#e5e7eb');
+  sheet.getRange('A2:I2')
+    .setFontWeight('bold')
+    .setFontSize(10)
+    .setBackground('#f1f5f9')
+    .setVerticalAlignment('middle');
+  sheet.getRange('A2:B2')
+    .setBackground('#e0f2fe')
+    .setHorizontalAlignment('center')
+    .setBorder(true, true, true, true, true, true, '#7dd3fc', SpreadsheetApp.BorderStyle.SOLID);
+  sheet.getRange('C2:I2')
+    .setBorder(true, true, true, true, false, false, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+  sheet.setRowHeight(2, 36);
 
-  // Project Directory Table (Row 4 header)
+  // Row 3: Clean visual spacer
+  sheet.setRowHeight(3, 14);
+
+  // Row 4: Project Directory Table Headers
   const dirHeaders = [
     'Website ID',
     'Tên Dự Án / Website',
-    'Mở Tab Dự Án (Nhấp để nhảy tới)',
+    'Mở Tab Dự Án\n(Nhấp để nhảy tới)',
     'Framework',
-    'Storage (Đích xuất bản)',
-    'Đích lưu (Repo / Bunny Zone)',
-    'Tổng bài viết',
-    'Đã xuất bản',
-    'Bài lỗi / Cần sửa'
+    'Storage\n(Đích xuất bản)',
+    'Đích lưu\n(GitHub Repo / Bunny Zone)',
+    'Tổng\nbài viết',
+    'Đã\nxuất bản',
+    'Bài lỗi /\nCần sửa'
   ];
-  sheet.getRange(4, 1, 1, dirHeaders.length).setValues([dirHeaders])
+  const headerRange = sheet.getRange(4, 1, 1, dirHeaders.length);
+  headerRange.setValues([dirHeaders])
     .setFontWeight('bold')
-    .setBackground('#1f2937')
-    .setFontColor('#ffffff');
+    .setFontSize(10)
+    .setBackground('#1e293b')
+    .setFontColor('#ffffff')
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
+  sheet.setRowHeight(4, 42);
 
   const rows = websites.map(function (site) {
     const siteId = String(site['Website ID'] || '').trim();
@@ -368,12 +582,51 @@ function renderDashboard_(ss, sheet, websites) {
   });
 
   if (rows.length > 0) {
-    sheet.getRange(5, 1, rows.length, dirHeaders.length).setValues(rows);
-    sheet.getRange(5, 3, rows.length, 1).setFontWeight('bold').setBackground('#eff6ff');
+    const dataRange = sheet.getRange(5, 1, rows.length, dirHeaders.length);
+    dataRange.setValues(rows)
+      .setFontSize(10)
+      .setVerticalAlignment('middle')
+      .setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
+    sheet.setRowHeights(5, rows.length, 36);
+
+    // Zebra striping + styled jump button column
+    const bgs = [];
+    for (let r = 0; r < rows.length; r++) {
+      const baseBg = r % 2 === 0 ? '#ffffff' : '#f8fafc';
+      const rowBg = new Array(dirHeaders.length).fill(baseBg);
+      rowBg[2] = '#eff6ff'; // Soft blue button highlight for "Mở Tab Dự Án"
+      bgs.push(rowBg);
+    }
+    dataRange.setBackgrounds(bgs);
+
+    sheet.getRange(5, 1, rows.length, 1).setFontWeight('bold');
+    sheet.getRange(5, 3, rows.length, 1).setFontWeight('bold').setHorizontalAlignment('center');
+    sheet.getRange(5, 4, rows.length, 2).setHorizontalAlignment('center').setFontWeight('bold');
+    sheet.getRange(5, 7, rows.length, 3).setHorizontalAlignment('center').setFontWeight('bold').setFontSize(11);
+
+    // Full borders for the entire Dashboard Project table
+    sheet.getRange(4, 1, rows.length + 1, dirHeaders.length).setBorder(
+      true, true, true, true, true, true,
+      '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID
+    );
+    headerRange.setBorder(
+      true, true, true, true, true, false,
+      '#0f172a', SpreadsheetApp.BorderStyle.SOLID_MEDIUM
+    );
+
+    // Conditional formatting: green for published > 0, red for errors > 0
+    sheet.setConditionalFormatRules([
+      SpreadsheetApp.newConditionalFormatRule()
+        .whenNumberGreaterThan(0).setBackground('#dcfce7').setFontColor('#166534')
+        .setRanges([sheet.getRange(5, 8, rows.length, 1)]).build(),
+      SpreadsheetApp.newConditionalFormatRule()
+        .whenNumberGreaterThan(0).setBackground('#fee2e2').setFontColor('#991b1b')
+        .setRanges([sheet.getRange(5, 9, rows.length, 1)]).build()
+    ]);
   }
 
-  // Column widths for readability
-  [140, 180, 220, 95, 130, 230, 105, 105, 120].forEach(function (w, idx) {
+  // Generous column widths so EVERY title and link fits completely
+  [160, 210, 240, 115, 145, 270, 105, 105, 115].forEach(function (w, idx) {
     sheet.setColumnWidth(idx + 1, w);
   });
   sheet.setFrozenRows(4);
