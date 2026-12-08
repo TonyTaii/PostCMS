@@ -1,0 +1,150 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "art-20261207-0001",
+  "status": "published",
+  "createdAt": "2026-12-07T08:00:00.000Z",
+  "updatedAt": "2026-12-07T09:15:00.000Z",
+  "content": {
+    "title": "Kiến trúc Headless CMS đa nền tảng giúp tòa soạn phân phối tin tức chuẩn SEO",
+    "slug": "kien-truc-headless-cms-da-nen-tang-chuan-seo",
+    "excerpt": "Phân tích cách mô hình Universal Content JSON tách biệt hoàn toàn dữ liệu biên tập khỏi giao diện website, hỗ trợ đồng thời Next.js và Static Website.",
+    "content": [
+      {
+        "type": "paragraph",
+        "text": "Các tòa soạn số hiện nay thường vận hành đồng thời nhiều website với công nghệ frontend khác nhau, từ Next.js đến trang tĩnh HTML/CSS thuần. Khi dữ liệu bài viết bị ràng buộc vào HTML giao diện, việc tái sử dụng và chuẩn hóa SEO trở nên tốn kém."
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "text": "Universal Content JSON làm hợp đồng dữ liệu trung tâm",
+        "anchor": "universal-content-json-hop-dong-du-lieu"
+      },
+      {
+        "type": "paragraph",
+        "text": "Thay vì lưu mã HTML giao diện hoặc CSS vào cơ sở dữ liệu, CMS chỉ xuất ra các khối nội dung có cấu trúc (Structured Content Blocks) kết hợp với bộ trường SEO độc lập framework. Mỗi website nhận tự ánh xạ dữ liệu vào template riêng thông qua Website Adapter."
+      },
+      {
+        "type": "list",
+        "style": "unordered",
+        "items": [
+          "Tách biệt hoàn toàn dữ liệu nội dung và giao diện hiển thị của từng website.",
+          "Giữ nguyên cấu trúc URL, CSS và component hiện có của website nhận.",
+          "Hỗ trợ ghi đè tiêu đề, slug và SEO metadata riêng theo từng website phân phối."
+        ]
+      },
+      {
+        "type": "quote",
+        "text": "CMS không sở hữu giao diện website; CMS chỉ cung cấp dữ liệu nội dung và SEO theo một chuẩn thống nhất.",
+        "attribution": "Tài liệu kiến trúc PostCMS"
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "text": "So sánh hai mô hình Website Adapter",
+        "anchor": "so-sanh-hai-mo-hinh-website-adapter"
+      },
+      {
+        "type": "table",
+        "caption": "Khác biệt triển khai giữa Next.js và Static HTML/CSS/JS",
+        "headers": ["Tiêu chí", "Next.js Adapter", "Static Website Adapter"],
+        "rows": [
+          ["Render HTML", "SSG / App Router Metadata API", "Build-time pre-render thành HTML tĩnh"],
+          ["Tối ưu SEO", "Metadata API + JSON-LD + sitemap.ts", "Chèn trực tiếp head tags + JSON-LD + sitemap.xml"],
+          ["Preview Draft", "Preview Route + HMAC token + noindex", "Pages Function + HMAC token + X-Robots-Tag noindex"]
+        ]
+      },
+      {
+        "type": "separator"
+      },
+      {
+        "type": "paragraph",
+        "text": "Nhờ quy trình commit nguyên tử (atomic commit) cả ảnh tối ưu WebP và file JSON lên GitHub, Cloudflare Pages có thể tự động triển khai toàn bộ hệ thống mà không gây lỗi thiếu ảnh hay trùng lặp canonical giữa các domain."
+      }
+    ],
+    "category": {
+      "id": "cat-tech",
+      "name": "Công nghệ",
+      "slug": "cong-nghe"
+    },
+    "tags": [
+      { "name": "Headless CMS", "slug": "headless-cms" },
+      { "name": "SEO kỹ thuật", "slug": "seo-ky-thuat" },
+      { "name": "Cloudflare Pages", "slug": "cloudflare-pages" }
+    ],
+    "author": {
+      "id": "author-01",
+      "name": "Minh Khôi",
+      "slug": "minh-khoi"
+    },
+    "source": {
+      "name": "PostCMS Editorial Lab",
+      "url": "https://example.org/research/universal-headless-cms",
+      "type": "report",
+      "license": "CC-BY-4.0",
+      "attribution": "Tổng hợp và biên tập từ PostCMS Editorial Lab"
+    }
+  },
+  "media": {
+    "featuredImage": {
+      "src": "/images/posts/art-20261207-0001/headless-cms-hero.webp",
+      "alt": "Sơ đồ kiến trúc Headless CMS phân phối Universal JSON đến nhiều website",
+      "caption": "Mô hình phân phối nội dung đa website từ Google Sheets CMS",
+      "credit": "PostCMS Lab",
+      "width": 1200,
+      "height": 630,
+      "mimeType": "image/webp",
+      "license": "CC-BY-4.0"
+    }
+  },
+  "seo": {
+    "title": "Headless CMS đa nền tảng: Chuẩn hóa nội dung và SEO",
+    "description": "Khám phá kiến trúc Universal Content JSON giúp Google Sheets CMS phân phối bài viết chuẩn SEO đồng thời tới Next.js và Static Website.",
+    "focusKeyphrase": "Headless CMS đa nền tảng",
+    "keyphraseSynonyms": ["Universal Content JSON", "Website Adapter SEO"],
+    "canonical": null,
+    "breadcrumbsTitle": "Headless CMS đa nền tảng",
+    "robots": {
+      "index": true,
+      "follow": true,
+      "maxImagePreview": "large"
+    },
+    "openGraph": {
+      "type": "article",
+      "title": "Headless CMS đa nền tảng: Chuẩn hóa nội dung và SEO",
+      "description": "Khám phá kiến trúc Universal Content JSON giúp phân phối bài viết chuẩn SEO tới nhiều website.",
+      "image": "/images/posts/art-20261207-0001/headless-cms-hero.webp",
+      "imageAlt": "Sơ đồ kiến trúc Headless CMS phân phối Universal JSON",
+      "locale": "vi_VN",
+      "url": null,
+      "siteName": null
+    },
+    "twitter": {
+      "card": "summary_large_image",
+      "title": "Headless CMS đa nền tảng: Chuẩn hóa nội dung và SEO",
+      "description": "Kiến trúc Universal Content JSON cho Next.js và Static Website.",
+      "image": "/images/posts/art-20261207-0001/headless-cms-hero.webp",
+      "imageAlt": "Sơ đồ kiến trúc Headless CMS phân phối Universal JSON"
+    },
+    "schema": {
+      "pageType": "WebPage",
+      "articleType": "NewsArticle"
+    }
+  },
+  "publication": {
+    "publishedAt": "2026-12-07T09:00:00.000Z",
+    "modifiedAt": "2026-12-07T09:15:00.000Z",
+    "language": "vi-VN",
+    "readingTimeMinutes": 3
+  },
+  "distribution": {
+    "targets": ["tech-pulse-next", "daily-brief-static"],
+    "overrides": {
+      "daily-brief-static": {
+        "title": "Báo cáo: Cách tòa soạn phân phối bài viết chuẩn SEO đến nhiều website tĩnh",
+        "seo": {
+          "title": "Phân phối bài viết chuẩn SEO cho nhiều website tĩnh"
+        }
+      }
+    }
+  }
+}

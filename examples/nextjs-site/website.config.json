@@ -1,0 +1,44 @@
+{
+  "siteId": "tech-pulse-next",
+  "siteName": "TechPulse Next",
+  "siteUrl": "https://techpulse.example.com",
+  "framework": "nextjs",
+  "language": "vi-VN",
+  "integration": {
+    "type": "json",
+    "contentSource": "../../tests/fixtures",
+    "imageDestination": "public/images/posts",
+    "imagePublicBase": "/images/posts",
+    "renderMode": "ssg"
+  },
+  "postTemplate": {
+    "routePattern": "/bai-viet/{slug}"
+  },
+  "fieldMapping": {
+    "postTitle": "content.title",
+    "postSlug": "content.slug",
+    "leadText": "content.excerpt",
+    "contentBlocks": "content.content",
+    "coverImage": "media.featuredImage.src",
+    "coverAlt": "media.featuredImage.alt",
+    "coverCaption": "media.featuredImage.caption",
+    "categoryLabel": "content.category.name",
+    "authorName": "content.author.name",
+    "publishedDate": "publication.publishedAt",
+    "sourceName": "content.source.name",
+    "sourceUrl": "content.source.url"
+  },
+  "seo": {
+    "organizationName": "TechPulse Media",
+    "organizationUrl": "https://techpulse.example.com",
+    "logo": "/images/techpulse-logo.png",
+    "defaultRobots": "index,follow",
+    "locale": "vi_VN",
+    "twitterHandle": "@techpulse_vn"
+  },
+  "preview": {
+    "enabled": true,
+    "endpointUrl": "https://techpulse.example.com/preview",
+    "tokenHeader": "X-Preview-Token"
+  }
+}

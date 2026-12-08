@@ -1,0 +1,12 @@
+name = "postcms-newsroom-worker"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Configure KV namespace for short-lived preview drafts (TTL 15 mins)
+# [[kv_namespaces]]
+# binding = "PREVIEW_KV"
+# id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# Configure secrets via `wrangler secret put`:
+# - WORKER_AUTH_TOKEN
+# - PREVIEW_SECRET

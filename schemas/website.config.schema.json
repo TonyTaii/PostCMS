@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://postcms.local/schemas/website-profile.schema.json",
+  "title": "Website Profile Configuration Schema",
+  "description": "Independent profile & field mapping configuration for each receiving website (website.config.json).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["siteId", "siteName", "siteUrl", "framework", "language", "integration", "postTemplate", "fieldMapping", "seo"],
+  "properties": {
+    "siteId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "siteName": { "type": "string", "minLength": 1 },
+    "siteUrl": { "type": "string", "format": "uri" },
+    "framework": {
+      "type": "string",
+      "enum": ["nextjs", "static", "react", "astro", "eleventy", "hugo", "custom"]
+    },
+    "language": { "type": "string", "minLength": 2 },
+    "integration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "contentSource", "renderMode"],
+      "properties": {
+        "type": { "type": "string", "enum": ["json", "api", "github"] },
+        "contentSource": { "type": "string", "minLength": 1 },
+        "imageDestination": { "type": "string" },
+        "imagePublicBase": { "type": "string" },
+        "renderMode": { "type": "string", "enum": ["static", "ssg", "ssr", "isr", "client"] }
+      }
+    },
+    "postTemplate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["routePattern"],
+      "properties": {
+        "routePattern": { "type": "string", "minLength": 1 },
+        "outputFilePattern": { "type": "string" },
+        "templateFile": { "type": "string" }
+      }
+    },
+    "fieldMapping": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "seo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["organizationName", "logo", "defaultRobots"],
+      "properties": {
+        "organizationName": { "type": "string", "minLength": 1 },
+        "organizationUrl": { "type": "string", "format": "uri" },
+        "logo": { "type": "string", "minLength": 1 },
+        "defaultRobots": { "type": "string" },
+        "locale": { "type": "string" },
+        "twitterHandle": { "type": "string" }
+      }
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "endpointUrl": { "type": "string", "format": "uri" },
+        "tokenHeader": { "type": "string" }
+      }
+    }
+  }
+}

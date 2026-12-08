@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top" />
+  <style>
+    body { font-family: Arial, sans-serif; padding: 12px; color: #1f2937; font-size: 13px; }
+    h3 { margin: 0 0 8px; font-size: 15px; }
+    label { display: block; font-weight: bold; margin: 8px 0 3px; }
+    input, textarea, select { width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 12px; }
+    textarea { min-height: 54px; }
+    .hint { font-size: 11px; color: #6b7280; margin-top: 2px; }
+    .btn { margin-top: 8px; padding: 8px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; width: 100%; }
+    .btn-primary { background: #111827; color: #fff; }
+    .btn-secondary { background: #e5e7eb; color: #111827; }
+    .status { margin-top: 10px; padding: 8px; border-radius: 4px; background: #f3f4f6; font-size: 12px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h3>AI Newsroom Settings</h3>
+  <div class="hint">Secrets are stored securely in Apps Script Properties, never inside Google Sheets cells.</div>
+
+  <label>AI Provider</label>
+  <select id="aiProvider">
+    <option value="openai">OpenAI API</option>
+    <option value="anthropic">Anthropic API</option>
+    <option value="gemini">Gemini API</option>
+    <option value="deepseek">DeepSeek API</option>
+  </select>
+
+  <label>AI API Key <span id="aiKeyBadge" class="hint"></span></label>
+  <input id="aiApiKey" type="password" placeholder="Leave blank to keep existing key" />
+  <div class="hint">Note: ChatGPT subscription is separate from OpenAI API billing credits.</div>
+
+  <label>AI Model</label>
+  <input id="aiModel" placeholder="Click Load Models or enter provider model ID" />
+  <button class="btn btn-secondary" onclick="loadModels()">Load Available Models from Provider</button>
+  <select id="modelPicker" style="display:none; margin-top:4px;" onchange="pickModel()"></select>
+
+  <label>Temperature</label>
+  <input id="aiTemperature" type="number" step="0.1" min="0" max="1" />
+
+  <label>Default Rewrite Mode</label>
+  <select id="defaultRewriteMode">
+    <option value="rewrite">Có Rewrite (mặc định viết lại theo văn phong)</option>
+    <option value="keep_source">Không Rewrite (giữ nội dung gốc, chỉ cấu trúc JSON)</option>
+  </select>
+
+  <label>Default Editorial Tone / Style</label>
+  <input id="editorialStyle" />
+
+  <label>Default Language</label>
+  <input id="defaultLanguage" placeholder="vi-VN" />
+
+  <label>Editorial System Prompt</label>
+  <textarea id="editorialPrompt"></textarea>
+
+  <label>SEO System Prompt</label>
+  <textarea id="seoPrompt"></textarea>
+
+  <label>Cloudflare Worker URL (Extraction / Media / Preview)</label>
+  <input id="workerBaseUrl" placeholder="https://postcms-worker.your-subdomain.workers.dev" />
+
+  <label>Worker Auth Token (optional)</label>
+  <input id="workerAuthToken" type="password" placeholder="Leave blank to keep existing" />
+
+  <label>GitHub Personal Access Token <span id="ghBadge" class="hint"></span></label>
+  <input id="githubToken" type="password" placeholder="Leave blank to keep existing token" />
+
+  <label>Bunny Storage Access Key (FTP/API Password) <span id="bunnyStorageBadge" class="hint"></span></label>
+  <input id="bunnyStorageKey" type="password" placeholder="Dùng để upload JSON & ảnh lên Bunny Storage" />
+
+  <label>Bunny Account API Key (Optional — Purge CDN Cache) <span id="bunnyAccountBadge" class="hint"></span></label>
+  <input id="bunnyAccountKey" type="password" placeholder="Dùng để xóa cache Pull Zone sau khi publish" />
+
+  <label>Cloudflare API Token <span id="cfBadge" class="hint"></span></label>
+  <input id="cloudflareToken" type="password" placeholder="Leave blank to keep existing token" />
+
+  <label>Cloudflare Account ID</label>
+  <input id="cloudflareAccountId" />
+
+  <label>Preview HMAC Secret <span id="prevBadge" class="hint"></span></label>
+  <input id="previewSecret" type="password" placeholder="Min 16 chars; shared with website preview adapter" />
+
+  <button class="btn btn-primary" onclick="save()">Save Settings</button>
+  <div id="status" class="status">Loading settings...</div>
+
+  <script>
+    function init() {
+      google.script.run.withSuccessHandler(function (s) {
+        document.getElementById('aiProvider').value = s.aiProvider;
+        document.getElementById('aiModel').value = s.aiModel;
+        document.getElementById('aiTemperature').value = s.aiTemperature;
+        document.getElementById('defaultRewriteMode').value = s.defaultRewriteMode || 'rewrite';
+        document.getElementById('defaultLanguage').value = s.defaultLanguage;
+        document.getElementById('editorialStyle').value = s.editorialStyle;
+        document.getElementById('editorialPrompt').value = s.editorialPrompt;
+        document.getElementById('seoPrompt').value = s.seoPrompt;
+        document.getElementById('workerBaseUrl').value = s.workerBaseUrl;
+        document.getElementById('cloudflareAccountId').value = s.cloudflareAccountId;
+        document.getElementById('aiKeyBadge').textContent = s.hasAiApiKey ? '(saved)' : '(not set)';
+        document.getElementById('ghBadge').textContent = s.hasGithubToken ? '(saved)' : '(not set)';
+        document.getElementById('bunnyStorageBadge').textContent = s.hasBunnyStorageKey ? '(saved)' : '(not set)';
+        document.getElementById('bunnyAccountBadge').textContent = s.hasBunnyAccountKey ? '(saved)' : '(not set)';
+        document.getElementById('cfBadge').textContent = s.hasCloudflareToken ? '(saved)' : '(not set)';
+        document.getElementById('prevBadge').textContent = s.hasPreviewSecret ? '(saved)' : '(not set)';
+        document.getElementById('status').textContent = 'Ready.';
+      }).getSettingsForSidebar();
+    }
+
+    function loadModels() {
+      const provider = document.getElementById('aiProvider').value;
+      document.getElementById('status').textContent = 'Querying ' + provider + ' available models...';
+      google.script.run
+        .withSuccessHandler(function (models) {
+          const picker = document.getElementById('modelPicker');
+          picker.innerHTML = models.map(function (m) { return '<option value="' + m + '">' + m + '</option>'; }).join('');
+          picker.style.display = 'block';
+          document.getElementById('status').textContent = 'Loaded ' + models.length + ' model(s). Select one below.';
+        })
+        .withFailureHandler(function (err) {
+          document.getElementById('status').textContent = 'Error: ' + err.message;
+        })
+        .fetchAvailableModelsFromSidebar(provider);
+    }
+
+    function pickModel() {
+      document.getElementById('aiModel').value = document.getElementById('modelPicker').value;
+    }
+
+    function save() {
+      const payload = {
+        aiProvider: document.getElementById('aiProvider').value,
+        aiApiKey: document.getElementById('aiApiKey').value,
+        aiModel: document.getElementById('aiModel').value,
+        aiTemperature: document.getElementById('aiTemperature').value,
+        defaultRewriteMode: document.getElementById('defaultRewriteMode').value,
+        defaultLanguage: document.getElementById('defaultLanguage').value,
+        editorialStyle: document.getElementById('editorialStyle').value,
+        editorialPrompt: document.getElementById('editorialPrompt').value,
+        seoPrompt: document.getElementById('seoPrompt').value,
+        workerBaseUrl: document.getElementById('workerBaseUrl').value,
+        workerAuthToken: document.getElementById('workerAuthToken').value,
+        githubToken: document.getElementById('githubToken').value,
+        bunnyStorageKey: document.getElementById('bunnyStorageKey').value,
+        bunnyAccountKey: document.getElementById('bunnyAccountKey').value,
+        cloudflareToken: document.getElementById('cloudflareToken').value,
+        cloudflareAccountId: document.getElementById('cloudflareAccountId').value,
+        previewSecret: document.getElementById('previewSecret').value
+      };
+      document.getElementById('status').textContent = 'Saving...';
+      google.script.run
+        .withSuccessHandler(function () {
+          document.getElementById('status').textContent = 'Settings saved securely to Apps Script Properties.';
+          init();
+        })
+        .withFailureHandler(function (err) {
+          document.getElementById('status').textContent = 'Error: ' + err.message;
+        })
+        .saveSettingsFromSidebar(payload);
+    }
+
+    init();
+  </script>
+</body>
+</html>

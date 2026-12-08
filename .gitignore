@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.next/
+out/
+examples/static-site/dist/
+
+# Secrets & local configs
+.env
+.env.*
+apps-script/.clasp.json
+.wrangler/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log

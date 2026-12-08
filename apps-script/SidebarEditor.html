@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top" />
+  <style>
+    body { font-family: Arial, sans-serif; padding: 10px; color: #1f2937; font-size: 12.5px; }
+    h3 { margin: 0 0 8px; font-size: 14px; color: #111827; }
+    h4 { margin: 12px 0 6px; font-size: 12px; text-transform: uppercase; color: #4b5563; border-bottom: 1px solid #e5e7eb; padding-bottom: 3px; }
+    label { display: block; font-weight: bold; margin: 7px 0 3px; }
+    input, textarea, select { width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 12px; }
+    textarea { min-height: 54px; resize: vertical; }
+    .nav-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 10px; }
+    .nav-btn { padding: 5px 4px; font-size: 11px; border: 1px solid #d1d5db; background: #f9fafb; border-radius: 4px; cursor: pointer; font-weight: bold; }
+    .nav-btn:hover { background: #e5e7eb; }
+    .btn { margin-top: 8px; padding: 8px 10px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; width: 100%; }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-rewrite { background: #059669; color: #fff; }
+    .btn-warn { background: #d97706; color: #fff; }
+    .btn-secondary { background: #e5e7eb; color: #111827; }
+    .box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; margin-top: 8px; }
+    .status { margin-top: 10px; padding: 8px; border-radius: 4px; background: #f3f4f6; white-space: pre-wrap; font-size: 11.5px; }
+    .badge { display: inline-block; padding: 2px 6px; border-radius: 999px; background: #dbeafe; color: #1e40af; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <h3>AI Newsroom — Quick Jump &amp; Rewrite</h3>
+
+  <div class="nav-grid">
+    <button class="nav-btn" onclick="jump('DASHBOARD')">🏠 Dashboard</button>
+    <button class="nav-btn" onclick="jump('INBOX')">📥 Inbox</button>
+    <button class="nav-btn" onclick="jump('EDITOR')">✍️ Editor</button>
+    <button class="nav-btn" onclick="jump('SEO')">🔍 SEO</button>
+    <button class="nav-btn" onclick="jump('MEDIA')">🖼️ Media</button>
+    <button class="nav-btn" onclick="jump('PUBLISH')">🚀 Publish</button>
+  </div>
+
+  <button class="btn btn-secondary" onclick="loadSelected()">Tải bài viết ở dòng đang chọn</button>
+
+  <div id="form" style="display:none;">
+    <div style="margin-top:8px;">
+      <span id="siteBadge" class="badge"></span>
+      <span id="rewriteBadge" class="badge"></span>
+    </div>
+
+    <div class="box">
+      <h4>Tùy chọn Rewrite &amp; Văn phong</h4>
+      <label>Chế độ xử lý (Có Rewrite hay không?)</label>
+      <select id="rewriteMode" onchange="toggleToneVisibility()">
+        <option value="rewrite">Có Rewrite — Viết lại theo văn phong đã chọn</option>
+        <option value="keep_source">Không Rewrite — Giữ nội dung gốc, chỉ tạo JSON blocks</option>
+      </select>
+
+      <div id="toneSection">
+        <label>Chọn văn phong Rewrite</label>
+        <select id="rewriteTone"></select>
+
+        <label>Hoặc nhập văn phong tùy chỉnh (nếu muốn)</label>
+        <input id="customTone" placeholder="VD: Giọng review công nghệ thực tế, ngắn gọn..." />
+
+        <label>Yêu cầu bổ sung khi Rewrite lại (tùy chọn)</label>
+        <textarea id="extraInstruction" placeholder="VD: Nhấn mạnh số liệu, thêm bảng so sánh..."></textarea>
+      </div>
+
+      <button class="btn btn-rewrite" onclick="runRewrite(false)">✨ Tạo / Xử lý bài viết</button>
+      <button class="btn btn-warn" onclick="runRewrite(true)">🔄 Rewrite lại ngay (theo văn phong trên)</button>
+    </div>
+
+    <h4>Biên tập nhanh (Editor &amp; SEO)</h4>
+    <label>Article ID</label>
+    <input id="articleId" readonly />
+    <label>Title</label>
+    <input id="title" />
+    <label>Slug</label>
+    <input id="slug" />
+    <label>Excerpt</label>
+    <textarea id="excerpt"></textarea>
+    <label>Category</label>
+    <input id="category" />
+    <label>Tags (phân cách dấu phẩy)</label>
+    <input id="tags" />
+    <label>Editorial Status</label>
+    <select id="status">
+      <option value="draft">draft</option>
+      <option value="in_review">in_review</option>
+      <option value="approved">approved</option>
+      <option value="published">published</option>
+      <option value="archived">archived</option>
+    </select>
+    <label>SEO Title</label>
+    <input id="seoTitle" />
+    <label>Meta Description</label>
+    <textarea id="seoDescription"></textarea>
+    <label>Focus Keyphrase</label>
+    <input id="focusKeyphrase" />
+
+    <button class="btn btn-primary" onclick="saveArticle()">💾 Lưu &amp; Kiểm tra (Validate)</button>
+  </div>
+
+  <div id="msg" class="status">Mở tab dự án ("SITE: ..."), chọn dòng bài viết rồi bấm "Tải bài viết ở dòng đang chọn".</div>
+
+  <script>
+    function jump(sec) {
+      google.script.run
+        .withFailureHandler(function (err) { document.getElementById('msg').textContent = 'Lỗi: ' + err.message; })
+        .jumpToProjectSection(sec);
+    }
+
+    function toggleToneVisibility() {
+      const mode = document.getElementById('rewriteMode').value;
+      document.getElementById('toneSection').style.display = mode === 'rewrite' ? 'block' : 'none';
+    }
+
+    function populateForm(a) {
+      document.getElementById('form').style.display = 'block';
+      document.getElementById('siteBadge').textContent = 'Dự án: ' + a.websiteId;
+      document.getElementById('rewriteBadge').textContent = 'Đã rewrite: ' + (a.rewriteCount || 0) + ' lần';
+
+      const toneSelect = document.getElementById('rewriteTone');
+      toneSelect.innerHTML = (a.availableTones || []).map(function (t) {
+        return '<option value="' + t.replace(/"/g, '&quot;') + '">' + t + '</option>';
+      }).join('');
+
+      document.getElementById('rewriteMode').value = a.rewriteMode || 'rewrite';
+      if ((a.availableTones || []).indexOf(a.rewriteTone) !== -1) {
+        toneSelect.value = a.rewriteTone;
+        document.getElementById('customTone').value = '';
+      } else {
+        document.getElementById('customTone').value = a.rewriteTone || '';
+      }
+      toggleToneVisibility();
+
+      ['articleId','title','slug','excerpt','category','tags','status','seoTitle','seoDescription','focusKeyphrase']
+        .forEach(function (k) { document.getElementById(k).value = a[k] || ''; });
+
+      document.getElementById('msg').textContent = 'Validation: ' + a.validationStatus + '\n' + (a.validationReport || '');
+    }
+
+    function loadSelected() {
+      document.getElementById('msg').textContent = 'Đang tải...';
+      google.script.run
+        .withSuccessHandler(populateForm)
+        .withFailureHandler(function (err) {
+          document.getElementById('msg').textContent = 'Lỗi: ' + err.message;
+        })
+        .getSelectedArticleForSidebar();
+    }
+
+    function runRewrite(isReRewrite) {
+      const payload = {
+        rewriteMode: isReRewrite ? 'rewrite' : document.getElementById('rewriteMode').value,
+        rewriteTone: document.getElementById('rewriteTone').value,
+        customTone: document.getElementById('customTone').value,
+        extraInstruction: document.getElementById('extraInstruction').value,
+        isReRewrite: isReRewrite
+      };
+      document.getElementById('msg').textContent = isReRewrite
+        ? 'Đang Rewrite lại bài viết với văn phong đã chọn...'
+        : 'Đang xử lý bài viết bằng AI...';
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          populateForm(res.article);
+          document.getElementById('msg').textContent =
+            'Hoàn tất! Chế độ: ' + res.result.rewriteMode +
+            '\nVăn phong: ' + res.result.tone +
+            '\nSố blocks: ' + res.result.blockCount;
+        })
+        .withFailureHandler(function (err) {
+          document.getElementById('msg').textContent = 'Lỗi: ' + err.message;
+        })
+        .runRewriteFromSidebar(payload);
+    }
+
+    function saveArticle() {
+      const payload = {
+        rewriteMode: document.getElementById('rewriteMode').value,
+        rewriteTone: document.getElementById('rewriteTone').value,
+        customTone: document.getElementById('customTone').value
+      };
+      ['articleId','title','slug','excerpt','category','tags','status','seoTitle','seoDescription','focusKeyphrase']
+        .forEach(function (k) { payload[k] = document.getElementById(k).value; });
+      document.getElementById('msg').textContent = 'Đang lưu & kiểm tra...';
+      google.script.run
+        .withSuccessHandler(function (res) {
+          document.getElementById('msg').textContent =
+            'Đã lưu! Validation: ' + res.status + ' (Errors: ' + res.summary.errors + ', Warnings: ' + res.summary.warnings + ')';
+        })
+        .withFailureHandler(function (err) {
+          document.getElementById('msg').textContent = 'Lỗi: ' + err.message;
+        })
+        .saveArticleFromSidebar(payload);
+    }
+  </script>
+</body>
+</html>

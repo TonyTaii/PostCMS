@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  {{seo_head_tags}}
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  {{preview_banner}}
+  <header class="masthead">
+    <p class="masthead-title">Daily Brief</p>
+    <p class="masthead-sub">Independent Static Newspaper Edition</p>
+  </header>
+
+  <main class="article-wrap">
+    <article>
+      <div class="kicker">{{section_name}}</div>
+      <h1 class="headline">{{headline}}</h1>
+      <p class="standfirst">{{summary}}</p>
+      <div class="byline">Bởi <strong>{{reporter_name}}</strong> &middot; <time datetime="{{publish_time}}">{{publish_time}}</time></div>
+
+      <figure class="hero-figure">
+        <img src="{{hero_src}}" alt="{{hero_alt}}" />
+        <figcaption>{{hero_caption}}</figcaption>
+      </figure>
+
+      <div class="article-body">
+        {{body_html}}
+      </div>
+
+      <footer class="source-box">
+        Nguồn tham khảo: <a href="{{source_url}}" rel="noopener noreferrer" target="_blank">{{source_name}}</a>
+      </footer>
+    </article>
+  </main>
+</body>
+</html>

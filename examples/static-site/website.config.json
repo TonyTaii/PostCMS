@@ -1,0 +1,44 @@
+{
+  "siteId": "daily-brief-static",
+  "siteName": "Daily Brief Static",
+  "siteUrl": "https://dailybrief.example.com",
+  "framework": "static",
+  "language": "vi-VN",
+  "integration": {
+    "type": "json",
+    "contentSource": "../../tests/fixtures",
+    "imageDestination": "public/images/posts",
+    "imagePublicBase": "/images/posts",
+    "renderMode": "static"
+  },
+  "postTemplate": {
+    "routePattern": "/tin-tuc/{slug}",
+    "outputFilePattern": "tin-tuc/{slug}/index.html",
+    "templateFile": "templates/post.html"
+  },
+  "fieldMapping": {
+    "headline": "content.title",
+    "summary": "content.excerpt",
+    "body_blocks": "content.content",
+    "hero_src": "media.featuredImage.src",
+    "hero_alt": "media.featuredImage.alt",
+    "hero_caption": "media.featuredImage.caption",
+    "section_name": "content.category.name",
+    "reporter_name": "content.author.name",
+    "publish_time": "publication.publishedAt",
+    "source_name": "content.source.name",
+    "source_url": "content.source.url"
+  },
+  "seo": {
+    "organizationName": "Daily Brief Newsroom",
+    "organizationUrl": "https://dailybrief.example.com",
+    "logo": "/assets/daily-brief-logo.png",
+    "defaultRobots": "index,follow",
+    "locale": "vi_VN"
+  },
+  "preview": {
+    "enabled": true,
+    "endpointUrl": "https://dailybrief.example.com/preview",
+    "tokenHeader": "X-Preview-Token"
+  }
+}
