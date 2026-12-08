@@ -238,7 +238,7 @@
         '<figure>' +
           '<img src="' + esc(DATA.featuredImage.displayUrl) + '" alt="' + esc(DATA.featuredImage.alt) + '" />' +
           '<figcaption><strong>Ảnh đại diện:</strong> ' + esc(DATA.featuredImage.caption || DATA.featuredImage.alt || DATA.featuredImage.path) +
-          (DATA.featuredImage.license ? ' • Bản quyền: ' + esc(DATA.featuredImage.license) : '') +
+          (DATA.featuredImage.filename ? ' • File: ' + esc(DATA.featuredImage.filename) : '') +
           '</figcaption>' +
         '</figure>'
       );
@@ -257,9 +257,10 @@
         return '<div class="gallery-card">' +
           '<img src="' + esc(img.url) + '" alt="' + esc(img.alt) + '" />' +
           '<div><strong>#' + (idx + 1) + '</strong> ' + esc(img.alt || '(chưa có alt)') + '</div>' +
+          (img.filename ? '<div style="color:#2563eb;font-size:11px;">' + esc(img.filename) + '</div>' : '') +
         '</div>';
       }).join('');
-      parts.push('<h3 style="margin-top:24px;">Hình ảnh tìm thấy từ nguồn (đúng thứ tự)</h3><div class="gallery-grid">' + cards + '</div>');
+      parts.push('<h3 style="margin-top:24px;">Hình ảnh bài viết chính (đúng thứ tự)</h3><div class="gallery-grid">' + cards + '</div>');
     }
 
     // 7. Source Attribution

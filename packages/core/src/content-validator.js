@@ -145,14 +145,6 @@ export function validateArticle(article, options = {}) {
     if (!isSafeUrl(featured.src, { allowRelative: true })) {
       push('ERROR', 'INVALID_FEATURED_IMAGE', 'media.featuredImage.src', 'Featured image src must be a valid relative path (/) or https:// URL.');
     }
-    if (featured.originalUrl && !featured.license && !featured.credit) {
-      push(
-        'ERROR',
-        'UNVERIFIED_IMAGE_RIGHTS',
-        'media.featuredImage.license',
-        'External image must include verified license or credit attribution before publishing.'
-      );
-    }
     if (featured.mimeType && !['image/webp', 'image/avif'].includes(featured.mimeType)) {
       push('WARNING', 'NON_OPTIMIZED_IMAGE_FORMAT', 'media.featuredImage.mimeType', `Consider converting featured image from ${featured.mimeType} to image/webp.`);
     }

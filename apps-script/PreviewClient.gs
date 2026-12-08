@@ -43,10 +43,10 @@ function getArticleReviewPayload_(projectSheet, websiteId, articleId) {
     featuredImage: {
       displayUrl: displayFeaturedUrl,
       path: rawFeatured,
+      filename: String(row['Image Filename'] || ''),
       alt: String(row['Image Alt Text'] || ''),
       caption: String(row['Image Caption'] || ''),
-      credit: String(row['Image Credit'] || ''),
-      license: String(row['Image License / Rights'] || '')
+      credit: String(row['Image Credit'] || '')
     },
     blocks: Array.isArray(blocks) ? blocks : [],
     candidateImages: Array.isArray(candidateImages) ? candidateImages : [],

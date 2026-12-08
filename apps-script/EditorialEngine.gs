@@ -1,8 +1,9 @@
 /**
  * Module B.2 & B.4 — AI Editorial Engine with:
- * - Rewrite toggle: 'rewrite' (biên tập lại theo văn phong) vs 'keep_source' (không rewrite, chỉ cấu trúc hóa JSON blocks)
+ * - Rewrite toggle: 'rewrite' (biên tập lại text + tên file ảnh + alt/caption) vs 'keep_source'
  * - Per-article Tone / Style selection
- * - Re-rewrite support (viết lại lần nữa với văn phong mới hoặc hướng dẫn bổ sung, tăng Rewrite Count)
+ * - Re-rewrite support (viết lại lần nữa với văn phong mới, tăng Rewrite Count)
+ * - Automatic placement of main-article images in order with rewritten filenames & alt text
  */
 
 function generateEditorialArticle_(projectSheet, articleId, options) {
@@ -22,19 +23,26 @@ function generateEditorialArticle_(projectSheet, articleId, options) {
   const extraInstruction = String(opts.extraInstruction || '').trim();
   const isReRewrite = Boolean(opts.isReRewrite);
 
+  const candidateImages = safeJsonParse_(row['Candidate / Gallery Images (JSON)'], []);
+  const imagesPromptText = candidateImages.length > 0
+    ? ('--- MAIN ARTICLE IMAGES (in exact order; keep exact "url" as "src", rewrite filename/alt/caption) ---\n' +
+      JSON.stringify(candidateImages.slice(0, 12)))
+    : '';
+
   const systemPrompt = rewriteMode === REWRITE_MODES.KEEP_SOURCE
     ? DEFAULT_STRUCTURE_ONLY_PROMPT
     : settings.editorialPrompt;
 
   const userPromptParts = [
     'Language: ' + settings.defaultLanguage,
-    'Mode: ' + (rewriteMode === REWRITE_MODES.KEEP_SOURCE ? 'NO_REWRITE (preserve original text, only structure into clean JSON blocks)' : 'REWRITE'),
+    'Mode: ' + (rewriteMode === REWRITE_MODES.KEEP_SOURCE ? 'NO_REWRITE (preserve original text, only structure into clean JSON blocks)' : 'REWRITE (rewrite article text AND rewrite image filename, alt, and caption)'),
     rewriteMode === REWRITE_MODES.REWRITE ? ('Requested Editorial Tone / Style: ' + tone) : '',
     isReRewrite ? 'This is a RE-REWRITE request: produce a fresh version strictly following the new tone/instructions while keeping all facts accurate.' : '',
     extraInstruction ? ('Additional Editor Instruction: ' + extraInstruction) : '',
     'Source Name: ' + (row['Source Name'] || 'External'),
     'Source URL: ' + (row['Source URL'] || ''),
-    '--- SOURCE CONTENT ---',
+    imagesPromptText,
+    '--- MAIN ARTICLE SOURCE CONTENT ---',
     (sourceText || existingBlocks).slice(0, 18000)
   ].filter(Boolean);
 
@@ -46,6 +54,14 @@ function generateEditorialArticle_(projectSheet, articleId, options) {
   const blocks = sanitizeAiBlocks_(aiResult.blocks || []);
   const category = String(aiResult.category || row['Category'] || 'Tin tức').trim();
   const tags = Array.isArray(aiResult.tags) ? aiResult.tags.join(', ') : String(aiResult.tags || '');
+
+  // Merge rewritten image filenames, alt text, and captions
+  const rewrittenImages = normalizeRewrittenImages_(aiResult.rewrittenImages, candidateImages, slug);
+  const primaryImg = rewrittenImages[0] || null;
+  const featAi = aiResult.featuredImage || {};
+  const finalFilename = normalizeImageFilename_(featAi.filename || (primaryImg && primaryImg.filename) || (slug + '-01.webp'));
+  const finalAlt = stripRawHtml_(featAi.alt || (primaryImg && primaryImg.alt) || title);
+  const finalCaption = stripRawHtml_(featAi.caption || (primaryImg && primaryImg.caption) || '');
 
   const sourceAttribution = JSON.stringify({
     name: row['Source Name'] || 'External',
@@ -60,7 +76,7 @@ function generateEditorialArticle_(projectSheet, articleId, options) {
   const nextCount = rewriteMode === REWRITE_MODES.REWRITE ? currentCount + 1 : currentCount;
   const now = new Date().toISOString();
 
-  upsertRowByColumn_(projectSheet, 'Article ID', articleId, {
+  const updates = {
     'Processing Status': 'generated',
     'Rewrite Mode': rewriteMode,
     'Rewrite Tone / Style': tone,
@@ -77,8 +93,20 @@ function generateEditorialArticle_(projectSheet, articleId, options) {
     'Editorial Status': 'draft',
     'Modified Date': now,
     'Validation Status': 'PENDING',
-    'Validation Report': ''
-  });
+    'Validation Report': '',
+    'Image Filename': finalFilename,
+    'Image Alt Text': finalAlt,
+    'Image Caption': finalCaption
+  };
+
+  if (rewrittenImages.length > 0) {
+    updates['Candidate / Gallery Images (JSON)'] = JSON.stringify(rewrittenImages, null, 2);
+    if (primaryImg && primaryImg.url && !row['Original Image URL']) {
+      updates['Original Image URL'] = primaryImg.url;
+    }
+  }
+
+  upsertRowByColumn_(projectSheet, 'Article ID', articleId, updates);
 
   return {
     articleId: articleId,
@@ -87,8 +115,49 @@ function generateEditorialArticle_(projectSheet, articleId, options) {
     rewriteMode: rewriteMode,
     tone: tone,
     rewriteCount: nextCount,
-    blockCount: blocks.length
+    blockCount: blocks.length,
+    imageFilename: finalFilename,
+    imageAlt: finalAlt
   };
+}
+
+function normalizeRewrittenImages_(aiImages, originalCandidates, articleSlug) {
+  const aiList = Array.isArray(aiImages) ? aiImages : [];
+  const baseList = Array.isArray(originalCandidates) ? originalCandidates : [];
+  const byUrl = {};
+  aiList.forEach(function (img) {
+    if (img && img.url) byUrl[String(img.url).trim()] = img;
+  });
+
+  if (baseList.length === 0) {
+    return aiList.map(function (img, idx) {
+      return {
+        url: String(img.url || '').trim(),
+        filename: normalizeImageFilename_(img.filename || (articleSlug + '-' + String(idx + 1).padStart(2, '0') + '.webp')),
+        alt: stripRawHtml_(img.alt || ''),
+        caption: stripRawHtml_(img.caption || '')
+      };
+    }).filter(function (img) { return Boolean(img.url); });
+  }
+
+  return baseList.map(function (orig, idx) {
+    const url = String(orig.url || '').trim();
+    const aiMatch = byUrl[url] || aiList[idx] || {};
+    return {
+      url: url,
+      filename: normalizeImageFilename_(aiMatch.filename || (articleSlug + '-' + String(idx + 1).padStart(2, '0') + '.webp')),
+      alt: stripRawHtml_(aiMatch.alt || orig.alt || ''),
+      caption: stripRawHtml_(aiMatch.caption || orig.caption || '')
+    };
+  }).filter(function (img) { return Boolean(img.url); });
+}
+
+function normalizeImageFilename_(rawName) {
+  const cleaned = String(rawName || '').trim();
+  const extMatch = cleaned.match(/\.(webp|jpg|jpeg|png|avif)$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'webp';
+  const stem = slugify_(cleaned.replace(/\.[a-z0-9]+$/i, '')) || 'article-image';
+  return stem.slice(0, 90) + '.' + ext;
 }
 
 function sanitizeAiBlocks_(blocks) {
@@ -115,7 +184,7 @@ function sanitizeAiBlocks_(blocks) {
         clean.rows = (b.rows || []).map(function (row) { return (row || []).map(stripRawHtml_); });
         if (b.caption) clean.caption = stripRawHtml_(b.caption);
       } else if (b.type === 'image') {
-        clean.src = String(b.src || '');
+        clean.src = String(b.src || '').trim();
         clean.alt = stripRawHtml_(b.alt || '');
         if (b.caption) clean.caption = stripRawHtml_(b.caption);
       }

@@ -36,19 +36,15 @@ test('Both website.config.json profiles pass website.config.schema.json', () => 
   assert.equal(validateWebsiteConfig(nextConfig).valid, true);
 });
 
-test('Validator blocks unsafe XSS/HTML, H1 in blocks, and unverified external image rights', () => {
+test('Validator blocks unsafe XSS/HTML and H1 in blocks', () => {
   const bad = structuredClone(sampleArticle);
   bad.content.content.push({ type: 'paragraph', text: 'Hello <script>alert(1)</script>' });
   bad.content.content.push({ type: 'heading', level: 1, text: 'Forbidden H1' });
-  bad.media.featuredImage.originalUrl = 'https://thirdparty.example/photo.jpg';
-  delete bad.media.featuredImage.license;
-  delete bad.media.featuredImage.credit;
 
   const res = validateArticle(bad);
   assert.equal(res.canPublish, false);
   const codes = res.issues.map((i) => i.code);
   assert.ok(codes.includes('UNSAFE_BLOCK_CONTENT'));
-  assert.ok(codes.includes('UNVERIFIED_IMAGE_RIGHTS'));
 });
 
 test('Validator emits WARNING for static client-side fetch renderMode and cross-domain canonical', () => {

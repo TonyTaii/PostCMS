@@ -93,20 +93,19 @@ const PROJECT_HEADERS = [
   'Schema Type',
   'Breadcrumb Title',
 
-  // --- SECTION 4: MEDIA - IMAGES (Col 32 - 42 / AF - AP) ---
+  // --- SECTION 4: MEDIA - IMAGES (Col 32 - 41 / AF - AO) ---
   'Featured Image Path',
   'Original Image URL',
   'Image Filename',
   'Image Alt Text',
   'Image Caption',
   'Image Credit',
-  'Image License / Rights',
   'Image Width',
   'Image Height',
   'Image MIME Type',
   'Candidate / Gallery Images (JSON)',
 
-  // --- SECTION 5: VALIDATION & PUBLISH (Col 43 - 49 / AQ - AW) ---
+  // --- SECTION 5: VALIDATION & PUBLISH (Col 42 - 48 / AP - AV) ---
   'Validation Status',
   'Validation Report',
   'Publication Date',
@@ -123,8 +122,8 @@ const PROJECT_COL_WIDTHS = [
   260, 210, 260, 230, 130, 175, 135, 210, 130, 165,
   // SEO (10)
   240, 270, 175, 185, 210, 185, 200, 200, 130, 185,
-  // MEDIA (11)
-  220, 220, 175, 210, 200, 145, 210, 100, 100, 120, 220,
+  // MEDIA (10)
+  220, 220, 175, 210, 200, 145, 100, 100, 120, 220,
   // VALIDATION & PUBLISH (7)
   135, 270, 165, 200, 185, 230, 200
 ];
@@ -133,8 +132,8 @@ const PROJECT_SECTIONS = {
   INBOX: { label: '📥 INBOX & REWRITE', startCol: 1, endCol: 11, colLetter: 'A', color: '#1e3a8a' },
   EDITOR: { label: '✍️ EDITOR', startCol: 12, endCol: 21, colLetter: 'L', color: '#065f46' },
   SEO: { label: '🔍 SEO', startCol: 22, endCol: 31, colLetter: 'V', color: '#5b21b6' },
-  MEDIA: { label: '🖼️ MEDIA (JSON + ẢNH)', startCol: 32, endCol: 42, colLetter: 'AF', color: '#9a3412' },
-  PUBLISH: { label: '🚀 VALIDATION & PUBLISH', startCol: 43, endCol: 49, colLetter: 'AQ', color: '#991b1b' }
+  MEDIA: { label: '🖼️ MEDIA (JSON + ẢNH)', startCol: 32, endCol: 41, colLetter: 'AF', color: '#9a3412' },
+  PUBLISH: { label: '🚀 VALIDATION & PUBLISH', startCol: 42, endCol: 48, colLetter: 'AP', color: '#991b1b' }
 };
 
 function getProjectSheetName_(websiteId) {
@@ -346,7 +345,7 @@ function ensureProjectSheet_(ss, site, dashboardGid) {
       setNavPill(sec.startCol + 2, '=HYPERLINK("#gid=' + gid + '&range=L3";"✍️ EDITOR")');
       setNavPill(sec.startCol + 3, '=HYPERLINK("#gid=' + gid + '&range=V3";"🔍 SEO")');
       setNavPill(sec.startCol + 4, '=HYPERLINK("#gid=' + gid + '&range=AF3";"🖼️ MEDIA")');
-      setNavPill(sec.startCol + 5, '=HYPERLINK("#gid=' + gid + '&range=AQ3";"🚀 PUBLISH")');
+      setNavPill(sec.startCol + 5, '=HYPERLINK("#gid=' + gid + '&range=AP3";"🚀 PUBLISH")');
     }
   });
 
@@ -416,12 +415,12 @@ function styleProjectSheet_(sheet) {
   sheet.setRowHeights(3, dataRowCount, 30);
 
   // Clip ultra-long raw JSON / Extracted Text columns so rows stay compact and clean
-  [10, 15, 19, 27, 28, 29, 42].forEach(function (colIdx) {
+  [10, 15, 19, 27, 28, 29, 41].forEach(function (colIdx) {
     sheet.getRange(3, colIdx, dataRowCount, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
   });
 
   // Center short badge/number columns
-  [4, 6, 7, 9, 20, 30, 39, 40, 41, 43].forEach(function (colIdx) {
+  [4, 6, 7, 9, 20, 30, 38, 39, 40, 42].forEach(function (colIdx) {
     sheet.getRange(3, colIdx, dataRowCount, 1).setHorizontalAlignment('center');
   });
 
@@ -476,13 +475,13 @@ function styleProjectSheet_(sheet) {
       .setRanges([sheet.getRange('T3:T500')]).build(),
     SpreadsheetApp.newConditionalFormatRule()
       .whenTextEqualTo('PASS').setBackground('#dcfce7').setFontColor('#166534').setBold(true)
-      .setRanges([sheet.getRange('AQ3:AQ500')]).build(),
+      .setRanges([sheet.getRange('AP3:AP500')]).build(),
     SpreadsheetApp.newConditionalFormatRule()
       .whenTextEqualTo('WARNING').setBackground('#fef9c3').setFontColor('#854d0e').setBold(true)
-      .setRanges([sheet.getRange('AQ3:AQ500')]).build(),
+      .setRanges([sheet.getRange('AP3:AP500')]).build(),
     SpreadsheetApp.newConditionalFormatRule()
       .whenTextEqualTo('ERROR').setBackground('#fee2e2').setFontColor('#991b1b').setBold(true)
-      .setRanges([sheet.getRange('AQ3:AQ500')]).build(),
+      .setRanges([sheet.getRange('AP3:AP500')]).build(),
     SpreadsheetApp.newConditionalFormatRule()
       .whenTextEqualTo('error').setBackground('#fee2e2').setFontColor('#991b1b').setBold(true)
       .setRanges([sheet.getRange('F3:F500')]).build(),
@@ -577,7 +576,7 @@ function renderDashboard_(ss, sheet, websites) {
       targetAddr,
       '=COUNTA(' + escapedTab + '!A3:A)',
       '=COUNTIF(' + escapedTab + '!T3:T;"published")',
-      '=COUNTIF(' + escapedTab + '!F3:F;"error")+COUNTIF(' + escapedTab + '!AQ3:AQ;"ERROR")'
+      '=COUNTIF(' + escapedTab + '!F3:F;"error")+COUNTIF(' + escapedTab + '!AP3:AP;"ERROR")'
     ];
   });
 

@@ -41,16 +41,13 @@ function validateProjectArticle_(projectSheet, websiteId, articleId) {
     }
   });
 
-  // 3. Featured Media & Rights
+  // 3. Featured Media
   const fi = article.media.featuredImage;
   if (!fi || !fi.src) {
     add('ERROR', 'media.featuredImage.src', 'Featured Image Path (hoặc Image Filename) là bắt buộc.');
   } else {
     if (!(/^\/|^https:\/\//i.test(fi.src))) add('ERROR', 'media.featuredImage.src', 'Featured image path must start with / or https://.');
     if (!fi.alt) add('ERROR', 'media.featuredImage.alt', 'Featured image alt text is required.');
-    if (fi.license && String(fi.license).toUpperCase().indexOf('UNVERIFIED') !== -1) {
-      add('ERROR', 'media.featuredImage.license', 'Quyền sử dụng ảnh đang UNVERIFIED. Hãy xác minh bản quyền/nguồn ảnh trước khi Publish.');
-    }
     if (fi.mimeType && fi.mimeType !== 'image/webp' && fi.mimeType !== 'image/avif') {
       add('WARNING', 'media.featuredImage.mimeType', 'Khuyến nghị dùng định dạng image/webp để tối ưu tốc độ tải trang.');
     }

@@ -33,7 +33,6 @@ function buildUniversalJsonFromProjectSheet_(projectSheet, articleId, siteRow) {
   if (row['Image Credit']) featuredImage.credit = String(row['Image Credit']);
   if (row['Image Width']) featuredImage.width = Number(row['Image Width']);
   if (row['Image Height']) featuredImage.height = Number(row['Image Height']);
-  if (row['Image License / Rights']) featuredImage.license = String(row['Image License / Rights']);
   if (row['Original Image URL']) featuredImage.originalUrl = String(row['Original Image URL']);
 
   const categoryName = String(row['Category'] || 'Tin tức').trim();

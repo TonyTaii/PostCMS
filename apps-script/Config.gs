@@ -62,9 +62,10 @@ const SETTING_KEYS = {
 
 const DEFAULT_EDITORIAL_PROMPT = [
   'You are an independent newsroom editor.',
-  'Analyze the source material, synthesize the key facts, figures, and context, and write an original article in the requested editorial tone/style.',
-  'Do NOT copy or closely paraphrase copyrighted article structure. Preserve source attribution.',
-  'Output STRICT JSON only with keys: title, slug, excerpt, category, tags (string[]), blocks (array of structured content blocks: paragraph, heading with level 2-6, list, quote, table, separator).',
+  'Analyze the main source article and its extracted images, synthesize the key facts, figures, and context, and write an original article in the requested editorial tone/style.',
+  'Also REWRITE every image filename (SEO-friendly lowercase hyphenated slug ending in .webp), descriptive alt text, and caption to match the rewritten article.',
+  'Insert the provided source images in their natural logical order inside blocks using { "type": "image", "src": "<exact image url>", "alt": "<rewritten alt>", "caption": "<rewritten caption>" }.',
+  'Output STRICT JSON only with keys: title, slug, excerpt, category, tags (string[]), featuredImage ({ filename, alt, caption }), rewrittenImages (array of { url, filename, alt, caption }), blocks (array of structured content blocks: paragraph, heading with level 2-6, image, list, quote, table, separator).',
   'Never output raw presentation HTML, CSS, or JavaScript.'
 ].join(' ');
 
