@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px 36px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      color: #1f2937;
+      background: #ffffff;
+      line-height: 1.7;
+      font-size: 15px;
+    }
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      font-size: 12px;
+      margin-bottom: 16px;
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #1e293b;
+      font-weight: 600;
+    }
+    .badge-blue { background: #dbeafe; color: #1e40af; }
+    .badge-green { background: #dcfce7; color: #166534; }
+    .seo-card {
+      padding: 12px 14px;
+      background: #fafafa;
+      border: 1px solid #e5e7eb;
+      border-left: 4px solid #2563eb;
+      border-radius: 6px;
+      margin-bottom: 20px;
+    }
+    .seo-label { font-size: 11px; text-transform: uppercase; color: #6b7280; font-weight: 700; margin-bottom: 4px; }
+    .seo-title { font-size: 16px; color: #1a0dab; font-weight: 600; margin: 0 0 2px; }
+    .seo-url { font-size: 12px; color: #006621; margin: 0 0 4px; }
+    .seo-desc { font-size: 13px; color: #4b5563; margin: 0; }
+    .kicker {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: #2563eb;
+      letter-spacing: 0.04em;
+    }
+    h1.article-title {
+      font-size: 26px;
+      line-height: 1.3;
+      margin: 6px 0 10px;
+      color: #111827;
+    }
+    .excerpt {
+      font-size: 16px;
+      color: #4b5563;
+      margin: 0 0 14px;
+      font-weight: 500;
+    }
+    .byline {
+      font-size: 12.5px;
+      color: #6b7280;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #e5e7eb;
+      margin-bottom: 18px;
+    }
+    figure {
+      margin: 18px 0;
+      padding: 10px;
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      text-align: center;
+    }
+    figure img {
+      max-width: 100%;
+      max-height: 420px;
+      height: auto;
+      border-radius: 4px;
+      display: block;
+      margin: 0 auto;
+    }
+    figcaption {
+      margin-top: 8px;
+      font-size: 12.5px;
+      color: #6b7280;
+      font-style: italic;
+    }
+    .body h2 { font-size: 20px; margin: 24px 0 10px; color: #111827; border-bottom: 1px solid #f1f5f9; padding-bottom: 4px; }
+    .body h3 { font-size: 17px; margin: 18px 0 8px; color: #1f2937; }
+    .body p { margin: 0 0 14px; }
+    .body ul, .body ol { margin: 0 0 16px; padding-left: 24px; }
+    .body li { margin-bottom: 6px; }
+    .body blockquote {
+      margin: 18px 0;
+      padding: 12px 16px;
+      border-left: 4px solid #64748b;
+      background: #f8fafc;
+      font-style: italic;
+      color: #334155;
+    }
+    .body blockquote footer { font-style: normal; font-size: 12.5px; color: #64748b; margin-top: 6px; }
+    .body table { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 13.5px; }
+    .body th, .body td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+    .body th { background: #f1f5f9; font-weight: 700; }
+    .body hr { border: 0; border-top: 1px solid #e2e8f0; margin: 22px 0; }
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .gallery-card {
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      padding: 6px;
+      background: #f9fafb;
+      font-size: 11.5px;
+      color: #4b5563;
+    }
+    .gallery-card img { width: 100%; height: 120px; object-fit: cover; border-radius: 4px; display: block; margin-bottom: 4px; }
+    .source-footer {
+      margin-top: 26px;
+      padding-top: 12px;
+      border-top: 1px solid #e5e7eb;
+      font-size: 12.5px;
+      color: #6b7280;
+    }
+    .empty-note { padding: 14px; background: #fef3c7; color: #92400e; border-radius: 6px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script>
+    const DATA = <?!= payloadJson ?>;
+
+    function esc(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderBlock(b, idx) {
+      if (!b || !b.type) return '';
+      switch (b.type) {
+        case 'paragraph':
+          return '<p>' + esc(b.text) + '</p>';
+        case 'heading': {
+          const lvl = Math.min(6, Math.max(2, Number(b.level) || 2));
+          return '<h' + lvl + '>' + esc(b.text) + '</h' + lvl + '>';
+        }
+        case 'image':
+          return '<figure>' +
+            (b.src ? '<img src="' + esc(b.src) + '" alt="' + esc(b.alt) + '" />' : '') +
+            '<figcaption>#' + (idx + 1) + ' ' + esc(b.caption || b.alt || b.src) + (b.credit ? ' (' + esc(b.credit) + ')' : '') + '</figcaption>' +
+            '</figure>';
+        case 'gallery': {
+          const imgs = (b.items || []).map(function (it) {
+            return '<div class="gallery-card"><img src="' + esc(it.src) + '" alt="' + esc(it.alt) + '" /><div>' + esc(it.alt || it.caption) + '</div></div>';
+          }).join('');
+          return '<div class="gallery-grid">' + imgs + '</div>';
+        }
+        case 'quote':
+          return '<blockquote><p>' + esc(b.text) + '</p>' +
+            (b.attribution ? '<footer>— ' + esc(b.attribution) + '</footer>' : '') +
+            '</blockquote>';
+        case 'list': {
+          const tag = b.style === 'ordered' ? 'ol' : 'ul';
+          return '<' + tag + '>' + (b.items || []).map(function (it) { return '<li>' + esc(it) + '</li>'; }).join('') + '</' + tag + '>';
+        }
+        case 'table': {
+          const cap = b.caption ? '<caption>' + esc(b.caption) + '</caption>' : '';
+          const th = '<thead><tr>' + (b.headers || []).map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead>';
+          const tb = '<tbody>' + (b.rows || []).map(function (row) {
+            return '<tr>' + (row || []).map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>';
+          }).join('') + '</tbody>';
+          return '<table>' + cap + th + tb + '</table>';
+        }
+        case 'video':
+        case 'embed':
+          return '<p><strong>[' + esc(b.type.toUpperCase()) + ']</strong> <a href="' + esc(b.url) + '" target="_blank" rel="noopener">' + esc(b.title || b.url) + '</a></p>';
+        case 'separator':
+          return '<hr />';
+        default:
+          return '';
+      }
+    }
+
+    const parts = [];
+
+    // 1. Meta strip
+    parts.push(
+      '<div class="meta-strip">' +
+        '<span class="badge badge-blue">' + esc(DATA.articleId) + '</span>' +
+        '<span class="badge">Dự án: ' + esc(DATA.websiteId) + '</span>' +
+        '<span class="badge badge-green">Trạng thái: ' + esc(DATA.status) + '</span>' +
+        (DATA.rewriteMode ? '<span class="badge">Mode: ' + esc(DATA.rewriteMode) + '</span>' : '') +
+        (DATA.rewriteTone ? '<span class="badge">Văn phong: ' + esc(DATA.rewriteTone) + '</span>' : '') +
+      '</div>'
+    );
+
+    // 2. SEO snippet preview
+    if (DATA.seoTitle || DATA.seoDescription) {
+      parts.push(
+        '<div class="seo-card">' +
+          '<div class="seo-label">SEO Snippet Preview' + (DATA.focusKeyphrase ? ' • Keyphrase: ' + esc(DATA.focusKeyphrase) : '') + '</div>' +
+          '<div class="seo-title">' + esc(DATA.seoTitle || DATA.title) + '</div>' +
+          '<div class="seo-url">/' + esc(DATA.slug) + '</div>' +
+          '<div class="seo-desc">' + esc(DATA.seoDescription || DATA.excerpt) + '</div>' +
+        '</div>'
+      );
+    }
+
+    // 3. Article Header
+    if (DATA.category) parts.push('<div class="kicker">' + esc(DATA.category) + '</div>');
+    parts.push('<h1 class="article-title">' + esc(DATA.title) + '</h1>');
+    if (DATA.excerpt) parts.push('<p class="excerpt">' + esc(DATA.excerpt) + '</p>');
+    parts.push(
+      '<div class="byline">Tác giả: <strong>' + esc(DATA.author) + '</strong>' +
+      (DATA.tags ? ' • Tags: ' + esc(DATA.tags) : '') +
+      (DATA.modifiedDate ? ' • Cập nhật: ' + esc(DATA.modifiedDate) : '') +
+      '</div>'
+    );
+
+    // 4. Featured Image
+    if (DATA.featuredImage && DATA.featuredImage.displayUrl) {
+      parts.push(
+        '<figure>' +
+          '<img src="' + esc(DATA.featuredImage.displayUrl) + '" alt="' + esc(DATA.featuredImage.alt) + '" />' +
+          '<figcaption><strong>Ảnh đại diện:</strong> ' + esc(DATA.featuredImage.caption || DATA.featuredImage.alt || DATA.featuredImage.path) +
+          (DATA.featuredImage.license ? ' • Bản quyền: ' + esc(DATA.featuredImage.license) : '') +
+          '</figcaption>' +
+        '</figure>'
+      );
+    }
+
+    // 5. Ordered Content Blocks
+    if (DATA.blocks && DATA.blocks.length > 0) {
+      parts.push('<div class="body">' + DATA.blocks.map(renderBlock).join('\n') + '</div>');
+    } else {
+      parts.push('<div class="empty-note">Chưa có Structured Content Blocks. Hãy chạy "Generate Article" trước khi xem Review.</div>');
+    }
+
+    // 6. Candidate / Gallery Images (in extracted order)
+    if (DATA.candidateImages && DATA.candidateImages.length > 0) {
+      const cards = DATA.candidateImages.map(function (img, idx) {
+        return '<div class="gallery-card">' +
+          '<img src="' + esc(img.url) + '" alt="' + esc(img.alt) + '" />' +
+          '<div><strong>#' + (idx + 1) + '</strong> ' + esc(img.alt || '(chưa có alt)') + '</div>' +
+        '</div>';
+      }).join('');
+      parts.push('<h3 style="margin-top:24px;">Hình ảnh tìm thấy từ nguồn (đúng thứ tự)</h3><div class="gallery-grid">' + cards + '</div>');
+    }
+
+    // 7. Source Attribution
+    if (DATA.source && (DATA.source.name || DATA.source.url)) {
+      parts.push(
+        '<div class="source-footer">Nguồn tham khảo: ' +
+        (DATA.source.url
+          ? '<a href="' + esc(DATA.source.url) + '" target="_blank" rel="noopener">' + esc(DATA.source.name || DATA.source.url) + '</a>'
+          : esc(DATA.source.name)) +
+        '</div>'
+      );
+    }
+
+    document.getElementById('root').innerHTML = parts.join('\n');
+  </script>
+</body>
+</html>

@@ -5,7 +5,10 @@
  */
 
 function validateProjectArticle_(projectSheet, websiteId, articleId) {
-  const site = findRowByColumn_(SHEETS.WEBSITES, 'Website ID', websiteId);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const site = ss.getSheetByName(SHEETS.WEBSITES)
+    ? findRowByColumn_(SHEETS.WEBSITES, 'Website ID', websiteId)
+    : null;
   const article = buildUniversalJsonFromProjectSheet_(projectSheet, articleId, site);
   const issues = [];
 

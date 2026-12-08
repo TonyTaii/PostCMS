@@ -1,71 +1,65 @@
 /**
- * Module F — Authenticated Website Preview Client (Project-Tab Aware).
- * Generates a short-lived HMAC-SHA256 token and sends the Draft JSON to the Worker/Website Preview Adapter.
- * Renders using the target website's REAL template (Next.js or Static); Draft is never public or indexed.
+ * Module F — Built-in In-Sheet Article Review (Clean Text + Basic CSS + Ordered Images).
+ * Opens directly inside Google Sheets as a modal dialog so editors can inspect
+ * layout, text flow, ordered images, and SEO snippet without needing a live website.
  */
 
-function requestWebsitePreview_(projectSheet, websiteId, articleId) {
-  const site = findRowByColumn_(SHEETS.WEBSITES, 'Website ID', websiteId);
-  if (!site) throw new Error('Website "' + websiteId + '" not found in WEBSITES sheet.');
-
-  const previewBaseUrl = String(site['Preview URL'] || '').trim().replace(/\/+$/, '');
-  if (!previewBaseUrl) {
-    throw new Error('Website "' + websiteId + '" chưa cấu hình Preview URL trong sheet WEBSITES.');
+function getArticleReviewPayload_(projectSheet, websiteId, articleId) {
+  const row = findRowByColumn_(projectSheet, 'Article ID', articleId);
+  if (!row) {
+    throw new Error('Không tìm thấy bài viết "' + articleId + '" trong tab ' + projectSheet.getName() + '.');
   }
 
-  const secret = getSecret_(SECRET_KEYS.PREVIEW_SECRET);
-  if (!secret || secret.length < 16) {
-    throw new Error('Preview HMAC Secret (tối thiểu 16 ký tự) phải được cấu hình trong Settings.');
-  }
-
-  const settings = getSettings_();
-  const draftArticle = buildUniversalJsonFromProjectSheet_(projectSheet, articleId, site);
-  draftArticle.status = 'draft';
-  draftArticle.seo.robots = Object.assign({}, draftArticle.seo.robots, { index: false, follow: false });
-
-  const token = signPreviewToken_({ articleId: articleId, siteId: websiteId }, secret, 900);
-  let previewUrl = '';
-
-  if (settings.workerBaseUrl) {
-    const headers = { 'X-Preview-Token': token };
-    const workerToken = getSecret_(SECRET_KEYS.WORKER_AUTH_TOKEN);
-    if (workerToken) headers['Authorization'] = 'Bearer ' + workerToken;
-
-    const resp = fetchWithRetry_(settings.workerBaseUrl + '/preview/draft', {
-      method: 'post',
-      contentType: 'application/json',
-      headers: headers,
-      payload: JSON.stringify({
-        articleId: articleId,
-        siteId: websiteId,
-        article: draftArticle
-      })
-    });
-    if (resp.getResponseCode() !== 200) {
-      throw new Error('Failed to store preview draft (HTTP ' + resp.getResponseCode() + ').');
-    }
-    const stored = JSON.parse(resp.getContentText());
-    previewUrl = previewBaseUrl + '?draftId=' + encodeURIComponent(stored.draftId) + '&token=' + encodeURIComponent(token);
-  } else {
-    previewUrl = previewBaseUrl + '?articleId=' + encodeURIComponent(articleId) + '&token=' + encodeURIComponent(token);
-  }
-
-  upsertRowByColumn_(projectSheet, 'Article ID', articleId, {
-    'Last Preview URL': previewUrl
+  const blocks = safeJsonParse_(row['Structured Content Blocks (JSON)'], []);
+  const candidateImages = safeJsonParse_(row['Candidate / Gallery Images (JSON)'], []);
+  const sourceObj = safeJsonParse_(row['Source Attribution (JSON)'], {
+    name: row['Source Name'] || '',
+    url: row['Source URL'] || ''
   });
 
-  return { previewUrl: previewUrl };
+  // For in-sheet review, prefer an absolute https:// URL so the image renders immediately in the modal
+  const rawFeatured = String(row['Featured Image Path'] || '').trim();
+  const originalUrl = String(row['Original Image URL'] || '').trim();
+  const displayFeaturedUrl = /^https?:\/\//i.test(rawFeatured)
+    ? rawFeatured
+    : (/^https?:\/\//i.test(originalUrl) ? originalUrl : '');
+
+  return {
+    websiteId: websiteId,
+    articleId: articleId,
+    status: String(row['Editorial Status'] || 'draft'),
+    rewriteMode: String(row['Rewrite Mode'] || ''),
+    rewriteTone: String(row['Rewrite Tone / Style'] || ''),
+    title: String(row['Title'] || '(Chưa có tiêu đề)'),
+    slug: String(row['Slug'] || ''),
+    excerpt: String(row['Excerpt'] || ''),
+    category: String(row['Category'] || ''),
+    tags: String(row['Tags'] || ''),
+    author: String(row['Author'] || 'Ban Biên Tập'),
+    modifiedDate: String(row['Modified Date'] || ''),
+    seoTitle: String(row['SEO Title'] || ''),
+    seoDescription: String(row['Meta Description'] || ''),
+    focusKeyphrase: String(row['Focus Keyphrase'] || ''),
+    featuredImage: {
+      displayUrl: displayFeaturedUrl,
+      path: rawFeatured,
+      alt: String(row['Image Alt Text'] || ''),
+      caption: String(row['Image Caption'] || ''),
+      credit: String(row['Image Credit'] || ''),
+      license: String(row['Image License / Rights'] || '')
+    },
+    blocks: Array.isArray(blocks) ? blocks : [],
+    candidateImages: Array.isArray(candidateImages) ? candidateImages : [],
+    source: sourceObj
+  };
 }
 
-function signPreviewToken_(payload, secret, ttlSeconds) {
-  const exp = Math.floor(Date.now() / 1000) + (ttlSeconds || 900);
-  const bodyObj = Object.assign({}, payload, { exp: exp });
-  const body = base64UrlEncode_(Utilities.newBlob(JSON.stringify(bodyObj)).getBytes());
-  const sigBytes = Utilities.computeHmacSha256Signature(body, secret);
-  const sig = base64UrlEncode_(sigBytes);
-  return body + '.' + sig;
-}
-
-function base64UrlEncode_(bytes) {
-  return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, '');
+function openArticleReviewModal_(projectSheet, websiteId, articleId) {
+  const payload = getArticleReviewPayload_(projectSheet, websiteId, articleId);
+  const template = HtmlService.createTemplateFromFile('ReviewModal');
+  template.payloadJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const html = template.evaluate()
+    .setWidth(860)
+    .setHeight(680);
+  SpreadsheetApp.getUi().showModalDialog(html, '👁️ Review bài viết: ' + articleId);
 }

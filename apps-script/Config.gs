@@ -184,7 +184,7 @@ function withLock_(fn, timeoutMs) {
 }
 
 function fetchWithRetry_(url, options, maxRetries) {
-  const retries = typeof maxRetries === 'number' ? maxRetries : 2;
+  const retries = typeof maxRetries === 'number' ? maxRetries : 4;
   let lastError = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -193,6 +193,7 @@ function fetchWithRetry_(url, options, maxRetries) {
       if (code >= 200 && code < 300) {
         return resp;
       }
+      // Retry on rate limit (429) and transient server/overload errors (500, 502, 503, 504)
       if (code >= 400 && code < 500 && code !== 429) {
         return resp;
       }
@@ -201,7 +202,8 @@ function fetchWithRetry_(url, options, maxRetries) {
       lastError = err;
     }
     if (attempt < retries) {
-      Utilities.sleep(Math.pow(2, attempt) * 1000);
+      const delayMs = Math.min(12000, Math.pow(2, attempt + 1) * 1000) + Math.floor(Math.random() * 500);
+      Utilities.sleep(delayMs);
     }
   }
   throw lastError || new Error('Network request failed after retries.');
@@ -250,11 +252,25 @@ function slugify_(input) {
     .slice(0, 160);
 }
 
+function generateNextArticleId_(projectSheet) {
+  let maxNum = 0;
+  if (projectSheet) {
+    const lastRow = projectSheet.getLastRow();
+    if (lastRow >= 3) {
+      const colA = projectSheet.getRange(3, 1, lastRow - 2, 1).getValues();
+      for (let i = 0; i < colA.length; i++) {
+        const val = String(colA[i][0] || '').trim();
+        const match = val.match(/^ART-(\d+)$/i);
+        if (match) {
+          const n = parseInt(match[1], 10);
+          if (n > maxNum) maxNum = n;
+        }
+      }
+    }
+  }
+  return 'ART-' + String(maxNum + 1).padStart(4, '0');
+}
+
 function generateArticleId_() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  return 'art-' + y + m + d + '-' + rand;
+  return generateNextArticleId_(SpreadsheetApp.getActiveSheet());
 }

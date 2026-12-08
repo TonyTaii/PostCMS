@@ -21,7 +21,7 @@ function onOpen() {
     .addItem('🔍 Generate SEO', 'menuGenerateSeo')
     .addSeparator()
     .addItem('✅ Validate Article', 'menuValidateArticle')
-    .addItem('👁️ Preview Website (Giao diện thật)', 'menuPreviewWebsite')
+    .addItem('👁️ Review bài viết (Text + Hình ảnh)', 'menuPreviewWebsite')
     .addItem('🚀 Publish Selected Article (GitHub / Bunny)', 'menuPublishSelectedArticle')
     .addItem('🔄 Refresh Cloudflare Deployments', 'menuRefreshDeployments')
     .addItem('📜 View Publishing Logs', 'menuViewPublishingLogs')
@@ -32,6 +32,49 @@ function onOpen() {
     .addItem('🗂️ Sync Project Tabs & DASHBOARD', 'menuSyncProjects')
     .addItem('🛠️ Setup / Initialize CMS Sheets', 'setupSpreadsheet')
     .addToUi();
+}
+
+/**
+ * Auto-generates sequential Article ID (ART-0001, ART-0002, ...) when a Source URL
+ * is pasted or typed into Column B ("Source URL") of any project tab ("SITE: ...").
+ */
+function onEdit(e) {
+  if (!e || !e.range) return;
+  const sheet = e.range.getSheet();
+  if (!isProjectSheet_(sheet)) return;
+
+  const startCol = e.range.getColumn();
+  const endCol = startCol + e.range.getNumColumns() - 1;
+  // Only trigger when Column B (col 2 = Source URL) is edited
+  if (startCol > 2 || endCol < 2) return;
+
+  const startRow = Math.max(3, e.range.getRow());
+  const endRow = e.range.getRow() + e.range.getNumRows() - 1;
+  if (endRow < 3) return;
+
+  const settings = getSettings_();
+  for (let r = startRow; r <= endRow; r++) {
+    const urlVal = String(sheet.getRange(r, 2).getValue() || '').trim();
+    if (!urlVal) continue;
+
+    const existingId = String(sheet.getRange(r, 1).getValue() || '').trim();
+    if (!existingId) {
+      const nextId = generateNextArticleId_(sheet);
+      sheet.getRange(r, 1).setValue(nextId);
+
+      // Auto-fill helpful defaults on that row if blank
+      const hostMatch = urlVal.match(/^https?:\/\/([^\/]+)/i);
+      const sourceName = hostMatch ? hostMatch[1].replace(/^www\./, '') : '';
+      if (!sheet.getRange(r, 3).getValue() && sourceName) sheet.getRange(r, 3).setValue(sourceName);
+      if (!sheet.getRange(r, 4).getValue()) sheet.getRange(r, 4).setValue('article');
+      if (!sheet.getRange(r, 5).getValue()) sheet.getRange(r, 5).setValue(new Date().toISOString());
+      if (!sheet.getRange(r, 6).getValue()) sheet.getRange(r, 6).setValue('new');
+      if (!sheet.getRange(r, 7).getValue()) sheet.getRange(r, 7).setValue(settings.defaultRewriteMode || REWRITE_MODES.REWRITE);
+      if (!sheet.getRange(r, 8).getValue()) sheet.getRange(r, 8).setValue(settings.editorialStyle || REWRITE_TONES[0]);
+      if (sheet.getRange(r, 9).getValue() === '') sheet.getRange(r, 9).setValue(0);
+      if (!sheet.getRange(r, 20).getValue()) sheet.getRange(r, 20).setValue('draft');
+    }
+  }
 }
 
 function menuJumpDashboard() { jumpToProjectSection('DASHBOARD'); }
@@ -57,7 +100,7 @@ function menuImportArticleUrl() {
   if (resp.getSelectedButton() !== ui.Button.OK) return;
 
   const url = validateExternalUrl_(resp.getResponseText());
-  const articleId = generateArticleId_();
+  const articleId = generateNextArticleId_(ctx.sheet);
   const hostMatch = url.match(/^https?:\/\/([^\/]+)/i);
   const sourceName = hostMatch ? hostMatch[1].replace(/^www\./, '') : 'External Source';
   const settings = getSettings_();
@@ -168,8 +211,7 @@ function menuValidateArticle() {
 
 function menuPreviewWebsite() {
   const ctx = getActiveProjectContext_(true);
-  const preview = requestWebsitePreview_(ctx.sheet, ctx.websiteId, ctx.articleId);
-  SpreadsheetApp.getUi().alert('Link xem trước trên giao diện thật của "' + ctx.websiteId + '" (hết hạn sau 15 phút, noindex):\n\n' + preview.previewUrl);
+  openArticleReviewModal_(ctx.sheet, ctx.websiteId, ctx.articleId);
 }
 
 function menuPublishSelectedArticle() {
