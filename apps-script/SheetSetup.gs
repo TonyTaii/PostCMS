@@ -240,27 +240,27 @@ function ensureProjectSheet_(ss, site, dashboardGid) {
 
   const gid = sheet.getSheetId();
 
-  // Row 1: Quick-Jump Navigation Bar (always refreshed so links never break)
+  // Row 1: Quick-Jump Navigation Bar (use ';' separator for universal locale compatibility, incl. vi_VN)
   const navValues = new Array(PROJECT_HEADERS.length).fill('');
-  navValues[0] = '=HYPERLINK("#gid=' + dashboardGid + '&range=A1","⬅ DASHBOARD")';
+  navValues[0] = '=HYPERLINK("#gid=' + dashboardGid + '&range=A1";"⬅ DASHBOARD")';
   navValues[1] = 'Dự án: ' + (site['Website Name'] || siteId) + ' (' + (site['Framework'] || 'static') + ' / ' + (site['Storage Type'] || 'github') + ')';
-  navValues[2] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.INBOX.colLetter + '3","📥 INBOX & REWRITE")';
-  navValues[3] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.EDITOR.colLetter + '3","✍️ EDITOR")';
-  navValues[4] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.SEO.colLetter + '3","🔍 SEO")';
-  navValues[5] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.MEDIA.colLetter + '3","🖼️ MEDIA")';
-  navValues[6] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.PUBLISH.colLetter + '3","🚀 PUBLISH")';
+  navValues[2] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.INBOX.colLetter + '3";"📥 INBOX & REWRITE")';
+  navValues[3] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.EDITOR.colLetter + '3";"✍️ EDITOR")';
+  navValues[4] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.SEO.colLetter + '3";"🔍 SEO")';
+  navValues[5] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.MEDIA.colLetter + '3";"🖼️ MEDIA")';
+  navValues[6] = '=HYPERLINK("#gid=' + gid + '&range=' + PROJECT_SECTIONS.PUBLISH.colLetter + '3";"🚀 PUBLISH")';
 
   // Repeat section jump links at each section start so editors can jump back from anywhere on the sheet!
   Object.keys(PROJECT_SECTIONS).forEach(function (key) {
     const sec = PROJECT_SECTIONS[key];
     if (sec.startCol > 1) {
       navValues[sec.startCol - 1] = sec.label;
-      navValues[sec.startCol] = '=HYPERLINK("#gid=' + dashboardGid + '&range=A1","⬅ DASHBOARD")';
-      navValues[sec.startCol + 1] = '=HYPERLINK("#gid=' + gid + '&range=A3","📥 INBOX")';
-      navValues[sec.startCol + 2] = '=HYPERLINK("#gid=' + gid + '&range=L3","✍️ EDITOR")';
-      navValues[sec.startCol + 3] = '=HYPERLINK("#gid=' + gid + '&range=V3","🔍 SEO")';
-      navValues[sec.startCol + 4] = '=HYPERLINK("#gid=' + gid + '&range=AF3","🖼️ MEDIA")';
-      navValues[sec.startCol + 5] = '=HYPERLINK("#gid=' + gid + '&range=AQ3","🚀 PUBLISH")';
+      navValues[sec.startCol] = '=HYPERLINK("#gid=' + dashboardGid + '&range=A1";"⬅ DASHBOARD")';
+      navValues[sec.startCol + 1] = '=HYPERLINK("#gid=' + gid + '&range=A3";"📥 INBOX")';
+      navValues[sec.startCol + 2] = '=HYPERLINK("#gid=' + gid + '&range=L3";"✍️ EDITOR")';
+      navValues[sec.startCol + 3] = '=HYPERLINK("#gid=' + gid + '&range=V3";"🔍 SEO")';
+      navValues[sec.startCol + 4] = '=HYPERLINK("#gid=' + gid + '&range=AF3";"🖼️ MEDIA")';
+      navValues[sec.startCol + 5] = '=HYPERLINK("#gid=' + gid + '&range=AQ3";"🚀 PUBLISH")';
     }
   });
 
@@ -317,10 +317,10 @@ function renderDashboard_(ss, sheet, websites) {
     .setFontColor('#ffffff');
   sheet.setRowHeight(1, 36);
 
-  // Quick links to global sheets
+  // Quick links to global sheets (use ';' separator for universal locale compatibility)
   sheet.getRange('A2:D2').setValues([[
-    '=HYPERLINK("#gid=' + websitesSheet.getSheetId() + '&range=A1","⚙️ QUẢN LÝ DANH SÁCH WEBSITES")',
-    '=HYPERLINK("#gid=' + logSheet.getSheetId() + '&range=A1","📜 XEM PUBLISH LOG")',
+    '=HYPERLINK("#gid=' + websitesSheet.getSheetId() + '&range=A1";"⚙️ QUẢN LÝ DANH SÁCH WEBSITES")',
+    '=HYPERLINK("#gid=' + logSheet.getSheetId() + '&range=A1";"📜 XEM PUBLISH LOG")',
     'Tổng số dự án: ' + websites.length,
     'Cập nhật: ' + new Date().toLocaleString()
   ]]);
@@ -357,13 +357,13 @@ function renderDashboard_(ss, sheet, websites) {
     return [
       siteId,
       site['Website Name'] || siteId,
-      tabGid ? '=HYPERLINK("#gid=' + tabGid + '&range=A3","👉 Mở ' + (site['Website Name'] || siteId) + '")' : '(Chưa tạo tab)',
+      tabGid ? '=HYPERLINK("#gid=' + tabGid + '&range=A3";"👉 Mở ' + (site['Website Name'] || siteId) + '")' : '(Chưa tạo tab)',
       site['Framework'] || 'static',
       storageType.toUpperCase(),
       targetAddr,
       '=COUNTA(' + escapedTab + '!A3:A)',
-      '=COUNTIF(' + escapedTab + '!T3:T,"published")',
-      '=COUNTIF(' + escapedTab + '!F3:F,"error")+COUNTIF(' + escapedTab + '!AQ3:AQ,"ERROR")'
+      '=COUNTIF(' + escapedTab + '!T3:T;"published")',
+      '=COUNTIF(' + escapedTab + '!F3:F;"error")+COUNTIF(' + escapedTab + '!AQ3:AQ;"ERROR")'
     ];
   });
 
