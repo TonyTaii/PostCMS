@@ -33,12 +33,12 @@ export async function handleExtract(request) {
     .replace(/<(?:nav|header|footer|aside|iframe|form|button)[\s\S]*?<\/(?:nav|header|footer|aside|iframe|form|button)>/gi, ' ');
 
   const containerPatterns = [
-    /<(?:div|article|section)[^>]+(?:class|id)=["'][^"']*(?:detail-content|contentdetail|fck_detail|singular-content|detail__content|article-content|article__body|cms-body|main-detail|entry-content|post-content|story-body|article-body)[^"']*["'][^>]*>/i,
-    /<article\b[^>]*>/i,
+    /<(?:div|section)[^>]+class=["'][^"']*(?:elementor-widget-theme-post-content|elementor-widget-post-content|wp-block-post-content)[^"']*["'][^>]*>/i,
+    /<(?:div|article|section)[^>]+(?:class|id)=["'][^"']*(?:detail-content|contentdetail|fck_detail|singular-content|detail__content|article-content|article__body|cms-body|main-detail|entry-content|post-content|story-body|article-body|single-post-content|post-body)[^"']*["'][^>]*>/i,
     /<main\b[^>]*>/i
   ];
 
-  let scope = working;
+  let scope = '';
   for (const re of containerPatterns) {
     const m = re.exec(working);
     if (m) {
@@ -50,9 +50,22 @@ export async function handleExtract(request) {
       }
     }
   }
+  if (!scope) {
+    const artRe = /<article\b([^>]*)>/gi;
+    let am;
+    while ((am = artRe.exec(working)) !== null) {
+      if (/(?:grid-item|post-card|related|teaser|card-item)/i.test(am[1])) continue;
+      const extracted = extractBalanced(working, am.index, 'article');
+      if (extracted && extracted.length > 250) {
+        scope = extracted;
+        break;
+      }
+    }
+  }
+  if (!scope) scope = working;
 
   // Strip related/sub-article boxes inside main container
-  const noiseRe = /<(div|section|aside|ul|p|table)\b[^>]*(?:(?:class|id)=["'][^"']*(?:related|relate|tin-lien-quan|tinlienquan|box-tin|more-news|recommend|suggest|comment|sidebar|widget|banner|advert|ads-|ad-|social|share|breadcrumb|tag-list|tags|author-box|newsletter|link-content-footer)[^"']*["']|type=["'](?:RelatedOneNews|RelatedNewsBox|RelatedNews|ReadMore)["'])[^>]*>/gi;
+  const noiseRe = /<(div|section|aside|ul|p|table)\b[^>]*(?:(?:class|id)=["'][^"']*(?:related|relate|tin-lien-quan|tinlienquan|box-tin|more-news|recommend|suggest|comment|sidebar|widget-posts|elementor-posts-container|banner|advert|ads-|ad-|social|share|breadcrumb|tag-list|tags|author-box|newsletter|link-content-footer)[^"']*["']|type=["'](?:RelatedOneNews|RelatedNewsBox|RelatedNews|ReadMore)["'])[^>]*>/gi;
   for (let i = 0; i < 40; i++) {
     noiseRe.lastIndex = 0;
     const m = noiseRe.exec(scope);

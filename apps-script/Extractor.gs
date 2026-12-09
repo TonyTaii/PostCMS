@@ -139,9 +139,10 @@ function extractMainArticleHtml_(sourceUrl) {
  */
 function extractBestMainContainer_(html) {
   const containerPatterns = [
-    // Vietnamese major news portals (CafeF/VCCorp, VnExpress, DanTri, TuoiTre, ThanhNien, Znews)
-    /<(?:div|article|section)[^>]+(?:class|id)=["'][^"']*(?:detail-content|contentdetail|fck_detail|singular-content|detail__content|article-content|article__body|cms-body|main-detail|entry-content|post-content|story-body|article-body)[^"']*["'][^>]*>/i,
-    /<article\b[^>]*>/i,
+    // WordPress Elementor & Gutenberg main post body
+    /<(?:div|section)[^>]+class=["'][^"']*(?:elementor-widget-theme-post-content|elementor-widget-post-content|wp-block-post-content)[^"']*["'][^>]*>/i,
+    // Vietnamese & international news portals (CafeF/VCCorp, VnExpress, DanTri, TuoiTre, ThanhNien, Znews, WordPress)
+    /<(?:div|article|section)[^>]+(?:class|id)=["'][^"']*(?:detail-content|contentdetail|fck_detail|singular-content|detail__content|article-content|article__body|cms-body|main-detail|entry-content|post-content|story-body|article-body|single-post-content|post-body)[^"']*["'][^>]*>/i,
     /<main\b[^>]*>/i
   ];
 
@@ -155,6 +156,17 @@ function extractBestMainContainer_(html) {
       if (extracted && extracted.length > 250) {
         return extracted;
       }
+    }
+  }
+
+  // Fallback to <article> ONLY if it is not a small related/grid card item
+  const articleRe = /<article\b([^>]*)>/gi;
+  let artMatch;
+  while ((artMatch = articleRe.exec(html)) !== null) {
+    if (/(?:grid-item|post-card|related|teaser|card-item)/i.test(artMatch[1])) continue;
+    const extracted = extractBalancedElement_(html, artMatch.index, 'article');
+    if (extracted && extracted.length > 250) {
+      return extracted;
     }
   }
   return '';
@@ -187,7 +199,7 @@ function extractBalancedElement_(html, startIdx, tagName) {
  */
 function stripNoiseBlocks_(html) {
   let out = html;
-  const noiseOpenRe = /<(div|section|aside|ul|p|table)\b[^>]*(?:(?:class|id)=["'][^"']*(?:related|relate|tin-lien-quan|tinlienquan|box-tin|more-news|recommend|suggest|comment|sidebar|widget|banner|advert|ads-|ad-|social|share|breadcrumb|tag-list|tags|author-box|newsletter|link-content-footer|box-embed-video-related|VCSortableInPreviewMode[^>]*Related)[^"']*["']|type=["'](?:RelatedOneNews|RelatedNewsBox|RelatedNews|ReadMore)["'])[^>]*>/gi;
+  const noiseOpenRe = /<(div|section|aside|ul|p|table)\b[^>]*(?:(?:class|id)=["'][^"']*(?:related|relate|tin-lien-quan|tinlienquan|box-tin|more-news|recommend|suggest|comment|sidebar|widget-posts|elementor-posts-container|banner|advert|ads-|ad-|social|share|breadcrumb|tag-list|tags|author-box|newsletter|link-content-footer|box-embed-video-related|VCSortableInPreviewMode[^>]*Related)[^"']*["']|type=["'](?:RelatedOneNews|RelatedNewsBox|RelatedNews|ReadMore)["'])[^>]*>/gi;
 
   // Iteratively strip matching balanced blocks
   let safety = 0;
