@@ -33,8 +33,8 @@ export function createRouter(deps: AppDependencies = {}) {
     }
 
     const store: PublisherStore = deps.store || (env.DB ? new D1PublisherStore(env.DB) : fallbackMemoryStore);
-    const storage: StorageAdapter = deps.storage || new BunnyStorageAdapter(deps.fetcher || fetch);
-    const fetcher = deps.fetcher || fetch;
+    const fetcher: typeof fetch = deps.fetcher || ((input, init) => globalThis.fetch(input, init));
+    const storage: StorageAdapter = deps.storage || new BunnyStorageAdapter(fetcher);
 
     try {
       const rawBody = method === 'GET' || method === 'HEAD' ? '' : await request.text();
