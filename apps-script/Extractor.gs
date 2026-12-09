@@ -240,8 +240,8 @@ function extractMainArticleImages_(mainHtml, sourceUrl) {
     else if (rawUrl.indexOf('/') === 0 && origin) rawUrl = origin + rawUrl;
     if (!/^https?:\/\//i.test(rawUrl)) continue;
 
-    // Filter out icons, logos, avatars, sprites, trackers, SVG, and ads
-    if (/(?:logo|icon|avatar|sprite|spacer|blank|loading|pixel|tracking|favicon|banner|ads|button|share|1x1|\.svg(?:\?|$))/i.test(rawUrl)) {
+    // Filter out icons, logos, avatars, sprites, trackers, SVG, and ads (use boundary-safe matching so "uploads" is never matched)
+    if (/(?:^|[\/_.-])(?:logo|icon|avatar|sprite|spacer|blank|loading|pixel|tracking|favicon|banner|ads?|button|share|1x1)(?:[\/_.-]|$)|\.svg(?:\?|$)/i.test(rawUrl)) {
       continue;
     }
 

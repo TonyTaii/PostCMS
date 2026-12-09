@@ -90,7 +90,7 @@ export async function handleExtract(request) {
     try {
       const resolved = new URL(srcMatch[1].trim(), targetUrl).toString();
       if (!/^https?:\/\//i.test(resolved) || seen.has(resolved)) continue;
-      if (/(?:logo|icon|avatar|sprite|spacer|blank|loading|pixel|tracking|favicon|banner|ads|button|share|1x1|\.svg(?:\?|$))/i.test(resolved)) continue;
+      if (/(?:^|[\/_.-])(?:logo|icon|avatar|sprite|spacer|blank|loading|pixel|tracking|favicon|banner|ads?|button|share|1x1)(?:[\/_.-]|$)|\.svg(?:\?|$)/i.test(resolved)) continue;
       seen.add(resolved);
       const altMatch = tag.match(/\balt=["']([^"']*)["']/i);
       images.push({ url: resolved, alt: altMatch ? altMatch[1].trim() : '' });
