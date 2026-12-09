@@ -3,8 +3,8 @@
 | Symptom / Error Code | Root Cause | Resolution |
 | --- | --- | --- |
 | `Chưa cấu hình PUBLISHER_WORKER_URL` or `PUBLISHER_HMAC_SECRET` | Apps Script Settings missing Worker URL or secret | Open **AI NEWSROOM -> Settings**, enter both fields (secret ≥ 16 chars), click **Save Settings**, and run **Check Worker Connection**. |
-| `401 AUTH_ERROR` (Invalid signature or timestamp skew) | `PUBLISHER_HMAC_SECRET` mismatch between Apps Script and Cloudflare Worker, or clock skew > 300s | Re-enter identical secret in both Apps Script Settings and `npx wrangler secret put PUBLISHER_HMAC_SECRET`. |
-| `409 AUTH_REPLAY_DETECTED` | Duplicate `X-Publisher-Nonce` submitted | Always generate a fresh UUID nonce per request (`WorkerClient.gs` does this automatically). |
+| `401 UNAUTHORIZED` (Invalid signature or timestamp skew) | `PUBLISHER_HMAC_SECRET` mismatch between Apps Script and Cloudflare Worker, or clock skew > 300s | Re-enter identical secret in both Apps Script Settings and `npx wrangler secret put PUBLISHER_HMAC_SECRET`. |
+| `409 REPLAY_DETECTED` | Duplicate `X-Publisher-Nonce` submitted | Always generate a fresh UUID nonce per request/retry (`WorkerClient.gs` does this automatically). |
 | `409 DUPLICATE_SLUG` | Another `article_id` already owns the same `slug` on this website | Edit the article's `Slug` column in `SITE: <Website ID>`, re-validate, and create a new batch. |
 | `409 LOCK_CONFLICT` during Finalize | Another batch is actively finalizing the same website | Wait 15–60 seconds and run **Retry Failed Jobs** or **Rebuild Website**. Locks expire automatically after 60s. |
 | `400 SSRF_BLOCKED` | Image URL points to localhost, private IP, or internal host | Replace the image URL with a valid public `https://` image URL. |

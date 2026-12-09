@@ -28,8 +28,8 @@ npm run dev         # wrangler dev (local development)
 
 1. Create D1 database and update `database_id` in `wrangler.toml`:
    ```bash
-   npx wrangler d1 create postcms_publisher
-   npx wrangler d1 migrations apply postcms_publisher --remote
+   npx wrangler d1 create postcms-publisher-db
+   npx wrangler d1 migrations apply postcms-publisher-db --remote
    ```
 2. Configure Worker secrets (NEVER commit secrets or put them in Google Sheets):
    ```bash

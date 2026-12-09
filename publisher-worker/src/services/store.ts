@@ -21,6 +21,7 @@ export interface PublisherStore {
 
   getArticleBySlug(websiteId: string, slug: string): Promise<PublishedArticleIndexEntry | null>;
   upsertPublishedArticle(entry: PublishedArticleIndexEntry): Promise<void>;
+  commitPublishedArticleAndJob(entry: PublishedArticleIndexEntry, job: JobRecord): Promise<void>;
   deletePublishedArticle(websiteId: string, articleId: string): Promise<void>;
   listPublishedArticles(websiteId: string): Promise<PublishedArticleIndexEntry[]>;
   getBatchSummary(batchId: string): Promise<BatchSummary | null>;
@@ -113,12 +114,13 @@ export class D1PublisherStore implements PublisherStore {
 
   async acquireWebsiteLock(websiteId: string, owner: string, ttlSeconds: number): Promise<boolean> {
     const nowSec = Math.floor(Date.now() / 1000);
-    await this.db.prepare('DELETE FROM website_locks WHERE website_id = ? AND expires_at < ?').bind(websiteId, nowSec).run();
-    const res = await this.db
-      .prepare('INSERT OR IGNORE INTO website_locks (website_id, locked_by, expires_at) VALUES (?, ?, ?)')
-      .bind(websiteId, owner, nowSec + ttlSeconds)
-      .run();
-    return (res.meta.changes ?? 0) > 0;
+    const results = await this.db.batch([
+      this.db.prepare('DELETE FROM website_locks WHERE website_id = ? AND expires_at < ?').bind(websiteId, nowSec),
+      this.db
+        .prepare('INSERT OR IGNORE INTO website_locks (website_id, locked_by, expires_at) VALUES (?, ?, ?)')
+        .bind(websiteId, owner, nowSec + ttlSeconds)
+    ]);
+    return (results[1]?.meta.changes ?? 0) > 0;
   }
 
   async releaseWebsiteLock(websiteId: string, owner: string): Promise<void> {
@@ -133,8 +135,18 @@ export class D1PublisherStore implements PublisherStore {
     return row ? mapJobRow(row) : null;
   }
 
-  async upsertJob(job: JobRecord): Promise<void> {
-    await this.db
+  private prepareUpsertBatchStmt(batchId: string, createdAt: string): D1PreparedStatement {
+    return this.db
+      .prepare(
+        `INSERT INTO batches (batch_id, status, created_at)
+         VALUES (?, 'PROCESSING', ?)
+         ON CONFLICT(batch_id) DO NOTHING`
+      )
+      .bind(batchId, createdAt);
+  }
+
+  private prepareUpsertJobStmt(job: JobRecord): D1PreparedStatement {
+    return this.db
       .prepare(
         `INSERT INTO jobs (
           job_id, batch_id, article_id, website_id, slug, action, status, attempts,
@@ -169,33 +181,11 @@ export class D1PublisherStore implements PublisherStore {
         job.created_at,
         job.updated_at,
         job.completed_at
-      )
-      .run();
+      );
   }
 
-  async getJobsByBatch(batchId: string): Promise<JobRecord[]> {
-    const res = await this.db.prepare('SELECT * FROM jobs WHERE batch_id = ? ORDER BY created_at ASC').bind(batchId).all<RawJobRow>();
-    return (res.results || []).map(mapJobRow);
-  }
-
-  async getJobsByBatchAndWebsite(batchId: string, websiteId: string): Promise<JobRecord[]> {
-    const res = await this.db
-      .prepare('SELECT * FROM jobs WHERE batch_id = ? AND website_id = ? ORDER BY created_at ASC')
-      .bind(batchId, websiteId)
-      .all<RawJobRow>();
-    return (res.results || []).map(mapJobRow);
-  }
-
-  async getArticleBySlug(websiteId: string, slug: string): Promise<PublishedArticleIndexEntry | null> {
-    const row = await this.db
-      .prepare('SELECT * FROM published_articles WHERE website_id = ? AND slug = ?')
-      .bind(websiteId, slug)
-      .first<RawArticleRow>();
-    return row ? mapArticleRow(row) : null;
-  }
-
-  async upsertPublishedArticle(entry: PublishedArticleIndexEntry): Promise<void> {
-    await this.db
+  private prepareUpsertArticleStmt(entry: PublishedArticleIndexEntry): D1PreparedStatement {
+    return this.db
       .prepare(
         `INSERT INTO published_articles (
           website_id, article_id, slug, title, excerpt, category_name, category_slug,
@@ -239,8 +229,47 @@ export class D1PublisherStore implements PublisherStore {
         entry.template_id,
         entry.template_version,
         JSON.stringify(entry.content_json)
-      )
-      .run();
+      );
+  }
+
+  async upsertJob(job: JobRecord): Promise<void> {
+    await this.db.batch([
+      this.prepareUpsertBatchStmt(job.batch_id, job.created_at),
+      this.prepareUpsertJobStmt(job)
+    ]);
+  }
+
+  async getJobsByBatch(batchId: string): Promise<JobRecord[]> {
+    const res = await this.db.prepare('SELECT * FROM jobs WHERE batch_id = ? ORDER BY created_at ASC').bind(batchId).all<RawJobRow>();
+    return (res.results || []).map(mapJobRow);
+  }
+
+  async getJobsByBatchAndWebsite(batchId: string, websiteId: string): Promise<JobRecord[]> {
+    const res = await this.db
+      .prepare('SELECT * FROM jobs WHERE batch_id = ? AND website_id = ? ORDER BY created_at ASC')
+      .bind(batchId, websiteId)
+      .all<RawJobRow>();
+    return (res.results || []).map(mapJobRow);
+  }
+
+  async getArticleBySlug(websiteId: string, slug: string): Promise<PublishedArticleIndexEntry | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM published_articles WHERE website_id = ? AND slug = ?')
+      .bind(websiteId, slug)
+      .first<RawArticleRow>();
+    return row ? mapArticleRow(row) : null;
+  }
+
+  async upsertPublishedArticle(entry: PublishedArticleIndexEntry): Promise<void> {
+    await this.prepareUpsertArticleStmt(entry).run();
+  }
+
+  async commitPublishedArticleAndJob(entry: PublishedArticleIndexEntry, job: JobRecord): Promise<void> {
+    await this.db.batch([
+      this.prepareUpsertBatchStmt(job.batch_id, job.created_at),
+      this.prepareUpsertArticleStmt(entry),
+      this.prepareUpsertJobStmt(job)
+    ]);
   }
 
   async deletePublishedArticle(websiteId: string, articleId: string): Promise<void> {
@@ -323,6 +352,11 @@ export class MemoryPublisherStore implements PublisherStore {
 
   async upsertPublishedArticle(entry: PublishedArticleIndexEntry): Promise<void> {
     this.articles.set(`${entry.website_id}::${entry.article_id}`, structuredClone(entry));
+  }
+
+  async commitPublishedArticleAndJob(entry: PublishedArticleIndexEntry, job: JobRecord): Promise<void> {
+    this.articles.set(`${entry.website_id}::${entry.article_id}`, structuredClone(entry));
+    this.jobs.set(job.job_id, structuredClone(job));
   }
 
   async deletePublishedArticle(websiteId: string, articleId: string): Promise<void> {

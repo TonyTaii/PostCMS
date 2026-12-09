@@ -11,7 +11,7 @@
 
 - Every mutating and read API endpoint under `/api/v1/*` (except `/api/v1/health`) requires:
   - `X-Publisher-Timestamp`: Unix seconds within ±300s (`ALLOWED_TIMESTAMP_SKEW_SECONDS`) to block stale captures.
-  - `X-Publisher-Nonce`: Unique UUID persisted in D1 `replay_nonces` (expired entries pruned automatically); reusing a nonce returns `409 AUTH_REPLAY_DETECTED`.
+  - `X-Publisher-Nonce`: Unique UUID persisted in D1 `replay_nonces` (expired entries pruned automatically); reusing a nonce returns `409 REPLAY_DETECTED`.
   - `X-Publisher-Signature`: Constant-time verified `HMAC-SHA256` over `timestamp.nonce.METHOD.pathname.rawBody`.
 
 ## 3. SSRF & Image Binary Validation

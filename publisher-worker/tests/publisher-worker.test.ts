@@ -58,17 +58,29 @@ class MockBunnyStorage implements StorageAdapter {
 function createMockFetcher(): typeof fetch {
   return (async (input: RequestInfo | URL): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.endsWith('.png')) {
-      return new Response(VALID_PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } });
+    if (url.endsWith('/redirect-to-loopback.png')) {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: 'http://127.0.0.1/secret.png' }
+      });
     }
-    if (url.endsWith('.webp')) {
-      return new Response(VALID_WEBP_BYTES, { status: 200, headers: { 'Content-Type': 'image/webp' } });
+    if (url.endsWith('/huge-image.png')) {
+      return new Response(VALID_PNG_BYTES, {
+        status: 200,
+        headers: { 'Content-Type': 'image/png', 'Content-Length': String(10 * 1024 * 1024) }
+      });
     }
     if (url.endsWith('/fake-image.jpg')) {
       return new Response('<html><body>Not an image</body></html>', {
         status: 200,
         headers: { 'Content-Type': 'image/jpeg' }
       });
+    }
+    if (url.endsWith('.png')) {
+      return new Response(VALID_PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } });
+    }
+    if (url.endsWith('.webp')) {
+      return new Response(VALID_WEBP_BYTES, { status: 200, headers: { 'Content-Type': 'image/webp' } });
     }
     return new Response('Not found', { status: 404 });
   }) as typeof fetch;
@@ -563,4 +575,210 @@ test('Test 5: Idempotent Job replay does not re-upload; HMAC/replay/SSRF/fake-im
   assert.equal(rebuildRes.status, 200);
   const rebuildBody = (await rebuildRes.json()) as { rebuild: { published_articles_count: number } };
   assert.equal(rebuildBody.rebuild.published_articles_count, 1);
+});
+
+// ============================================================================
+// TEST 6: Audit Hardening — IPv6 SSRF, Redirect SSRF, >8MB Limit, UTF-8 HMAC
+// ============================================================================
+test('Test 6: Blocks IPv6 SSRF, redirect SSRF, >8MB images, and accepts Vietnamese UTF-8 HMAC', async () => {
+  const store = new MemoryPublisherStore();
+  const storage = new MockBunnyStorage();
+  const router = createRouter({ store, storage, fetcher: createMockFetcher() });
+  const env = createTestEnv();
+
+  const blockedUrls = [
+    'http://[fe80::1]/a.png',
+    'http://[fd00::1]/a.png',
+    'http://[::ffff:127.0.0.1]/a.png',
+    'https://source.example.com/redirect-to-loopback.png'
+  ];
+
+  for (let i = 0; i < blockedUrls.length; i++) {
+    const art = makeSampleArticle(`ART-V6-${i}`, `v6-test-${i}`, 'Tin Tuc', 'tin-tuc', 'https://techdaily.example.com');
+    art.media.featuredImage.src = blockedUrls[i];
+    const res = await router(
+      await signedRequest('POST', '/api/v1/articles/publish', {
+        api_version: '1.0',
+        batch_id: 'BATCH-SEC-V6',
+        job_id: `JOB-V6-${i}`,
+        action: 'publish',
+        website: { website_id: 'SITE001', template_id: 'NEWS01', template_version: '1.0.0' },
+        article: {
+          article_id: `ART-V6-${i}`,
+          slug: `v6-test-${i}`,
+          content_hash: await sha256Hex(JSON.stringify(art)),
+          content_json: art,
+          images: []
+        }
+      }),
+      env
+    );
+    assert.equal(res.status, 400, `Expected 400 SSRF_BLOCKED for ${blockedUrls[i]}`);
+    const body = (await res.json()) as { error: { code: string } };
+    assert.equal(body.error.code, 'SSRF_BLOCKED');
+  }
+
+  // Huge image (>8MB Content-Length) rejected with 400 IMAGE_TOO_LARGE
+  const hugeArt = makeSampleArticle('ART-HUGE', 'huge-img-test', 'Tin Tuc', 'tin-tuc', 'https://techdaily.example.com');
+  hugeArt.media.featuredImage.src = 'https://source.example.com/huge-image.png';
+  const hugeRes = await router(
+    await signedRequest('POST', '/api/v1/articles/publish', {
+      api_version: '1.0',
+      batch_id: 'BATCH-SEC-V6',
+      job_id: 'JOB-HUGE',
+      action: 'publish',
+      website: { website_id: 'SITE001', template_id: 'NEWS01', template_version: '1.0.0' },
+      article: {
+        article_id: 'ART-HUGE',
+        slug: 'huge-img-test',
+        content_hash: await sha256Hex(JSON.stringify(hugeArt)),
+        content_json: hugeArt,
+        images: []
+      }
+    }),
+    env
+  );
+  assert.equal(hugeRes.status, 400);
+  const hugeBody = (await hugeRes.json()) as { error: { code: string } };
+  assert.equal(hugeBody.error.code, 'IMAGE_TOO_LARGE');
+
+  // Vietnamese UTF-8 payload signs & publishes cleanly
+  const vnArt = makeSampleArticle('ART-VN', 'tien-do-du-an-viet-nam', 'Bất Động Sản', 'bat-dong-san', 'https://techdaily.example.com');
+  vnArt.content.title = 'Tiến độ dự án bất động sản tháng 12/2026 tại TP.HCM';
+  const vnRes = await router(
+    await signedRequest('POST', '/api/v1/articles/publish', {
+      api_version: '1.0',
+      batch_id: 'BATCH-VN',
+      job_id: 'JOB-VN-001',
+      action: 'publish',
+      website: { website_id: 'SITE001', template_id: 'NEWS01', template_version: '1.0.0' },
+      article: {
+        article_id: 'ART-VN',
+        slug: 'tien-do-du-an-viet-nam',
+        content_hash: await sha256Hex(JSON.stringify(vnArt)),
+        content_json: vnArt,
+        images: []
+      }
+    }),
+    env
+  );
+  assert.equal(vnRes.status, 200);
+});
+
+// ============================================================================
+// TEST 7: Audit Hardening — Finalize Lock Conflict, In-Flight TTL & originalUrl
+// ============================================================================
+test('Test 7: Enforces Finalize LOCK_CONFLICT, JOB_IN_PROGRESS TTL takeover, and uploads featured originalUrl', async () => {
+  const store = new MemoryPublisherStore();
+  const storage = new MockBunnyStorage();
+  const router = createRouter({ store, storage, fetcher: createMockFetcher() });
+  const env = createTestEnv();
+
+  // 1. Pre-acquire website lock -> Finalize must return 409 LOCK_CONFLICT
+  await store.acquireWebsiteLock('SITE001', 'other-batch:123', 60);
+  const lockRes = await router(
+    await signedRequest('POST', '/api/v1/batches/finalize', {
+      batch_id: 'BATCH-LOCK-TEST',
+      website_id: 'SITE001',
+      action: 'finalize',
+      website: { website_id: 'SITE001', template_id: 'NEWS01', template_version: '1.0.0' }
+    }),
+    env
+  );
+  assert.equal(lockRes.status, 409);
+  const lockBody = (await lockRes.json()) as { error: { code: string } };
+  assert.equal(lockBody.error.code, 'LOCK_CONFLICT');
+  await store.releaseWebsiteLock('SITE001', 'other-batch:123');
+
+  // 2. Fresh in-flight PROCESSING job -> returns 409 JOB_IN_PROGRESS (never 200!)
+  const art = makeSampleArticle('ART-INFLIGHT', 'inflight-post', 'Cong Nghe', 'cong-nghe', 'https://techdaily.example.com');
+  const nowIso = new Date().toISOString();
+  await store.upsertJob({
+    job_id: 'JOB-INFLIGHT-1',
+    batch_id: 'BATCH-IF',
+    article_id: 'ART-INFLIGHT',
+    website_id: 'SITE001',
+    slug: 'inflight-post',
+    action: 'publish',
+    status: 'PROCESSING',
+    attempts: 1,
+    content_hash: 'hash-1',
+    article_url: null,
+    uploaded_files: [],
+    error_code: null,
+    error_message: null,
+    created_at: nowIso,
+    updated_at: nowIso,
+    completed_at: null
+  });
+
+  const payload = {
+    api_version: '1.0',
+    batch_id: 'BATCH-IF',
+    job_id: 'JOB-INFLIGHT-1',
+    action: 'publish',
+    website: { website_id: 'SITE001', template_id: 'NEWS01', template_version: '1.0.0' },
+    article: {
+      article_id: 'ART-INFLIGHT',
+      slug: 'inflight-post',
+      content_hash: await sha256Hex(JSON.stringify(art)),
+      content_json: art,
+      images: []
+    }
+  };
+  const freshRes = await router(await signedRequest('POST', '/api/v1/articles/publish', payload), env);
+  assert.equal(freshRes.status, 409);
+  const freshBody = (await freshRes.json()) as { error: { code: string } };
+  assert.equal(freshBody.error.code, 'JOB_IN_PROGRESS');
+
+  // Stale PROCESSING (>3 min old) -> allowed to take over and succeed!
+  const staleIso = new Date(Date.now() - 180_000).toISOString();
+  await store.upsertJob({
+    job_id: 'JOB-INFLIGHT-1',
+    batch_id: 'BATCH-IF',
+    article_id: 'ART-INFLIGHT',
+    website_id: 'SITE001',
+    slug: 'inflight-post',
+    action: 'publish',
+    status: 'PROCESSING',
+    attempts: 1,
+    content_hash: 'hash-1',
+    article_url: null,
+    uploaded_files: [],
+    error_code: null,
+    error_message: null,
+    created_at: staleIso,
+    updated_at: staleIso,
+    completed_at: null
+  });
+  const takeoverRes = await router(await signedRequest('POST', '/api/v1/articles/publish', payload), env);
+  assert.equal(takeoverRes.status, 200);
+
+  // 3. Featured image with predicted CDN src + external originalUrl must upload originalUrl to media/<id>/
+  const origArt = makeSampleArticle('ART-ORIG', 'orig-url-post', 'Cong Nghe', 'cong-nghe', 'https://techdaily.example.com');
+  origArt.media.featuredImage.src = 'https://cdn1.example.com/images/posts/ART-ORIG/predicted.webp';
+  origArt.media.featuredImage.originalUrl = 'https://source.example.com/assets/cover-photo.png';
+  const origRes = await router(
+    await signedRequest('POST', '/api/v1/articles/publish', {
+      api_version: '1.0',
+      batch_id: 'BATCH-ORIG',
+      job_id: 'JOB-ORIG-1',
+      action: 'publish',
+      website: { website_id: 'SITE001', template_id: 'NEWS01', template_version: '1.0.0' },
+      article: {
+        article_id: 'ART-ORIG',
+        slug: 'orig-url-post',
+        content_hash: await sha256Hex(JSON.stringify(origArt)),
+        content_json: origArt,
+        images: []
+      }
+    }),
+    env
+  );
+  assert.equal(origRes.status, 200);
+  const origBody = (await origRes.json()) as { job: { uploaded_files: string[] } };
+  assert.ok(
+    origBody.job.uploaded_files.some((f) => f.startsWith('media/ART-ORIG/featured-')),
+    'Must download and upload originalUrl to Bunny media/ART-ORIG/featured-*'
+  );
 });

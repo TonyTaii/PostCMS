@@ -64,17 +64,20 @@ export async function processArticleImages(
       );
     }
 
-    const buf = await resp.arrayBuffer();
-    if (buf.byteLength > MAX_IMAGE_BYTES) {
-      throw new PublisherError(
-        'IMAGE_TOO_LARGE',
-        `Image exceeds ${MAX_IMAGE_BYTES} byte limit: ${trimmed}`,
-        400,
-        false
-      );
+    const contentLengthHeader = resp.headers.get('Content-Length');
+    if (contentLengthHeader) {
+      const declaredLen = Number(contentLengthHeader);
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_IMAGE_BYTES) {
+        throw new PublisherError(
+          'IMAGE_TOO_LARGE',
+          `Image Content-Length (${declaredLen} bytes) exceeds ${MAX_IMAGE_BYTES} byte limit: ${trimmed}`,
+          400,
+          false
+        );
+      }
     }
 
-    const bytes = new Uint8Array(buf);
+    const bytes = await readResponseBytesWithLimit(resp, MAX_IMAGE_BYTES, trimmed);
     const detected = detectImageMagicBytes(bytes);
     if (!detected) {
       throw new PublisherError(
@@ -95,11 +98,21 @@ export async function processArticleImages(
   }
 
   // 1. Featured Image
+  // If featuredImage.src is NOT already hosted under this article's Bunny media path
+  // (e.g., JsonGenerator auto-computed a predicted CDN URL before upload) and originalUrl exists,
+  // download and upload originalUrl so the featured image is guaranteed to exist on Bunny!
   if (article.media.featuredImage) {
+    const mediaPrefix = `${website.cdnDomain}/media/${article.id}/`;
+    const currentSrc = (article.media.featuredImage.src || '').trim();
+    const origUrl = (article.media.featuredImage.originalUrl || '').trim();
+
     const featSource =
-      /^https?:\/\//i.test(article.media.featuredImage.src)
-        ? article.media.featuredImage.src
-        : article.media.featuredImage.originalUrl || article.media.featuredImage.src;
+      !currentSrc.startsWith(mediaPrefix) && /^https?:\/\//i.test(origUrl)
+        ? origUrl
+        : /^https?:\/\//i.test(currentSrc)
+          ? currentSrc
+          : origUrl;
+
     if (/^https?:\/\//i.test(featSource)) {
       const cdnUrl = await processSingleUrl(featSource, 'featured');
       article.media.featuredImage.src = cdnUrl;
@@ -127,4 +140,47 @@ export async function processArticleImages(
   }
 
   return { article, uploadedFiles };
+}
+
+async function readResponseBytesWithLimit(resp: Response, maxBytes: number, url: string): Promise<Uint8Array> {
+  if (!resp.body) {
+    const buf = await resp.arrayBuffer();
+    if (buf.byteLength > maxBytes) {
+      throw new PublisherError('IMAGE_TOO_LARGE', `Image exceeds ${maxBytes} byte limit: ${url}`, 400, false);
+    }
+    return new Uint8Array(buf);
+  }
+
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new PublisherError(
+          'IMAGE_TOO_LARGE',
+          `Image stream exceeds ${maxBytes} byte limit: ${url}`,
+          400,
+          false
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
 }

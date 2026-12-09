@@ -20,7 +20,7 @@ function signWorkerRequest_(method, pathname, rawBody, secret) {
   const timestamp = String(Math.floor(Date.now() / 1000));
   const nonce = Utilities.getUuid();
   const signingInput = timestamp + '.' + nonce + '.' + method.toUpperCase() + '.' + pathname + '.' + rawBody;
-  const sigBytes = Utilities.computeHmacSha256Signature(signingInput, secret);
+  const sigBytes = Utilities.computeHmacSha256Signature(signingInput, secret, Utilities.Charset.UTF_8);
   const signature = sigBytes.map(function (b) {
     const v = (b < 0 ? b + 256 : b).toString(16);
     return v.length === 1 ? '0' + v : v;
@@ -36,35 +36,61 @@ function signWorkerRequest_(method, pathname, rawBody, secret) {
 function callPublisherWorker_(method, pathname, bodyObj) {
   const cfg = getPublisherWorkerConfig_();
   const rawBody = bodyObj ? JSON.stringify(bodyObj) : '';
-  const headers = signWorkerRequest_(method, pathname, rawBody, cfg.secret);
+  const maxRetries = 2;
+  let lastErr = null;
 
-  const opts = {
-    method: method.toLowerCase(),
-    contentType: 'application/json',
-    headers: headers
-  };
-  if (rawBody) opts.payload = rawBody;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    // Generate a FRESH timestamp, nonce, and HMAC signature on EVERY retry attempt
+    const headers = signWorkerRequest_(method, pathname, rawBody, cfg.secret);
+    const opts = {
+      method: method.toLowerCase(),
+      contentType: 'application/json',
+      headers: headers,
+      muteHttpExceptions: true
+    };
+    if (rawBody) opts.payload = rawBody;
 
-  const resp = fetchWithRetry_(cfg.baseUrl + pathname, opts, 2);
-  const code = resp.getResponseCode();
-  const text = resp.getContentText();
-  let parsed = null;
-  try {
-    parsed = JSON.parse(text);
-  } catch (e) {
-    parsed = { ok: false, error: { code: 'INVALID_RESPONSE', message: text.slice(0, 300) } };
-  }
+    let resp = null;
+    try {
+      resp = UrlFetchApp.fetch(cfg.baseUrl + pathname, opts);
+    } catch (netErr) {
+      lastErr = netErr;
+      if (attempt < maxRetries) {
+        Utilities.sleep(Math.min(8000, Math.pow(2, attempt + 1) * 1000) + Math.floor(Math.random() * 400));
+        continue;
+      }
+      throw netErr;
+    }
 
-  if (code < 200 || code >= 300 || !parsed.ok) {
+    const code = resp.getResponseCode();
+    const text = resp.getContentText();
+    let parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      parsed = { ok: false, error: { code: 'INVALID_RESPONSE', message: text.slice(0, 300), retryable: code >= 500 } };
+    }
+
+    if (code >= 200 && code < 300 && parsed && parsed.ok) {
+      return parsed;
+    }
+
     const errMsg = (parsed && parsed.error && parsed.error.message) || ('HTTP ' + code + ': ' + text.slice(0, 250));
     const errCode = (parsed && parsed.error && parsed.error.code) || ('HTTP_' + code);
+    const isRetryable = Boolean((parsed && parsed.error && parsed.error.retryable) || code === 429 || code >= 500);
     const err = new Error('[' + errCode + '] ' + errMsg);
     err.errorCode = errCode;
-    err.retryable = Boolean(parsed && parsed.error && parsed.error.retryable);
+    err.retryable = isRetryable;
+    lastErr = err;
+
+    if (isRetryable && attempt < maxRetries) {
+      Utilities.sleep(Math.min(8000, Math.pow(2, attempt + 1) * 1000) + Math.floor(Math.random() * 400));
+      continue;
+    }
     throw err;
   }
 
-  return parsed;
+  throw lastErr || new Error('Publisher Worker request failed after retries.');
 }
 
 function workerHealthCheck_() {

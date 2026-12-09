@@ -18,7 +18,7 @@
    - Eligible `approved` articles are queued in `PUBLISH QUEUE` with status `QUEUED` and a unique `Batch ID` + `Job ID`.
    - Articles that are not `approved`, have validation errors, duplicate slugs, active jobs, or identical `Content Hash` (already published & unchanged) are safely skipped with clear reasons.
 4. **Publish Batch**: Click **AI NEWSROOM -> PUBLISHING -> Publish Batch** and confirm.
-   - Apps Script acquires a Document Lock and processes up to **5 jobs per execution** within a safe 4m30s time budget.
+   - Apps Script acquires a Document Lock and processes up to **5 jobs per execution** within a safe 4m00s (`240000` ms) time budget.
    - If more jobs remain, Apps Script automatically schedules a 1-minute continuation trigger until the queue is drained.
    - Once all jobs for a website in the batch complete, Apps Script calls Worker **Finalize** once per website to update `news/index.html`, `index.html`, affected `category/<slug>/index.html`, `sitemap.xml`, and `robots.txt`.
 5. **Monitor Progress**: Open `PUBLISH BATCHES` via **AI NEWSROOM -> PUBLISHING -> View Batch Status** or inspect `PUBLISH QUEUE` and `PUBLISH LOG`.

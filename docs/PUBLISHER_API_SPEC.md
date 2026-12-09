@@ -9,7 +9,7 @@ Every authenticated request MUST include:
 | Header | Description |
 | --- | --- |
 | `X-Publisher-Timestamp` | Unix epoch seconds (must be within ±300s of Worker time) |
-| `X-Publisher-Nonce` | Unique UUID per request (stored in D1 `replay_nonces`; reuse returns `409 AUTH_REPLAY_DETECTED`) |
+| `X-Publisher-Nonce` | Unique UUID per request (stored in D1 `replay_nonces`; reuse returns `409 REPLAY_DETECTED`) |
 | `X-Publisher-Signature` | Lowercase hex `HMAC-SHA256(secret, "<timestamp>.<nonce>.<METHOD>.<pathname>.<rawBody>")` |
 
 ## 2. Endpoints
@@ -101,4 +101,4 @@ Full rebuild of all listing pages, category pages, `sitemap.xml`, and `robots.tx
 }
 ```
 
-Key error codes: `AUTH_ERROR` (401), `AUTH_REPLAY_DETECTED` (409), `VALIDATION_ERROR` (400), `DUPLICATE_SLUG` (409), `LOCK_CONFLICT` (409), `SSRF_BLOCKED` (400), `IMAGE_INVALID_BINARY` (400), `BUNNY_AUTH_ERROR` (502), `BUNNY_UPLOAD_ERROR` (502, retryable).
+Key error codes: `UNAUTHORIZED` (401), `REPLAY_DETECTED` (409), `VALIDATION_ERROR` (400), `DUPLICATE_SLUG` (409), `JOB_IN_PROGRESS` (409, retryable), `LOCK_CONFLICT` (409, retryable), `SSRF_BLOCKED` (400), `IMAGE_INVALID_BINARY` (400), `IMAGE_TOO_LARGE` (400), `BUNNY_AUTH_ERROR` (502), `BUNNY_UPLOAD_ERROR` (502, retryable).

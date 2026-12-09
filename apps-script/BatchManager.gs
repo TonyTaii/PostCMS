@@ -180,6 +180,12 @@ function processPublishingBatch_(optionalBatchId) {
           };
 
           const workerRes = workerPublishArticle_(payload);
+          if (!workerRes || !workerRes.job || workerRes.job.status !== PUBLISH_STATE.PUBLISHED) {
+            throw new Error(
+              'Worker returned non-PUBLISHED job state: ' +
+              (workerRes && workerRes.job ? workerRes.job.status : 'unknown')
+            );
+          }
           handleJobSuccess_(jobRow, projectSheet, {
             workerJobId: workerRes.job.job_id,
             articleUrl: workerRes.job.article_url,

@@ -7,10 +7,11 @@ const BLOCKED_HOST_PATTERNS: RegExp[] = [
   /^192\.168\./,
   /^169\.254\./,
   /^0\.0\.0\.0$/,
+  /^::$/,
   /^::1$/,
-  /^\[::1\]$/,
-  /^fc00:/i,
-  /^fe80:/i,
+  /^::ffff:/i,
+  /^f[cd][0-9a-f]{2}:/i,
+  /^fe[89ab][0-9a-f]:/i,
   /^172\.(1[6-9]|2\d|3[0-1])\./,
   /\.local$/i,
   /\.internal$/i,
@@ -29,7 +30,8 @@ export function assertSafeExternalUrl(rawUrl: string): URL {
     throw new PublisherError('SSRF_BLOCKED', `Disallowed URL protocol: ${parsed.protocol}`, 400, false);
   }
 
-  const host = parsed.hostname.toLowerCase();
+  // Strip IPv6 brackets from URL.hostname (e.g. "[fe80::1]" -> "fe80::1")
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   for (const pattern of BLOCKED_HOST_PATTERNS) {
     if (pattern.test(host)) {
       throw new PublisherError('SSRF_BLOCKED', `Blocked private or internal host: ${host}`, 400, false);

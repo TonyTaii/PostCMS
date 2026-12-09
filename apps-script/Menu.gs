@@ -401,7 +401,7 @@ function menuRebuildWebsite() {
   const res = workerRebuildWebsite_(ctx.websiteId, buildWorkerWebsitePayload_(site));
   ui.alert(
     'Rebuild thành công cho ' + ctx.websiteId + '!\n' +
-    'Tổng số bài trong index: ' + (res.rebuild ? res.rebuild.article_count : 0) + '\n' +
+    'Tổng số bài trong index: ' + (res.rebuild ? res.rebuild.published_articles_count : 0) + '\n' +
     'Số file đã cập nhật: ' + (res.rebuild ? res.rebuild.uploaded_files.length : 0)
   );
 }
@@ -412,7 +412,6 @@ function menuCheckWorkerConnection() {
     'Kết nối Cloudflare Publisher Worker THÀNH CÔNG!\n' +
     'Service: ' + (health.service || 'publisher-worker') + '\n' +
     'API Version: ' + (health.api_version || '1.0') + '\n' +
-    'Storage: ' + (health.storage_backend || 'ok') + '\n' +
-    'Time: ' + (health.timestamp || '')
+    'Persistence: ' + (health.persistence || 'ok')
   );
 }

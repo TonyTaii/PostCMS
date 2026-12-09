@@ -26,7 +26,7 @@ flowchart LR
 ## 2. Core Components
 
 ### Google Apps Script (`apps-script/`)
-- `LockManager.gs`: Document lock (`LockService`) + safe execution time budget (4m30s) + time-driven trigger continuation (`ScriptApp.newTrigger`) to prevent overlapping runs and 6-minute timeouts.
+- `LockManager.gs`: Document lock (`LockService`) + safe execution time budget (4m00s / `240000` ms) + time-driven trigger continuation (`ScriptApp.newTrigger`) to prevent overlapping runs and 6-minute timeouts.
 - `QueueManager.gs`: Enforces the Publishing State Machine (`QUEUED -> SENDING -> PROCESSING -> UPLOADING -> PUBLISHED`, plus `FAILED`, `RETRYING`, `CANCELLED`), computes SHA-256 `Content Hash`, and aggregates `PUBLISH BATCHES` counters.
 - `WorkerClient.gs`: Signs every request with HMAC-SHA256 (`timestamp.nonce.METHOD.pathname.rawBody`) using `PUBLISHER_HMAC_SECRET` stored exclusively in Script Properties.
 - `BatchManager.gs`: Validates selected `APPROVED` articles, rejects duplicate slugs in the same batch, skips unchanged published articles, processes up to `MAX_JOBS_PER_RUN = 5` jobs per execution, and calls Worker `Finalize` **once per website** after all jobs for that website in the batch complete.

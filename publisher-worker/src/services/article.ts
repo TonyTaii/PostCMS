@@ -13,6 +13,7 @@ import type {
 } from '../types.js';
 
 const MAX_ATTEMPTS = 3;
+const IN_FLIGHT_TTL_MS = 120_000; // 2 minutes stale takeover window
 
 export interface PublishArticleResult {
   idempotent_replay: boolean;
@@ -34,7 +35,17 @@ export async function processPublishArticleJob(
       return { idempotent_replay: true, job: existing };
     }
     if (existing.status === 'PROCESSING' || existing.status === 'UPLOADING') {
-      return { idempotent_replay: true, job: existing };
+      const updatedMs = Date.parse(existing.updated_at);
+      const isFresh = Number.isFinite(updatedMs) && Date.now() - updatedMs < IN_FLIGHT_TTL_MS;
+      if (isFresh) {
+        throw new PublisherError(
+          'JOB_IN_PROGRESS',
+          `Job "${req.job_id}" is currently ${existing.status}. Retry shortly.`,
+          409,
+          true
+        );
+      }
+      // Stale in-flight job (> 2 min without progress) -> allow safe takeover retry below
     }
     if (existing.status === 'FAILED' && existing.attempts >= MAX_ATTEMPTS) {
       throw new PublisherError(
@@ -155,9 +166,7 @@ export async function processPublishArticleJob(
       template_version: website.templateVersion,
       content_json: hydratedArticle
     };
-    await store.upsertPublishedArticle(indexEntry);
-
-    // 5. Mark Job PUBLISHED only after Bunny Storage confirmed upload
+    // 4 & 5. Atomically persist Article Index + mark Job PUBLISHED in one transaction
     const doneAt = new Date().toISOString();
     const completed: JobRecord = {
       ...job,
@@ -167,7 +176,7 @@ export async function processPublishArticleJob(
       updated_at: doneAt,
       completed_at: doneAt
     };
-    await store.upsertJob(completed);
+    await store.commitPublishedArticleAndJob(indexEntry, completed);
 
     return { idempotent_replay: false, job: completed };
   } catch (err) {

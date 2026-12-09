@@ -52,11 +52,14 @@ export async function finalizeWebsite(
     const publishedBatchArticleIds = new Set(
       batchJobs.filter((j) => j.status === 'PUBLISHED').map((j) => j.article_id)
     );
+    const hasUpdateOrDelete = batchJobs.some(
+      (j) => j.status === 'PUBLISHED' && (j.action === 'update' || j.action === 'delete')
+    );
 
     const allPublished = await store.listPublishedArticles(website.websiteId);
     const affectedCategorySlugs = new Set<string>();
     for (const a of allPublished) {
-      if (publishedBatchArticleIds.size === 0 || publishedBatchArticleIds.has(a.article_id)) {
+      if (hasUpdateOrDelete || publishedBatchArticleIds.size === 0 || publishedBatchArticleIds.has(a.article_id)) {
         affectedCategorySlugs.add(a.category_slug);
       }
     }

@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS published_articles (
 );
 
 CREATE INDEX IF NOT EXISTS idx_articles_website_cat ON published_articles (website_id, category_slug);
+CREATE INDEX IF NOT EXISTS idx_articles_website_published ON published_articles (website_id, published_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_articles_website_slug ON published_articles (website_id, slug);
 
 CREATE TABLE IF NOT EXISTS replay_nonces (

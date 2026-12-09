@@ -21,7 +21,7 @@ All TypeScript checks (`tsc --noEmit`) and automated tests (`tsx --test tests/*.
 ## Step 2: Create D1 Database & Apply Schema Migration
 
 ```bash
-npx wrangler d1 create postcms_publisher
+npx wrangler d1 create postcms-publisher-db
 ```
 
 Copy the returned `database_id` into `publisher-worker/wrangler.toml`:
@@ -29,14 +29,14 @@ Copy the returned `database_id` into `publisher-worker/wrangler.toml`:
 ```toml
 [[d1_databases]]
 binding = "DB"
-database_name = "postcms_publisher"
+database_name = "postcms-publisher-db"
 database_id = "<YOUR_D1_DATABASE_ID>"
 ```
 
 Apply the initial migration:
 
 ```bash
-npx wrangler d1 migrations apply postcms_publisher --remote
+npx wrangler d1 migrations apply postcms-publisher-db --remote
 ```
 
 ## Step 3: Set Worker Secrets
