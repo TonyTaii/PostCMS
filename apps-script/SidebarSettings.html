@@ -63,6 +63,12 @@
   <label>Worker Auth Token (optional)</label>
   <input id="workerAuthToken" type="password" placeholder="Leave blank to keep existing" />
 
+  <label>Static Publisher Worker URL (Batch Static Engine)</label>
+  <input id="publisherWorkerUrl" placeholder="https://postcms-publisher-worker.your-subdomain.workers.dev" />
+
+  <label>Publisher HMAC Secret <span id="pubHmacBadge" class="hint"></span></label>
+  <input id="publisherHmacSecret" type="password" placeholder="Min 16 chars; shared with publisher-worker HMAC_SECRET" />
+
   <label>GitHub Personal Access Token <span id="ghBadge" class="hint"></span></label>
   <input id="githubToken" type="password" placeholder="Leave blank to keep existing token" />
 
@@ -96,6 +102,7 @@
         document.getElementById('editorialPrompt').value = s.editorialPrompt;
         document.getElementById('seoPrompt').value = s.seoPrompt;
         document.getElementById('workerBaseUrl').value = s.workerBaseUrl;
+        document.getElementById('publisherWorkerUrl').value = s.publisherWorkerUrl || '';
         document.getElementById('cloudflareAccountId').value = s.cloudflareAccountId;
         document.getElementById('aiKeyBadge').textContent = s.hasAiApiKey ? '(saved)' : '(not set)';
         document.getElementById('ghBadge').textContent = s.hasGithubToken ? '(saved)' : '(not set)';
@@ -103,6 +110,7 @@
         document.getElementById('bunnyAccountBadge').textContent = s.hasBunnyAccountKey ? '(saved)' : '(not set)';
         document.getElementById('cfBadge').textContent = s.hasCloudflareToken ? '(saved)' : '(not set)';
         document.getElementById('prevBadge').textContent = s.hasPreviewSecret ? '(saved)' : '(not set)';
+        document.getElementById('pubHmacBadge').textContent = s.hasPublisherHmacSecret ? '(saved)' : '(not set)';
         document.getElementById('status').textContent = 'Ready.';
       }).getSettingsForSidebar();
     }
@@ -140,6 +148,8 @@
         seoPrompt: document.getElementById('seoPrompt').value,
         workerBaseUrl: document.getElementById('workerBaseUrl').value,
         workerAuthToken: document.getElementById('workerAuthToken').value,
+        publisherWorkerUrl: document.getElementById('publisherWorkerUrl').value,
+        publisherHmacSecret: document.getElementById('publisherHmacSecret').value,
         githubToken: document.getElementById('githubToken').value,
         bunnyStorageKey: document.getElementById('bunnyStorageKey').value,
         bunnyAccountKey: document.getElementById('bunnyAccountKey').value,

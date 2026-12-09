@@ -27,11 +27,48 @@ const WEBSITES_HEADERS = [
   'Preview URL',
   'Cloudflare Pages Project',
   'Website Configuration (JSON)',
-  'Publishing Status'
+  'Publishing Status',
+  'Template ID',
+  'Template Version'
 ];
 
 const WEBSITES_COL_WIDTHS = [
-  150, 175, 220, 105, 115, 210, 95, 175, 110, 145, 155, 165, 230, 230, 185, 220, 130
+  150, 175, 220, 105, 115, 210, 95, 175, 110, 145, 155, 165, 230, 230, 185, 220, 130, 120, 120
+];
+
+const PUBLISH_QUEUE_HEADERS = [
+  'Job ID',
+  'Batch ID',
+  'Article ID',
+  'Website ID',
+  'Action',
+  'Status',
+  'Attempts',
+  'Worker Job ID',
+  'Error Message',
+  'Created At',
+  'Completed At'
+];
+
+const PUBLISH_QUEUE_COL_WIDTHS = [
+  205, 185, 130, 150, 100, 125, 90, 205, 270, 175, 175
+];
+
+const PUBLISH_BATCHES_HEADERS = [
+  'Batch ID',
+  'Total Articles',
+  'Success Count',
+  'Failed Count',
+  'Pending Count',
+  'Processing Count',
+  'Website Count',
+  'Batch Status',
+  'Created At',
+  'Completed At'
+];
+
+const PUBLISH_BATCHES_COL_WIDTHS = [
+  185, 115, 115, 110, 115, 125, 115, 140, 175, 175
 ];
 
 const PUBLISH_LOG_HEADERS = [
@@ -44,11 +81,15 @@ const PUBLISH_LOG_HEADERS = [
   'Published Image Files',
   'Publication Time',
   'Deployment / CDN Result',
-  'Error Details'
+  'Error Details',
+  'Batch ID',
+  'Job ID',
+  'Action',
+  'Article URL'
 ];
 
 const PUBLISH_LOG_COL_WIDTHS = [
-  175, 155, 155, 110, 220, 230, 230, 175, 200, 260
+  175, 155, 155, 115, 220, 230, 230, 175, 200, 260, 185, 205, 100, 240
 ];
 
 /**
@@ -105,14 +146,19 @@ const PROJECT_HEADERS = [
   'Image MIME Type',
   'Candidate / Gallery Images (JSON)',
 
-  // --- SECTION 5: VALIDATION & PUBLISH (Col 42 - 48 / AP - AV) ---
+  // --- SECTION 5: VALIDATION & PUBLISH (Col 42 - 53 / AP - BA) ---
   'Validation Status',
   'Validation Report',
   'Publication Date',
   'Last Commit / Upload ID',
   'Deployment / CDN Status',
   'Last Preview URL',
-  'Notes'
+  'Notes',
+  'Publish Status',
+  'Published URL',
+  'Content Hash',
+  'Last Publish Error',
+  'Last Job ID'
 ];
 
 const PROJECT_COL_WIDTHS = [
@@ -124,8 +170,8 @@ const PROJECT_COL_WIDTHS = [
   240, 270, 175, 185, 210, 185, 200, 200, 130, 185,
   // MEDIA (10)
   220, 220, 175, 210, 200, 145, 100, 100, 120, 220,
-  // VALIDATION & PUBLISH (7)
-  135, 270, 165, 200, 185, 230, 200
+  // VALIDATION & PUBLISH (12)
+  135, 270, 165, 200, 185, 230, 200, 135, 240, 185, 240, 195
 ];
 
 const PROJECT_SECTIONS = {
@@ -133,7 +179,7 @@ const PROJECT_SECTIONS = {
   EDITOR: { label: '✍️ EDITOR', startCol: 12, endCol: 21, colLetter: 'L', color: '#065f46' },
   SEO: { label: '🔍 SEO', startCol: 22, endCol: 31, colLetter: 'V', color: '#5b21b6' },
   MEDIA: { label: '🖼️ MEDIA (JSON + ẢNH)', startCol: 32, endCol: 41, colLetter: 'AF', color: '#9a3412' },
-  PUBLISH: { label: '🚀 VALIDATION & PUBLISH', startCol: 42, endCol: 48, colLetter: 'AP', color: '#991b1b' }
+  PUBLISH: { label: '🚀 VALIDATION & PUBLISH', startCol: 42, endCol: 53, colLetter: 'AP', color: '#991b1b' }
 };
 
 function getProjectSheetName_(websiteId) {
@@ -154,6 +200,8 @@ function setupSpreadsheet() {
 
   ensureBaseSheet_(ss, SHEETS.DASHBOARD, null);
   ensureBaseSheet_(ss, SHEETS.WEBSITES, WEBSITES_HEADERS);
+  ensureBaseSheet_(ss, SHEETS.PUBLISH_QUEUE, PUBLISH_QUEUE_HEADERS);
+  ensureBaseSheet_(ss, SHEETS.PUBLISH_BATCHES, PUBLISH_BATCHES_HEADERS);
   ensureBaseSheet_(ss, SHEETS.PUBLISH_LOG, PUBLISH_LOG_HEADERS);
 
   // Add helpful dropdowns on WEBSITES sheet
@@ -184,7 +232,9 @@ function setupSpreadsheet() {
       'https://techpulse.example.com/preview',
       'techpulse-next',
       '',
-      'active'
+      'active',
+      '',
+      ''
     ]);
     sitesSheet.appendRow([
       'daily-brief-static',
@@ -203,7 +253,9 @@ function setupSpreadsheet() {
       'https://dailybrief.example.com/preview',
       '',
       '',
-      'active'
+      'active',
+      'NEWS01',
+      '1.0.0'
     ]);
   }
 
@@ -235,11 +287,22 @@ function syncAllProjectSheetsAndDashboard_() {
   const dashboardGid = dashboardSheet.getSheetId();
   const websites = getAllRowsAsObjects_(SHEETS.WEBSITES);
 
-  // Style global sheets (WEBSITES and PUBLISH LOG)
-  const sitesSheet = ss.getSheetByName(SHEETS.WEBSITES);
-  if (sitesSheet) styleStandardTable_(sitesSheet, WEBSITES_COL_WIDTHS, '#1e293b');
-  const logSheet = ss.getSheetByName(SHEETS.PUBLISH_LOG);
-  if (logSheet) styleStandardTable_(logSheet, PUBLISH_LOG_COL_WIDTHS, '#0f172a');
+  // Ensure & style global sheets (WEBSITES, PUBLISH QUEUE, PUBLISH BATCHES, PUBLISH LOG)
+  const sitesSheet = ensureBaseSheet_(ss, SHEETS.WEBSITES, WEBSITES_HEADERS);
+  ensureColumnsExist_(sitesSheet, 1, WEBSITES_HEADERS);
+  styleStandardTable_(sitesSheet, WEBSITES_COL_WIDTHS, '#1e293b');
+
+  const queueSheet = ensureBaseSheet_(ss, SHEETS.PUBLISH_QUEUE, PUBLISH_QUEUE_HEADERS);
+  ensureColumnsExist_(queueSheet, 1, PUBLISH_QUEUE_HEADERS);
+  styleStandardTable_(queueSheet, PUBLISH_QUEUE_COL_WIDTHS, '#1e3a8a');
+
+  const batchesSheet = ensureBaseSheet_(ss, SHEETS.PUBLISH_BATCHES, PUBLISH_BATCHES_HEADERS);
+  ensureColumnsExist_(batchesSheet, 1, PUBLISH_BATCHES_HEADERS);
+  styleStandardTable_(batchesSheet, PUBLISH_BATCHES_COL_WIDTHS, '#065f46');
+
+  const logSheet = ensureBaseSheet_(ss, SHEETS.PUBLISH_LOG, PUBLISH_LOG_HEADERS);
+  ensureColumnsExist_(logSheet, 1, PUBLISH_LOG_HEADERS);
+  styleStandardTable_(logSheet, PUBLISH_LOG_COL_WIDTHS, '#0f172a');
 
   websites.forEach(function (site) {
     const siteId = String(site['Website ID'] || '').trim();
@@ -379,6 +442,9 @@ function ensureProjectSheet_(ss, site, dashboardGid) {
     sheet.getRange('T3:T500').setDataValidation(
       SpreadsheetApp.newDataValidation().requireValueInList(['draft', 'in_review', 'approved', 'published', 'archived'], true).build()
     );
+  } else {
+    // Non-destructively append any newly added headers (e.g., Batch Publishing columns)
+    ensureColumnsExist_(sheet, 2, PROJECT_HEADERS);
   }
 
   styleProjectSheet_(sheet);
@@ -490,6 +556,22 @@ function styleProjectSheet_(sheet) {
       .setRanges([sheet.getRange('F3:F500')]).build()
   ];
   sheet.setConditionalFormatRules(rules);
+}
+
+function ensureColumnsExist_(sheet, headerRow, expectedHeaders) {
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const current = sheet.getRange(headerRow, 1, 1, lastCol).getValues()[0];
+  const existingSet = {};
+  current.forEach(function (h) {
+    if (h) existingSet[String(h).trim()] = true;
+  });
+  let nextCol = lastCol;
+  expectedHeaders.forEach(function (h) {
+    if (!existingSet[h]) {
+      nextCol++;
+      sheet.getRange(headerRow, nextCol).setValue(h);
+    }
+  });
 }
 
 function renderDashboard_(ss, sheet, websites) {

@@ -1,0 +1,21 @@
+name = "postcms-publisher-worker"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[vars]
+BUNNY_STORAGE_ZONE = "default-static-zone"
+BUNNY_STORAGE_REGION = "sg"
+BUNNY_CDN_DOMAIN = "https://cdn.example.com"
+ALLOWED_TIMESTAMP_SKEW_SECONDS = "300"
+
+# Bind Cloudflare D1 for persistent Job State, Batch State, Published Article Index, and Nonces:
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "postcms-publisher-db"
+# database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# Configure Secrets via `wrangler secret put`:
+# - PUBLISHER_HMAC_SECRET
+# - BUNNY_STORAGE_KEY
+# - BUNNY_ACCOUNT_API_KEY (optional, for Pull Zone CDN purge)
+# - WEBSITE_SECRETS_JSON (optional JSON map: { "<website_id>": { "bunnyStorageKey": "...", "bunnyStorageZone": "...", "bunnyRegion": "...", "bunnyPullZoneId": "...", "cdnDomain": "...", "siteUrl": "...", "siteName": "..." } })

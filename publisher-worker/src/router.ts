@@ -1,0 +1,148 @@
+import { verifyHmacRequest } from './auth.js';
+import { processPublishArticleJob } from './services/article.js';
+import { getBatchSummaryOrThrow, getJobOrThrow, prepareJobRetry } from './services/batch.js';
+import { finalizeWebsite, rebuildWebsite } from './services/finalizer.js';
+import { BunnyStorageAdapter, type StorageAdapter } from './services/storage.js';
+import { D1PublisherStore, MemoryPublisherStore, type PublisherStore } from './services/store.js';
+import { PublisherError } from './utils/errors.js';
+import { validatePublishRequest } from './utils/validation.js';
+import type { FinalizeBatchRequest, RebuildWebsiteRequest, WorkerEnv } from './types.js';
+
+export interface AppDependencies {
+  store?: PublisherStore;
+  storage?: StorageAdapter;
+  fetcher?: typeof fetch;
+}
+
+const fallbackMemoryStore = new MemoryPublisherStore();
+
+export function createRouter(deps: AppDependencies = {}) {
+  return async function handleRequest(request: Request, env: WorkerEnv): Promise<Response> {
+    const url = new URL(request.url);
+    const method = request.method.toUpperCase();
+    const pathname = url.pathname.replace(/\/+$/, '') || '/';
+
+    // Public health check (no secret exposure)
+    if (method === 'GET' && pathname === '/api/v1/health') {
+      return jsonResp({
+        ok: true,
+        service: 'postcms-publisher-worker',
+        api_version: '1.0',
+        persistence: env.DB ? 'd1' : 'memory'
+      });
+    }
+
+    const store: PublisherStore = deps.store || (env.DB ? new D1PublisherStore(env.DB) : fallbackMemoryStore);
+    const storage: StorageAdapter = deps.storage || new BunnyStorageAdapter(deps.fetcher || fetch);
+    const fetcher = deps.fetcher || fetch;
+
+    try {
+      const rawBody = method === 'GET' || method === 'HEAD' ? '' : await request.text();
+      await verifyHmacRequest(request, rawBody, env, store);
+
+      // POST /api/v1/articles/publish
+      if (method === 'POST' && pathname === '/api/v1/articles/publish') {
+        const parsed = parseJsonBody(rawBody);
+        const validated = validatePublishRequest(parsed);
+        const result = await processPublishArticleJob(validated, env, store, storage, fetcher);
+        return jsonResp({ ok: true, ...result }, 200);
+      }
+
+      // GET /api/v1/jobs/:id
+      const jobGetMatch = method === 'GET' ? pathname.match(/^\/api\/v1\/jobs\/([^/]+)$/) : null;
+      if (jobGetMatch) {
+        const job = await getJobOrThrow(decodeURIComponent(jobGetMatch[1]), store);
+        return jsonResp({ ok: true, job }, 200);
+      }
+
+      // POST /api/v1/jobs/:id/retry
+      const jobRetryMatch = method === 'POST' ? pathname.match(/^\/api\/v1\/jobs\/([^/]+)\/retry$/) : null;
+      if (jobRetryMatch) {
+        const job = await prepareJobRetry(decodeURIComponent(jobRetryMatch[1]), store);
+        return jsonResp({ ok: true, job }, 200);
+      }
+
+      // GET /api/v1/batches/:id
+      const batchGetMatch = method === 'GET' ? pathname.match(/^\/api\/v1\/batches\/([^/]+)$/) : null;
+      if (batchGetMatch) {
+        const batch = await getBatchSummaryOrThrow(decodeURIComponent(batchGetMatch[1]), store);
+        return jsonResp({ ok: true, batch }, 200);
+      }
+
+      // POST /api/v1/batches/finalize
+      if (method === 'POST' && pathname === '/api/v1/batches/finalize') {
+        const parsed = parseJsonBody(rawBody) as Partial<FinalizeBatchRequest>;
+        if (!parsed.batch_id || !parsed.website_id) {
+          throw new PublisherError('VALIDATION_ERROR', 'batch_id and website_id are required', 400, false);
+        }
+        const result = await finalizeWebsite(
+          {
+            batch_id: parsed.batch_id,
+            website_id: parsed.website_id,
+            action: 'finalize',
+            website: parsed.website
+          },
+          env,
+          store,
+          storage
+        );
+        return jsonResp({ ok: true, finalize: result }, 200);
+      }
+
+      // POST /api/v1/websites/:id/rebuild
+      const rebuildMatch = method === 'POST' ? pathname.match(/^\/api\/v1\/websites\/([^/]+)\/rebuild$/) : null;
+      if (rebuildMatch) {
+        const websiteId = decodeURIComponent(rebuildMatch[1]);
+        const parsed = rawBody ? (parseJsonBody(rawBody) as Partial<RebuildWebsiteRequest>) : {};
+        const result = await rebuildWebsite(websiteId, parsed.website, env, store, storage);
+        return jsonResp({ ok: true, rebuild: result }, 200);
+      }
+
+      return jsonResp({ ok: false, error: { code: 'NOT_FOUND', message: `Route ${method} ${pathname} not found` } }, 404);
+    } catch (err) {
+      if (err instanceof PublisherError) {
+        return jsonResp(
+          {
+            ok: false,
+            error: {
+              code: err.code,
+              message: err.message,
+              retryable: err.retryable
+            }
+          },
+          err.statusCode
+        );
+      }
+      return jsonResp(
+        {
+          ok: false,
+          error: {
+            code: 'INTERNAL_ERROR',
+            message: err instanceof Error ? err.message : 'Unexpected worker error',
+            retryable: true
+          }
+        },
+        500
+      );
+    }
+  };
+}
+
+function parseJsonBody(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new PublisherError('VALIDATION_ERROR', 'Invalid JSON request body', 400, false);
+  }
+}
+
+function jsonResp(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Robots-Tag': 'noindex, nofollow',
+      'Cache-Control': 'no-store'
+    }
+  });
+}

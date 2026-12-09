@@ -9,6 +9,8 @@ const SCHEMA_VERSION = '1.0.0';
 const SHEETS = {
   DASHBOARD: 'DASHBOARD',
   WEBSITES: 'WEBSITES',
+  PUBLISH_QUEUE: 'PUBLISH QUEUE',
+  PUBLISH_BATCHES: 'PUBLISH BATCHES',
   PUBLISH_LOG: 'PUBLISH LOG',
   // Legacy / shared sheets (still supported if used)
   INBOX: 'INBOX',
@@ -42,7 +44,8 @@ const SECRET_KEYS = {
   CLOUDFLARE_TOKEN: 'POSTCMS_CLOUDFLARE_API_TOKEN',
   CLOUDFLARE_ACCOUNT_ID: 'POSTCMS_CLOUDFLARE_ACCOUNT_ID',
   PREVIEW_SECRET: 'POSTCMS_PREVIEW_SECRET',
-  WORKER_AUTH_TOKEN: 'POSTCMS_WORKER_AUTH_TOKEN'
+  WORKER_AUTH_TOKEN: 'POSTCMS_WORKER_AUTH_TOKEN',
+  PUBLISHER_HMAC_SECRET: 'PUBLISHER_HMAC_SECRET'
 };
 
 const SETTING_KEYS = {
@@ -57,7 +60,8 @@ const SETTING_KEYS = {
   IMAGE_FORMAT: 'POSTCMS_IMAGE_FORMAT',
   IMAGE_MAX_WIDTH: 'POSTCMS_IMAGE_MAX_WIDTH',
   IMAGE_QUALITY: 'POSTCMS_IMAGE_QUALITY',
-  WORKER_BASE_URL: 'POSTCMS_WORKER_BASE_URL'
+  WORKER_BASE_URL: 'POSTCMS_WORKER_BASE_URL',
+  PUBLISHER_WORKER_URL: 'PUBLISHER_WORKER_URL'
 };
 
 const DEFAULT_EDITORIAL_PROMPT = [
@@ -97,12 +101,14 @@ function getSettings_() {
     imageMaxWidth: Number(props.getProperty(SETTING_KEYS.IMAGE_MAX_WIDTH) || '1600'),
     imageQuality: Number(props.getProperty(SETTING_KEYS.IMAGE_QUALITY) || '82'),
     workerBaseUrl: (props.getProperty(SETTING_KEYS.WORKER_BASE_URL) || '').replace(/\/+$/, ''),
+    publisherWorkerUrl: (props.getProperty(SETTING_KEYS.PUBLISHER_WORKER_URL) || '').replace(/\/+$/, ''),
     hasAiApiKey: Boolean(props.getProperty(SECRET_KEYS.AI_API_KEY)),
     hasGithubToken: Boolean(props.getProperty(SECRET_KEYS.GITHUB_TOKEN)),
     hasBunnyStorageKey: Boolean(props.getProperty(SECRET_KEYS.BUNNY_STORAGE_API_KEY)),
     hasBunnyAccountKey: Boolean(props.getProperty(SECRET_KEYS.BUNNY_ACCOUNT_API_KEY)),
     hasCloudflareToken: Boolean(props.getProperty(SECRET_KEYS.CLOUDFLARE_TOKEN)),
     hasPreviewSecret: Boolean(props.getProperty(SECRET_KEYS.PREVIEW_SECRET)),
+    hasPublisherHmacSecret: Boolean(props.getProperty(SECRET_KEYS.PUBLISHER_HMAC_SECRET)),
     cloudflareAccountId: props.getProperty(SECRET_KEYS.CLOUDFLARE_ACCOUNT_ID) || '',
     availableTones: REWRITE_TONES
   };
@@ -127,6 +133,9 @@ function saveSettingsFromSidebar(payload) {
   if (payload.imageQuality) updates[SETTING_KEYS.IMAGE_QUALITY] = String(payload.imageQuality);
   if (payload.workerBaseUrl !== undefined) {
     updates[SETTING_KEYS.WORKER_BASE_URL] = String(payload.workerBaseUrl).trim().replace(/\/+$/, '');
+  }
+  if (payload.publisherWorkerUrl !== undefined) {
+    updates[SETTING_KEYS.PUBLISHER_WORKER_URL] = String(payload.publisherWorkerUrl).trim().replace(/\/+$/, '');
   }
   if (payload.cloudflareAccountId !== undefined) {
     updates[SECRET_KEYS.CLOUDFLARE_ACCOUNT_ID] = String(payload.cloudflareAccountId).trim();
@@ -153,6 +162,9 @@ function saveSettingsFromSidebar(payload) {
   }
   if (payload.workerAuthToken && payload.workerAuthToken.trim()) {
     updates[SECRET_KEYS.WORKER_AUTH_TOKEN] = payload.workerAuthToken.trim();
+  }
+  if (payload.publisherHmacSecret && payload.publisherHmacSecret.trim()) {
+    updates[SECRET_KEYS.PUBLISHER_HMAC_SECRET] = payload.publisherHmacSecret.trim();
   }
 
   props.setProperties(updates, false);

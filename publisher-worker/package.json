@@ -1,0 +1,17 @@
+{
+  "name": "postcms-publisher-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250129.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

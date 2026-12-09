@@ -21,6 +21,7 @@ Google Sheets CMS (8 sheets + AI NEWSROOM menu & sidebars)
 - `packages/core/` — Thư viện JS dùng chung: Schema Validator, Content/SEO Validator, Sanitizer/SSRF Guard, Universal JSON Generator, Field Mapper, SEO/JSON-LD/Sitemap/Robots Builder, HMAC Preview Token.
 - `apps-script/` — Mã nguồn Google Apps Script cho Google Sheets CMS (8 sheets, Custom Menu `AI NEWSROOM`, Sidebars, AI Provider Adapters, Media Orchestrator, Preview Client, GitHub Git Data API Atomic Publisher, Cloudflare Pages Tracker).
 - `worker/` — Cloudflare Worker cho SSRF-safe URL Extraction, tối ưu ảnh WebP và lưu trữ Draft Preview có TTL ngắn.
+- `publisher-worker/` — Cloudflare Worker (TypeScript strict, D1 + HMAC-SHA256) cho **Batch Static Publishing Engine** xuất bản hàng loạt bài viết Static HTML/CSS/JS lên Bunny Storage & Bunny CDN (hỗ trợ multi-website độc lập, idempotency, serialized Finalize).
 - `examples/nextjs-site/` — Ví dụ tích hợp Next.js (giao diện dark-slate tech magazine, Metadata API, JSON-LD, sitemap, robots, Preview Route).
 - `examples/static-site/` — Ví dụ tích hợp Static HTML/CSS/JS (giao diện báo giấy cổ điển hoàn toàn khác biệt, build-time SSG pre-render, JSON-LD, sitemap, robots, Pages Function Preview).
 - `tests/` — Bộ kiểm thử tự động end-to-end (`node --test`).
@@ -45,3 +46,9 @@ npm run validate:sample
 8. [INTEGRATION_GUIDE_NEXTJS.md](./docs/INTEGRATION_GUIDE_NEXTJS.md)
 9. [INTEGRATION_GUIDE_STATIC_WEBSITE.md](./docs/INTEGRATION_GUIDE_STATIC_WEBSITE.md)
 10. [CMS_SETUP_AND_OPERATIONS.md](./docs/CMS_SETUP_AND_OPERATIONS.md)
+11. [PUBLISHING_ARCHITECTURE.md](./docs/PUBLISHING_ARCHITECTURE.md) — Kiến trúc Batch Static Publishing Engine
+12. [PUBLISHER_API_SPEC.md](./docs/PUBLISHER_API_SPEC.md) — Đặc tả API `/api/v1/*` & HMAC-SHA256
+13. [WORKER_DEPLOYMENT.md](./docs/WORKER_DEPLOYMENT.md) — Hướng dẫn triển khai Cloudflare Publisher Worker & D1
+14. [BATCH_PUBLISHING.md](./docs/BATCH_PUBLISHING.md) — Hướng dẫn xuất bản hàng loạt trên Google Sheets
+15. [SECURITY.md](./docs/SECURITY.md) — Bảo mật Secrets, HMAC, Replay Nonce, SSRF & Magic Bytes
+16. [TROUBLESHOOTING.md](./docs/TROUBLESHOOTING.md) — Xử lý sự cố Batch Publishing & Worker

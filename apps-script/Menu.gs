@@ -13,6 +13,19 @@ function onOpen() {
     .addItem('🖼️ Nhảy tới MEDIA (Ảnh)', 'menuJumpMedia')
     .addItem('🚀 Nhảy tới VALIDATION & PUBLISH', 'menuJumpPublish');
 
+  const publishingMenu = ui.createMenu('📦 PUBLISHING (Batch Static / Multi-Site)')
+    .addItem('✅ Validate Selected Articles', 'menuValidateSelectedArticles')
+    .addItem('📥 Create Publishing Batch (từ các dòng đang chọn)', 'menuCreatePublishingBatch')
+    .addItem('🚀 Publish Batch (chạy hàng đợi)', 'menuPublishBatch')
+    .addItem('📊 View Batch Status', 'menuViewBatchStatus')
+    .addItem('🔁 Retry Failed Jobs', 'menuRetryFailedJobs')
+    .addItem('⛔ Cancel Pending Jobs', 'menuCancelPendingJobs')
+    .addItem('🔄 Sync Publishing Status (từ Worker)', 'menuSyncPublishingStatus');
+
+  const websiteMgmtMenu = ui.createMenu('🌐 WEBSITE MANAGEMENT')
+    .addItem('🏗️ Rebuild Website (Index + Sitemap)', 'menuRebuildWebsite')
+    .addItem('🩺 Check Worker Connection', 'menuCheckWorkerConnection');
+
   ui.createMenu('AI NEWSROOM')
     .addItem('➕ Import Article URL (vào dự án đang mở)', 'menuImportArticleUrl')
     .addItem('📥 Extract Source', 'menuExtractSource')
@@ -23,6 +36,8 @@ function onOpen() {
     .addItem('✅ Validate Article', 'menuValidateArticle')
     .addItem('👁️ Review bài viết (Text + Hình ảnh)', 'menuPreviewWebsite')
     .addItem('🚀 Publish Selected Article (GitHub / Bunny)', 'menuPublishSelectedArticle')
+    .addSubMenu(publishingMenu)
+    .addSubMenu(websiteMgmtMenu)
     .addItem('🔄 Refresh Cloudflare Deployments', 'menuRefreshDeployments')
     .addItem('📜 View Publishing Logs', 'menuViewPublishingLogs')
     .addSeparator()
@@ -270,4 +285,134 @@ function openEditorialSidebar() {
 function openSettingsSidebar() {
   const html = HtmlService.createHtmlOutputFromFile('SidebarSettings').setTitle('AI Newsroom Settings');
   SpreadsheetApp.getUi().showSidebar(html);
+}
+
+// --- BATCH STATIC PUBLISHING & WEBSITE MANAGEMENT MENU HANDLERS ---
+
+function menuValidateSelectedArticles() {
+  const sheet = SpreadsheetApp.getActiveSheet();
+  if (!isProjectSheet_(sheet)) {
+    throw new Error('Vui lòng mở tab dự án ("SITE: <Website ID>") và chọn các dòng bài viết.');
+  }
+  const websiteId = getWebsiteIdFromSheet_(sheet);
+  const range = sheet.getActiveRange();
+  const startRow = Math.max(3, range.getRow());
+  const endRow = range.getRow() + range.getNumRows() - 1;
+  let pass = 0;
+  let fail = 0;
+  const details = [];
+
+  for (let r = startRow; r <= endRow; r++) {
+    const articleId = String(sheet.getRange(r, 1).getValue() || '').trim();
+    if (!articleId) continue;
+    const report = validateProjectArticle_(sheet, websiteId, articleId);
+    if (report.canPublish) {
+      pass++;
+    } else {
+      fail++;
+      details.push(articleId + ': ' + report.summary.errors + ' ERROR(s)');
+    }
+  }
+  SpreadsheetApp.getUi().alert(
+    'Batch Validation (' + websiteId + '):\n' +
+    'PASS: ' + pass + ' | BLOCKED (ERROR): ' + fail +
+    (details.length ? '\n\nChi tiết lỗi:\n' + details.slice(0, 15).join('\n') : '')
+  );
+}
+
+function menuCreatePublishingBatch() {
+  const res = createPublishingBatchFromSelection_();
+  SpreadsheetApp.getUi().alert(
+    'Đã tạo Batch: ' + res.batchId + '\n' +
+    'Số bài đưa vào PUBLISH QUEUE: ' + res.queuedCount + '\n' +
+    (res.skipped.length ? '\nBỏ qua (' + res.skipped.length + '):\n' + res.skipped.slice(0, 10).join('\n') : '') +
+    '\n\nChạy "AI NEWSROOM -> PUBLISHING -> Publish Batch" để bắt đầu xuất bản.'
+  );
+}
+
+function menuPublishBatch() {
+  const ui = SpreadsheetApp.getUi();
+  const pending = getPendingJobs_('');
+  if (pending.length === 0) {
+    ui.alert('Không có job nào đang chờ (QUEUED/RETRYING) trong PUBLISH QUEUE.');
+    return;
+  }
+  const confirm = ui.alert(
+    'Xác nhận Publish Batch',
+    'Hiện có ' + pending.length + ' job đang chờ trong PUBLISH QUEUE.\n' +
+    'Hệ thống sẽ xử lý tối đa ' + MAX_JOBS_PER_RUN + ' job mỗi đợt và tự động chạy tiếp cho đến khi hoàn tất + Finalize website.\n\nTiếp tục?',
+    ui.ButtonSet.YES_NO
+  );
+  if (confirm !== ui.Button.YES) return;
+
+  const res = processPublishingBatch_('');
+  ui.alert(
+    'Đã xử lý đợt đầu tiên:\n' +
+    '- Đã xử lý: ' + res.processed + ' job\n' +
+    '- Còn lại (đã đặt trigger chạy tiếp): ' + res.remaining + ' job\n' +
+    (res.finalizedWebsites.length ? '- Đã Finalize website: ' + res.finalizedWebsites.join(', ') : '')
+  );
+}
+
+function menuViewBatchStatus() {
+  SpreadsheetApp.getActiveSpreadsheet().setActiveSheet(getSheet_(SHEETS.PUBLISH_BATCHES));
+}
+
+function menuRetryFailedJobs() {
+  const res = retryFailedJobs_('');
+  if (res.requeued === 0) {
+    SpreadsheetApp.getUi().alert('Không có job FAILED nào hợp lệ để retry (bỏ qua: ' + res.skipped + ').');
+    return;
+  }
+  const run = processPublishingBatch_('');
+  SpreadsheetApp.getUi().alert(
+    'Đã đưa lại ' + res.requeued + ' job vào hàng đợi (bỏ qua: ' + res.skipped + ').\n' +
+    'Đã xử lý ngay: ' + run.processed + ' job | Còn lại: ' + run.remaining + ' job.'
+  );
+}
+
+function menuCancelPendingJobs() {
+  const ui = SpreadsheetApp.getUi();
+  const confirm = ui.alert('Xác nhận hủy', 'Hủy toàn bộ job QUEUED/RETRYING trong PUBLISH QUEUE?', ui.ButtonSet.YES_NO);
+  if (confirm !== ui.Button.YES) return;
+  const count = cancelPendingJobs_('');
+  ui.alert('Đã hủy ' + count + ' job đang chờ và gỡ trigger nền.');
+}
+
+function menuSyncPublishingStatus() {
+  const synced = syncPublishingStatusFromWorker_('');
+  SpreadsheetApp.getUi().alert('Đã đồng bộ trạng thái của ' + synced + ' job từ Cloudflare Publisher Worker.');
+}
+
+function menuRebuildWebsite() {
+  const ui = SpreadsheetApp.getUi();
+  const ctx = getActiveProjectContext_(false);
+  const site = findRowByColumn_(SHEETS.WEBSITES, 'Website ID', ctx.websiteId);
+  if (!site || !isWorkerStaticBunnySite_(site)) {
+    throw new Error('Rebuild Website chỉ áp dụng cho website Static + Bunny (Framework = static, Storage Type = bunny).');
+  }
+  const confirm = ui.alert(
+    'Xác nhận Rebuild Website',
+    'Tái tạo toàn bộ news/index.html, index.html, category pages, sitemap.xml và robots.txt cho "' + ctx.websiteId + '"?',
+    ui.ButtonSet.YES_NO
+  );
+  if (confirm !== ui.Button.YES) return;
+
+  const res = workerRebuildWebsite_(ctx.websiteId, buildWorkerWebsitePayload_(site));
+  ui.alert(
+    'Rebuild thành công cho ' + ctx.websiteId + '!\n' +
+    'Tổng số bài trong index: ' + (res.rebuild ? res.rebuild.article_count : 0) + '\n' +
+    'Số file đã cập nhật: ' + (res.rebuild ? res.rebuild.uploaded_files.length : 0)
+  );
+}
+
+function menuCheckWorkerConnection() {
+  const health = workerHealthCheck_();
+  SpreadsheetApp.getUi().alert(
+    'Kết nối Cloudflare Publisher Worker THÀNH CÔNG!\n' +
+    'Service: ' + (health.service || 'publisher-worker') + '\n' +
+    'API Version: ' + (health.api_version || '1.0') + '\n' +
+    'Storage: ' + (health.storage_backend || 'ok') + '\n' +
+    'Time: ' + (health.timestamp || '')
+  );
 }

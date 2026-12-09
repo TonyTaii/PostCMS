@@ -84,7 +84,11 @@ function appendLog_(entry) {
     Array.isArray(entry.imageFiles) ? entry.imageFiles.join(', ') : (entry.imageFiles || ''),
     entry.publicationTime || new Date().toISOString(),
     entry.deploymentResult || '',
-    entry.errorDetails || ''
+    entry.errorDetails || '',
+    entry.batchId || '',
+    entry.jobId || '',
+    entry.action || 'publish',
+    entry.articleUrl || ''
   ]);
 }
 
