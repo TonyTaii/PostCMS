@@ -12,6 +12,7 @@ examples/static-site/dist/
 .env.*
 apps-script/.clasp.json
 .wrangler/
+local-cms/data/
 
 # OS & editor files
 .DS_Store

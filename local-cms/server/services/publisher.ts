@@ -1,0 +1,462 @@
+import crypto from 'node:crypto';
+import {
+  appendPublishLog,
+  db,
+  getArticle,
+  getSetting,
+  getWebsite,
+  listQueueJobs,
+  recalculateBatchStats,
+  updateArticleFields
+} from '../db.js';
+import type { PublishQueueRecord, WebsiteRecord } from '../types.js';
+import { buildUniversalJson, computeContentHash, validateArticle } from './universal.js';
+
+export function isWorkerStaticBunnySite(site: WebsiteRecord): boolean {
+  return site.framework.trim().toLowerCase() === 'static' && site.storage_type.trim().toLowerCase() === 'bunny';
+}
+
+function getWorkerConfig() {
+  const baseUrl = getSetting('PUBLISHER_WORKER_URL').trim().replace(/\/+$/, '');
+  const secret = getSetting('PUBLISHER_HMAC_SECRET').trim();
+  if (!baseUrl) throw new Error('Chưa cấu hình Static Publisher Worker URL trong Settings.');
+  if (!secret || secret.length < 16) throw new Error('Chưa cấu hình Publisher HMAC Secret (>= 16 ký tự) trong Settings.');
+  return { baseUrl, secret };
+}
+
+function signWorkerRequest(method: string, pathname: string, rawBody: string, secret: string) {
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomUUID();
+  const signingInput = `${timestamp}.${nonce}.${method.toUpperCase()}.${pathname}.${rawBody}`;
+  const signature = crypto.createHmac('sha256', secret).update(signingInput, 'utf8').digest('hex');
+  return {
+    'X-Publisher-Timestamp': timestamp,
+    'X-Publisher-Nonce': nonce,
+    'X-Publisher-Signature': signature
+  };
+}
+
+export async function callPublisherWorker<T>(method: string, pathname: string, bodyObj?: unknown): Promise<T> {
+  const cfg = getWorkerConfig();
+  const rawBody = bodyObj !== undefined ? JSON.stringify(bodyObj) : '';
+  const maxRetries = 2;
+  let lastErr: Error | null = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const headers = signWorkerRequest(method, pathname, rawBody, cfg.secret);
+    try {
+      const resp = await fetch(`${cfg.baseUrl}${pathname}`, {
+        method: method.toUpperCase(),
+        headers: { 'Content-Type': 'application/json', ...headers },
+        ...(rawBody ? { body: rawBody } : {})
+      });
+      const text = await resp.text();
+      let parsed: { ok?: boolean; error?: { code?: string; message?: string; retryable?: boolean } } = {};
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { ok: false, error: { code: 'INVALID_RESPONSE', message: text.slice(0, 300), retryable: resp.status >= 500 } };
+      }
+
+      if (resp.ok && parsed.ok) {
+        return parsed as T;
+      }
+
+      const code = parsed.error?.code || `HTTP_${resp.status}`;
+      const msg = parsed.error?.message || `HTTP ${resp.status}: ${text.slice(0, 250)}`;
+      const retryable = Boolean(parsed.error?.retryable || resp.status === 429 || resp.status >= 500);
+      lastErr = new Error(`[${code}] ${msg}`);
+      if (retryable && attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, Math.pow(2, attempt + 1) * 1000));
+        continue;
+      }
+      throw lastErr;
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+      if (attempt < maxRetries && !lastErr.message.startsWith('[')) {
+        await new Promise((r) => setTimeout(r, Math.pow(2, attempt + 1) * 1000));
+        continue;
+      }
+      throw lastErr;
+    }
+  }
+  throw lastErr || new Error('Worker request failed');
+}
+
+export async function checkWorkerHealth() {
+  const baseUrl = getSetting('PUBLISHER_WORKER_URL').trim().replace(/\/+$/, '');
+  if (!baseUrl) throw new Error('Chưa cấu hình Static Publisher Worker URL trong Settings.');
+  const resp = await fetch(`${baseUrl}/api/v1/health`);
+  if (!resp.ok) throw new Error(`Health check failed (HTTP ${resp.status})`);
+  return resp.json();
+}
+
+function buildWorkerWebsitePayload(site: WebsiteRecord) {
+  return {
+    website_id: site.website_id,
+    site_name: site.website_name || site.website_id,
+    site_url: site.domain || '',
+    template_id: site.template_id || 'NEWS01',
+    template_version: site.template_version || '1.0.0',
+    bunny_storage_zone: site.bunny_storage_zone || '',
+    bunny_region: (site.bunny_region || 'sg').toLowerCase(),
+    bunny_pull_zone_id: site.bunny_pull_zone_id || undefined,
+    cdn_domain: (site.image_public_base_url || site.domain || '').replace(/\/(images\/posts|media)\/?$/, '')
+  };
+}
+
+export async function rebuildWebsite(websiteId: string) {
+  const site = getWebsite(websiteId);
+  if (!site || !isWorkerStaticBunnySite(site)) {
+    throw new Error('Rebuild Website chỉ áp dụng cho website Static + Bunny.');
+  }
+  return callPublisherWorker<{ ok: boolean; rebuild: { published_articles_count: number; uploaded_files: string[] } }>(
+    'POST',
+    `/api/v1/websites/${encodeURIComponent(websiteId)}/rebuild`,
+    { website_id: websiteId, website: buildWorkerWebsitePayload(site) }
+  );
+}
+
+export function createBatch(websiteId: string, articleIds: string[]) {
+  const site = getWebsite(websiteId);
+  if (!site) throw new Error(`Không tìm thấy website ${websiteId}`);
+
+  const now = new Date();
+  const stamp = now.toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
+  const batchId = `BATCH-${stamp}-${Math.floor(Math.random() * 900 + 100)}`;
+
+  const queued: Array<{ jobId: string; articleId: string; action: string; contentHash: string }> = [];
+  const skipped: string[] = [];
+  const seenSlugs = new Set<string>();
+
+  for (const articleId of articleIds) {
+    const row = getArticle(websiteId, articleId);
+    if (!row) continue;
+
+    if (row.editorial_status !== 'approved' && row.editorial_status !== 'published') {
+      skipped.push(`${articleId}: Editorial Status phải là "approved" (hiện tại: ${row.editorial_status})`);
+      continue;
+    }
+
+    const val = validateArticle(websiteId, articleId);
+    if (!val.canPublish) {
+      skipped.push(`${articleId}: Có ${val.summary.errors} lỗi Validation ERROR`);
+      continue;
+    }
+
+    const json = buildUniversalJson(row, site);
+    if (seenSlugs.has(json.content.slug)) {
+      skipped.push(`${articleId}: Trùng slug "${json.content.slug}" trong cùng Batch`);
+      continue;
+    }
+    seenSlugs.add(json.content.slug);
+
+    const contentHash = computeContentHash(json);
+    const action = row.publish_status === 'PUBLISHED' ? 'update' : 'publish';
+    const jobId = `JOB-${batchId.replace(/^BATCH-/, '')}-${String(queued.length + 1).padStart(3, '0')}`;
+    queued.push({ jobId, articleId, action, contentHash });
+  }
+
+  if (queued.length === 0) {
+    throw new Error(`Không có bài nào đủ điều kiện tạo Batch.\n${skipped.join('\n')}`);
+  }
+
+  const insertJob = db.prepare(`
+    INSERT INTO publish_queue (job_id, batch_id, article_id, website_id, action, status, attempts, worker_job_id, error_message, created_at, completed_at)
+    VALUES (?, ?, ?, ?, ?, 'QUEUED', 0, '', '', ?, '')
+  `);
+
+  for (const q of queued) {
+    insertJob.run(q.jobId, batchId, q.articleId, websiteId, q.action, now.toISOString());
+    updateArticleFields(websiteId, q.articleId, {
+      publish_status: 'QUEUED',
+      content_hash: q.contentHash,
+      last_job_id: q.jobId,
+      last_publish_error: ''
+    });
+  }
+
+  recalculateBatchStats(batchId);
+  return { batchId, queuedCount: queued.length, skipped };
+}
+
+export async function processBatch(optionalBatchId?: string) {
+  const pending = listQueueJobs(optionalBatchId).filter((j) => j.status === 'QUEUED' || j.status === 'RETRYING');
+  if (pending.length === 0) {
+    return { processed: 0, succeeded: 0, failed: 0, finalizedWebsites: [] as string[] };
+  }
+
+  const touched = new Map<string, Set<string>>();
+  let succeeded = 0;
+  let failed = 0;
+
+  for (const job of pending) {
+    if (!touched.has(job.batch_id)) touched.set(job.batch_id, new Set());
+    touched.get(job.batch_id)!.add(job.website_id);
+
+    const attempts = job.attempts + 1;
+    db.prepare('UPDATE publish_queue SET status = ?, attempts = ? WHERE job_id = ?').run('SENDING', attempts, job.job_id);
+    updateArticleFields(job.website_id, job.article_id, { publish_status: 'SENDING' });
+
+    try {
+      const site = getWebsite(job.website_id);
+      const article = getArticle(job.website_id, job.article_id);
+      if (!site || !article) throw new Error('Không tìm thấy cấu hình website hoặc bài viết.');
+
+      const universalJson = buildUniversalJson(article, site);
+      const contentHash = computeContentHash(universalJson);
+
+      if (isWorkerStaticBunnySite(site)) {
+        const res = await callPublisherWorker<{
+          ok: boolean;
+          job: { job_id: string; status: string; article_url: string; uploaded_files: string[] };
+        }>('POST', '/api/v1/articles/publish', {
+          api_version: '1.0',
+          batch_id: job.batch_id,
+          job_id: job.job_id,
+          action: job.action || 'publish',
+          website: buildWorkerWebsitePayload(site),
+          article: {
+            article_id: job.article_id,
+            slug: universalJson.content.slug,
+            content_hash: contentHash,
+            content_json: universalJson,
+            images: []
+          }
+        });
+
+        if (!res.job || res.job.status !== 'PUBLISHED') {
+          throw new Error(`Worker trả về trạng thái chưa hoàn tất: ${res.job?.status || 'unknown'}`);
+        }
+
+        markJobSuccess(job, {
+          workerJobId: res.job.job_id,
+          articleUrl: res.job.article_url,
+          uploadedFiles: res.job.uploaded_files || [],
+          contentHash,
+          storageType: 'bunny_worker',
+          deploymentStatus: 'published_via_worker'
+        });
+      } else if (site.storage_type === 'github') {
+        const gh = await publishToGitHub(site, universalJson);
+        markJobSuccess(job, {
+          workerJobId: gh.commitSha,
+          articleUrl: `${site.domain.replace(/\/+$/, '')}/news/${universalJson.content.slug}/`,
+          uploadedFiles: [gh.filePath],
+          contentHash,
+          storageType: 'github',
+          deploymentStatus: 'committed_to_github'
+        });
+      } else {
+        throw new Error(`Storage type "${site.storage_type}" / framework "${site.framework}" chưa hỗ trợ batch.`);
+      }
+      succeeded++;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const nowIso = new Date().toISOString();
+      db.prepare('UPDATE publish_queue SET status = ?, error_message = ?, completed_at = ? WHERE job_id = ?').run(
+        'FAILED',
+        msg,
+        nowIso,
+        job.job_id
+      );
+      updateArticleFields(job.website_id, job.article_id, {
+        publish_status: 'FAILED',
+        last_publish_error: msg,
+        last_job_id: job.job_id
+      });
+      appendPublishLog({
+        article_id: job.article_id,
+        website_id: job.website_id,
+        storage_type: 'bunny_worker',
+        commit_sha: job.job_id,
+        published_files: '',
+        image_files: '',
+        publication_time: nowIso,
+        deployment_result: 'FAILED',
+        error_details: msg,
+        batch_id: job.batch_id,
+        job_id: job.job_id,
+        action: job.action,
+        article_url: ''
+      });
+      recalculateBatchStats(job.batch_id);
+      failed++;
+    }
+  }
+
+  // Finalize ONCE per touched (batchId, websiteId) for Static+Bunny sites
+  const finalizedWebsites: string[] = [];
+  for (const [batchId, siteIds] of touched.entries()) {
+    for (const websiteId of siteIds) {
+      const site = getWebsite(websiteId);
+      if (!site || !isWorkerStaticBunnySite(site)) continue;
+      const siteJobs = listQueueJobs(batchId).filter((j) => j.website_id === websiteId);
+      const anySucceeded = siteJobs.some((j) => j.status === 'PUBLISHED');
+      if (!anySucceeded) continue;
+
+      try {
+        const fin = await callPublisherWorker<{ ok: boolean; finalize: { uploaded_files: string[] } }>(
+          'POST',
+          '/api/v1/batches/finalize',
+          {
+            batch_id: batchId,
+            website_id: websiteId,
+            action: 'finalize',
+            website: buildWorkerWebsitePayload(site)
+          }
+        );
+        finalizedWebsites.push(websiteId);
+        appendPublishLog({
+          article_id: 'BATCH-FINALIZE',
+          website_id: websiteId,
+          storage_type: 'bunny_worker',
+          commit_sha: batchId,
+          published_files: (fin.finalize?.uploaded_files || []).join(', '),
+          image_files: '',
+          publication_time: new Date().toISOString(),
+          deployment_result: 'FINALIZED',
+          error_details: '',
+          batch_id: batchId,
+          job_id: `FINALIZE-${websiteId}`,
+          action: 'finalize',
+          article_url: site.domain
+        });
+      } catch (finErr) {
+        appendPublishLog({
+          article_id: 'BATCH-FINALIZE',
+          website_id: websiteId,
+          storage_type: 'bunny_worker',
+          commit_sha: batchId,
+          published_files: '',
+          image_files: '',
+          publication_time: new Date().toISOString(),
+          deployment_result: 'FINALIZE_FAILED',
+          error_details: finErr instanceof Error ? finErr.message : String(finErr),
+          batch_id: batchId,
+          job_id: `FINALIZE-${websiteId}`,
+          action: 'finalize',
+          article_url: ''
+        });
+      }
+    }
+  }
+
+  return { processed: pending.length, succeeded, failed, finalizedWebsites };
+}
+
+function markJobSuccess(
+  job: PublishQueueRecord,
+  info: {
+    workerJobId: string;
+    articleUrl: string;
+    uploadedFiles: string[];
+    contentHash: string;
+    storageType: string;
+    deploymentStatus: string;
+  }
+) {
+  const nowIso = new Date().toISOString();
+  db.prepare(
+    'UPDATE publish_queue SET status = ?, worker_job_id = ?, error_message = ?, completed_at = ? WHERE job_id = ?'
+  ).run('PUBLISHED', info.workerJobId, '', nowIso, job.job_id);
+
+  updateArticleFields(job.website_id, job.article_id, {
+    editorial_status: 'published',
+    publication_date: nowIso,
+    modified_date: nowIso,
+    last_commit_id: info.workerJobId,
+    deployment_status: info.deploymentStatus,
+    publish_status: 'PUBLISHED',
+    published_url: info.articleUrl,
+    content_hash: info.contentHash,
+    last_publish_error: '',
+    last_job_id: job.job_id
+  });
+
+  appendPublishLog({
+    article_id: job.article_id,
+    website_id: job.website_id,
+    storage_type: info.storageType,
+    commit_sha: info.workerJobId,
+    published_files: info.uploadedFiles.join(', '),
+    image_files: '',
+    publication_time: nowIso,
+    deployment_result: 'PUBLISHED',
+    error_details: '',
+    batch_id: job.batch_id,
+    job_id: job.job_id,
+    action: job.action,
+    article_url: info.articleUrl
+  });
+
+  recalculateBatchStats(job.batch_id);
+}
+
+async function publishToGitHub(site: WebsiteRecord, universalJson: ReturnType<typeof buildUniversalJson>) {
+  const token = getSetting('GITHUB_TOKEN').trim();
+  if (!token) throw new Error('Chưa cấu hình GitHub Personal Access Token trong Settings.');
+  const repo = site.github_repo.trim();
+  const branch = site.github_branch.trim() || 'main';
+  const destDir = (site.json_destination || 'content/posts').replace(/^\/+|\/+$/g, '');
+  const filePath = `${destDir}/${universalJson.content.slug}.json`;
+  const contentBase64 = Buffer.from(JSON.stringify(universalJson, null, 2), 'utf8').toString('base64');
+
+  // Check if file exists to get sha
+  const apiUrl = `https://api.github.com/repos/${repo}/contents/${filePath}?ref=${encodeURIComponent(branch)}`;
+  let existingSha: string | undefined;
+  const checkResp = await fetch(apiUrl, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' }
+  });
+  if (checkResp.ok) {
+    const existing = (await checkResp.json()) as { sha?: string };
+    existingSha = existing.sha;
+  }
+
+  const putResp = await fetch(`https://api.github.com/repos/${repo}/contents/${filePath}`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      message: `chore(cms): publish ${universalJson.id} (${universalJson.content.slug})`,
+      content: contentBase64,
+      branch,
+      ...(existingSha ? { sha: existingSha } : {})
+    })
+  });
+  if (!putResp.ok) {
+    const errTxt = await putResp.text();
+    throw new Error(`GitHub commit failed (HTTP ${putResp.status}): ${errTxt.slice(0, 250)}`);
+  }
+  const putJson = (await putResp.json()) as { commit?: { sha?: string } };
+  return { commitSha: putJson.commit?.sha || '', filePath };
+}
+
+export async function retryFailedJobs(batchId?: string) {
+  const failedJobs = listQueueJobs(batchId).filter((j) => j.status === 'FAILED' && j.attempts < 3);
+  let requeued = 0;
+  for (const j of failedJobs) {
+    if (j.error_message.includes('VALIDATION_ERROR') || j.error_message.includes('DUPLICATE_SLUG')) continue;
+    db.prepare('UPDATE publish_queue SET status = ?, error_message = ? WHERE job_id = ?').run('RETRYING', '', j.job_id);
+    recalculateBatchStats(j.batch_id);
+    requeued++;
+  }
+  if (requeued === 0) return { requeued: 0, processed: 0, succeeded: 0, failed: 0 };
+  const run = await processBatch(batchId);
+  return { requeued, ...run };
+}
+
+export function cancelPendingJobs(batchId?: string) {
+  const pending = listQueueJobs(batchId).filter((j) => j.status === 'QUEUED' || j.status === 'RETRYING');
+  const nowIso = new Date().toISOString();
+  const batches = new Set<string>();
+  for (const j of pending) {
+    db.prepare('UPDATE publish_queue SET status = ?, completed_at = ? WHERE job_id = ?').run('CANCELLED', nowIso, j.job_id);
+    batches.add(j.batch_id);
+  }
+  for (const b of batches) recalculateBatchStats(b);
+  return pending.length;
+}

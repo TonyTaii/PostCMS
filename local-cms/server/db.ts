@@ -1,0 +1,457 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  DEFAULT_EDITORIAL_PROMPT,
+  DEFAULT_SEO_PROMPT,
+  REWRITE_TONES,
+  type ArticleRecord,
+  type PublicSettings,
+  type PublishBatchRecord,
+  type PublishLogRecord,
+  type PublishQueueRecord,
+  type WebsiteRecord
+} from './types.js';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+const DB_PATH = path.join(DATA_DIR, 'cms.db');
+export const db = new DatabaseSync(DB_PATH);
+
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA foreign_keys = ON;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS websites (
+  website_id TEXT PRIMARY KEY,
+  website_name TEXT NOT NULL,
+  domain TEXT NOT NULL DEFAULT '',
+  framework TEXT NOT NULL DEFAULT 'static',
+  storage_type TEXT NOT NULL DEFAULT 'bunny',
+  github_repo TEXT NOT NULL DEFAULT '',
+  github_branch TEXT NOT NULL DEFAULT 'main',
+  bunny_storage_zone TEXT NOT NULL DEFAULT '',
+  bunny_region TEXT NOT NULL DEFAULT 'sg',
+  bunny_pull_zone_id TEXT NOT NULL DEFAULT '',
+  json_destination TEXT NOT NULL DEFAULT 'content/posts',
+  image_destination TEXT NOT NULL DEFAULT 'media',
+  image_public_base_url TEXT NOT NULL DEFAULT '',
+  preview_url TEXT NOT NULL DEFAULT '',
+  cloudflare_pages_project TEXT NOT NULL DEFAULT '',
+  website_config_json TEXT NOT NULL DEFAULT '',
+  publishing_status TEXT NOT NULL DEFAULT 'active',
+  template_id TEXT NOT NULL DEFAULT 'NEWS01',
+  template_version TEXT NOT NULL DEFAULT '1.0.0'
+);
+
+CREATE TABLE IF NOT EXISTS articles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  article_id TEXT NOT NULL,
+  website_id TEXT NOT NULL,
+  source_url TEXT NOT NULL DEFAULT '',
+  source_name TEXT NOT NULL DEFAULT '',
+  source_type TEXT NOT NULL DEFAULT 'article',
+  date_added TEXT NOT NULL DEFAULT '',
+  processing_status TEXT NOT NULL DEFAULT 'new',
+  rewrite_mode TEXT NOT NULL DEFAULT 'rewrite',
+  rewrite_tone TEXT NOT NULL DEFAULT '',
+  rewrite_count INTEGER NOT NULL DEFAULT 0,
+  extracted_text TEXT NOT NULL DEFAULT '',
+  error_message TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  slug TEXT NOT NULL DEFAULT '',
+  excerpt TEXT NOT NULL DEFAULT '',
+  blocks_json TEXT NOT NULL DEFAULT '[]',
+  category TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT 'Ban Biên Tập',
+  source_attribution_json TEXT NOT NULL DEFAULT '{}',
+  editorial_status TEXT NOT NULL DEFAULT 'draft',
+  modified_date TEXT NOT NULL DEFAULT '',
+  seo_title TEXT NOT NULL DEFAULT '',
+  meta_description TEXT NOT NULL DEFAULT '',
+  focus_keyphrase TEXT NOT NULL DEFAULT '',
+  keyphrase_synonyms TEXT NOT NULL DEFAULT '',
+  canonical TEXT NOT NULL DEFAULT '',
+  robots_json TEXT NOT NULL DEFAULT '{"index":true,"follow":true,"maxImagePreview":"large"}',
+  og_json TEXT NOT NULL DEFAULT '{}',
+  twitter_json TEXT NOT NULL DEFAULT '{}',
+  schema_type TEXT NOT NULL DEFAULT 'NewsArticle',
+  breadcrumb_title TEXT NOT NULL DEFAULT '',
+  featured_image_path TEXT NOT NULL DEFAULT '',
+  original_image_url TEXT NOT NULL DEFAULT '',
+  image_filename TEXT NOT NULL DEFAULT '',
+  image_alt TEXT NOT NULL DEFAULT '',
+  image_caption TEXT NOT NULL DEFAULT '',
+  image_credit TEXT NOT NULL DEFAULT '',
+  image_width INTEGER NOT NULL DEFAULT 0,
+  image_height INTEGER NOT NULL DEFAULT 0,
+  image_mime_type TEXT NOT NULL DEFAULT 'image/webp',
+  candidate_images_json TEXT NOT NULL DEFAULT '[]',
+  validation_status TEXT NOT NULL DEFAULT '',
+  validation_report TEXT NOT NULL DEFAULT '',
+  publication_date TEXT NOT NULL DEFAULT '',
+  last_commit_id TEXT NOT NULL DEFAULT '',
+  deployment_status TEXT NOT NULL DEFAULT '',
+  publish_status TEXT NOT NULL DEFAULT '',
+  published_url TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL DEFAULT '',
+  last_publish_error TEXT NOT NULL DEFAULT '',
+  last_job_id TEXT NOT NULL DEFAULT '',
+  UNIQUE(website_id, article_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_articles_website ON articles(website_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS publish_batches (
+  batch_id TEXT PRIMARY KEY,
+  total_articles INTEGER NOT NULL DEFAULT 0,
+  success_count INTEGER NOT NULL DEFAULT 0,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  pending_count INTEGER NOT NULL DEFAULT 0,
+  processing_count INTEGER NOT NULL DEFAULT 0,
+  website_count INTEGER NOT NULL DEFAULT 0,
+  batch_status TEXT NOT NULL DEFAULT 'QUEUED',
+  created_at TEXT NOT NULL,
+  completed_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS publish_queue (
+  job_id TEXT PRIMARY KEY,
+  batch_id TEXT NOT NULL,
+  article_id TEXT NOT NULL,
+  website_id TEXT NOT NULL,
+  action TEXT NOT NULL DEFAULT 'publish',
+  status TEXT NOT NULL DEFAULT 'QUEUED',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  worker_job_id TEXT NOT NULL DEFAULT '',
+  error_message TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  completed_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_queue_batch ON publish_queue(batch_id);
+
+CREATE TABLE IF NOT EXISTS publish_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  timestamp TEXT NOT NULL,
+  article_id TEXT NOT NULL DEFAULT '',
+  website_id TEXT NOT NULL DEFAULT '',
+  storage_type TEXT NOT NULL DEFAULT '',
+  commit_sha TEXT NOT NULL DEFAULT '',
+  published_files TEXT NOT NULL DEFAULT '',
+  image_files TEXT NOT NULL DEFAULT '',
+  publication_time TEXT NOT NULL DEFAULT '',
+  deployment_result TEXT NOT NULL DEFAULT '',
+  error_details TEXT NOT NULL DEFAULT '',
+  batch_id TEXT NOT NULL DEFAULT '',
+  job_id TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL DEFAULT 'publish',
+  article_url TEXT NOT NULL DEFAULT ''
+);
+`);
+
+// Seed example websites if empty
+const siteCount = (db.prepare('SELECT COUNT(*) as c FROM websites').get() as { c: number }).c;
+if (siteCount === 0) {
+  const insertSite = db.prepare(`
+    INSERT INTO websites (
+      website_id, website_name, domain, framework, storage_type,
+      github_repo, github_branch, bunny_storage_zone, bunny_region, bunny_pull_zone_id,
+      json_destination, image_destination, image_public_base_url, preview_url,
+      cloudflare_pages_project, website_config_json, publishing_status, template_id, template_version
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertSite.run(
+    'daily-brief-static',
+    'Daily Brief Static (Bunny)',
+    'https://dailybrief.example.com',
+    'static',
+    'bunny',
+    '',
+    '',
+    'daily-brief-storage',
+    'sg',
+    '',
+    'content/posts',
+    'media',
+    'https://cdn.dailybrief.example.com/media',
+    '',
+    '',
+    '',
+    'active',
+    'NEWS01',
+    '1.0.0'
+  );
+  insertSite.run(
+    'tech-pulse-next',
+    'TechPulse Next (GitHub)',
+    'https://techpulse.example.com',
+    'nextjs',
+    'github',
+    'your-org/techpulse-next',
+    'main',
+    '',
+    '',
+    '',
+    'content/posts',
+    'public/images/posts',
+    '/images/posts',
+    'https://techpulse.example.com/preview',
+    'techpulse-next',
+    '',
+    'active',
+    '',
+    ''
+  );
+}
+
+export function getSetting(key: string): string {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+  return row ? row.value : '';
+}
+
+export function setSetting(key: string, value: string): void {
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
+    key,
+    value
+  );
+}
+
+export function getPublicSettings(): PublicSettings {
+  return {
+    aiProvider: getSetting('AI_PROVIDER') || 'gemini',
+    aiModel: getSetting('AI_MODEL') || 'gemini-2.5-flash',
+    aiTemperature: Number(getSetting('AI_TEMPERATURE') || '0.4'),
+    editorialPrompt: getSetting('EDITORIAL_PROMPT') || DEFAULT_EDITORIAL_PROMPT,
+    seoPrompt: getSetting('SEO_PROMPT') || DEFAULT_SEO_PROMPT,
+    defaultLanguage: getSetting('DEFAULT_LANGUAGE') || 'vi-VN',
+    editorialStyle: getSetting('EDITORIAL_STYLE') || REWRITE_TONES[0],
+    defaultRewriteMode: (getSetting('DEFAULT_REWRITE_MODE') || 'rewrite') as 'rewrite' | 'keep_source',
+    publisherWorkerUrl: getSetting('PUBLISHER_WORKER_URL').replace(/\/+$/, ''),
+    cloudflareAccountId: getSetting('CLOUDFLARE_ACCOUNT_ID'),
+    hasAiApiKey: Boolean(getSetting('AI_API_KEY')),
+    hasGithubToken: Boolean(getSetting('GITHUB_TOKEN')),
+    hasBunnyStorageKey: Boolean(getSetting('BUNNY_STORAGE_KEY')),
+    hasBunnyAccountKey: Boolean(getSetting('BUNNY_ACCOUNT_KEY')),
+    hasCloudflareToken: Boolean(getSetting('CLOUDFLARE_TOKEN')),
+    hasPublisherHmacSecret: Boolean(getSetting('PUBLISHER_HMAC_SECRET')),
+    availableTones: REWRITE_TONES
+  };
+}
+
+export function listWebsites(): WebsiteRecord[] {
+  return db.prepare('SELECT * FROM websites ORDER BY website_id ASC').all() as unknown as WebsiteRecord[];
+}
+
+export function getWebsite(websiteId: string): WebsiteRecord | undefined {
+  return db.prepare('SELECT * FROM websites WHERE website_id = ?').get(websiteId) as unknown as WebsiteRecord | undefined;
+}
+
+export function upsertWebsite(site: WebsiteRecord): void {
+  db.prepare(`
+    INSERT INTO websites (
+      website_id, website_name, domain, framework, storage_type,
+      github_repo, github_branch, bunny_storage_zone, bunny_region, bunny_pull_zone_id,
+      json_destination, image_destination, image_public_base_url, preview_url,
+      cloudflare_pages_project, website_config_json, publishing_status, template_id, template_version
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(website_id) DO UPDATE SET
+      website_name = excluded.website_name,
+      domain = excluded.domain,
+      framework = excluded.framework,
+      storage_type = excluded.storage_type,
+      github_repo = excluded.github_repo,
+      github_branch = excluded.github_branch,
+      bunny_storage_zone = excluded.bunny_storage_zone,
+      bunny_region = excluded.bunny_region,
+      bunny_pull_zone_id = excluded.bunny_pull_zone_id,
+      json_destination = excluded.json_destination,
+      image_destination = excluded.image_destination,
+      image_public_base_url = excluded.image_public_base_url,
+      preview_url = excluded.preview_url,
+      cloudflare_pages_project = excluded.cloudflare_pages_project,
+      website_config_json = excluded.website_config_json,
+      publishing_status = excluded.publishing_status,
+      template_id = excluded.template_id,
+      template_version = excluded.template_version
+  `).run(
+    site.website_id.trim(),
+    site.website_name || site.website_id,
+    site.domain || '',
+    site.framework || 'static',
+    site.storage_type || 'bunny',
+    site.github_repo || '',
+    site.github_branch || 'main',
+    site.bunny_storage_zone || '',
+    site.bunny_region || 'sg',
+    site.bunny_pull_zone_id || '',
+    site.json_destination || 'content/posts',
+    site.image_destination || 'media',
+    site.image_public_base_url || '',
+    site.preview_url || '',
+    site.cloudflare_pages_project || '',
+    site.website_config_json || '',
+    site.publishing_status || 'active',
+    site.template_id || 'NEWS01',
+    site.template_version || '1.0.0'
+  );
+}
+
+export function deleteWebsite(websiteId: string): void {
+  db.prepare('DELETE FROM websites WHERE website_id = ?').run(websiteId);
+}
+
+export function generateNextArticleId(websiteId: string): string {
+  const rows = db.prepare('SELECT article_id FROM articles WHERE website_id = ?').all(websiteId) as Array<{ article_id: string }>;
+  let maxNum = 0;
+  for (const r of rows) {
+    const m = r.article_id.match(/^ART-(\d+)$/i);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `ART-${String(maxNum + 1).padStart(4, '0')}`;
+}
+
+export function listArticles(websiteId: string): ArticleRecord[] {
+  return db
+    .prepare('SELECT * FROM articles WHERE website_id = ? ORDER BY id DESC')
+    .all(websiteId) as unknown as ArticleRecord[];
+}
+
+export function getArticle(websiteId: string, articleId: string): ArticleRecord | undefined {
+  return db
+    .prepare('SELECT * FROM articles WHERE website_id = ? AND article_id = ?')
+    .get(websiteId, articleId) as unknown as ArticleRecord | undefined;
+}
+
+export function updateArticleFields(websiteId: string, articleId: string, fields: Partial<ArticleRecord>): void {
+  const keys = Object.keys(fields).filter((k) => k !== 'id' && k !== 'website_id' && k !== 'article_id');
+  if (keys.length === 0) return;
+  const setClause = keys.map((k) => `${k} = ?`).join(', ');
+  const values = keys.map((k) => (fields as Record<string, string | number>)[k]);
+  db.prepare(`UPDATE articles SET ${setClause} WHERE website_id = ? AND article_id = ?`).run(
+    ...values,
+    websiteId,
+    articleId
+  );
+}
+
+export function deleteArticle(websiteId: string, articleId: string): void {
+  db.prepare('DELETE FROM articles WHERE website_id = ? AND article_id = ?').run(websiteId, articleId);
+}
+
+export function appendPublishLog(entry: Omit<PublishLogRecord, 'id' | 'timestamp'>): void {
+  db.prepare(`
+    INSERT INTO publish_logs (
+      timestamp, article_id, website_id, storage_type, commit_sha,
+      published_files, image_files, publication_time, deployment_result,
+      error_details, batch_id, job_id, action, article_url
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    new Date().toISOString(),
+    entry.article_id,
+    entry.website_id,
+    entry.storage_type,
+    entry.commit_sha,
+    entry.published_files,
+    entry.image_files,
+    entry.publication_time,
+    entry.deployment_result,
+    entry.error_details,
+    entry.batch_id,
+    entry.job_id,
+    entry.action,
+    entry.article_url
+  );
+}
+
+export function listPublishLogs(limit = 200): PublishLogRecord[] {
+  return db.prepare('SELECT * FROM publish_logs ORDER BY id DESC LIMIT ?').all(limit) as unknown as PublishLogRecord[];
+}
+
+export function listBatches(): PublishBatchRecord[] {
+  return db.prepare('SELECT * FROM publish_batches ORDER BY created_at DESC LIMIT 100').all() as unknown as PublishBatchRecord[];
+}
+
+export function listQueueJobs(batchId?: string): PublishQueueRecord[] {
+  if (batchId) {
+    return db
+      .prepare('SELECT * FROM publish_queue WHERE batch_id = ? ORDER BY created_at DESC')
+      .all(batchId) as unknown as PublishQueueRecord[];
+  }
+  return db.prepare('SELECT * FROM publish_queue ORDER BY created_at DESC LIMIT 200').all() as unknown as PublishQueueRecord[];
+}
+
+export function recalculateBatchStats(batchId: string): void {
+  const jobs = listQueueJobs(batchId);
+  if (jobs.length === 0) return;
+
+  let success = 0;
+  let failed = 0;
+  let pending = 0;
+  let processing = 0;
+  const siteSet = new Set<string>();
+
+  for (const j of jobs) {
+    siteSet.add(j.website_id);
+    const st = j.status.toUpperCase();
+    if (st === 'PUBLISHED') success++;
+    else if (st === 'FAILED') failed++;
+    else if (st === 'QUEUED' || st === 'RETRYING') pending++;
+    else if (st === 'SENDING' || st === 'PROCESSING' || st === 'UPLOADING') processing++;
+  }
+
+  let status = 'QUEUED';
+  let completedAt = '';
+  if (processing > 0 || (pending > 0 && (success > 0 || failed > 0))) {
+    status = 'PROCESSING';
+  } else if (pending === 0 && processing === 0) {
+    completedAt = new Date().toISOString();
+    if (failed === 0 && success > 0) status = 'COMPLETED';
+    else if (success === 0 && failed > 0) status = 'FAILED';
+    else if (success > 0 && failed > 0) status = 'PARTIAL_FAILED';
+    else status = 'CANCELLED';
+  }
+
+  const existing = db.prepare('SELECT created_at, completed_at FROM publish_batches WHERE batch_id = ?').get(batchId) as
+    | { created_at: string; completed_at: string }
+    | undefined;
+
+  db.prepare(`
+    INSERT INTO publish_batches (
+      batch_id, total_articles, success_count, failed_count, pending_count,
+      processing_count, website_count, batch_status, created_at, completed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(batch_id) DO UPDATE SET
+      total_articles = excluded.total_articles,
+      success_count = excluded.success_count,
+      failed_count = excluded.failed_count,
+      pending_count = excluded.pending_count,
+      processing_count = excluded.processing_count,
+      website_count = excluded.website_count,
+      batch_status = excluded.batch_status,
+      completed_at = excluded.completed_at
+  `).run(
+    batchId,
+    jobs.length,
+    success,
+    failed,
+    pending,
+    processing,
+    siteSet.size,
+    status,
+    existing?.created_at || new Date().toISOString(),
+    completedAt || existing?.completed_at || ''
+  );
+}

@@ -1,0 +1,254 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { Hono } from 'hono';
+import {
+  db,
+  deleteArticle,
+  deleteWebsite,
+  generateNextArticleId,
+  getArticle,
+  getPublicSettings,
+  getWebsite,
+  listArticles,
+  listBatches,
+  listPublishLogs,
+  listQueueJobs,
+  listWebsites,
+  setSetting,
+  updateArticleFields,
+  upsertWebsite
+} from './db.js';
+import { fetchAvailableModels } from './services/ai.js';
+import { generateArticle, generateSeo } from './services/editorial.js';
+import { assertSafeUrl, extractSourceForArticle } from './services/extractor.js';
+import {
+  cancelPendingJobs,
+  checkWorkerHealth,
+  createBatch,
+  processBatch,
+  rebuildWebsite,
+  retryFailedJobs
+} from './services/publisher.js';
+import { buildUniversalJson, validateArticle } from './services/universal.js';
+import type { ArticleRecord, WebsiteRecord } from './types.js';
+
+const app = new Hono();
+
+app.onError((err, c) => {
+  return c.json({ ok: false, error: err.message || 'Unexpected server error' }, 400);
+});
+
+// --- SETTINGS ---
+app.get('/api/settings', (c) => c.json({ ok: true, settings: getPublicSettings() }));
+
+app.post('/api/settings', async (c) => {
+  const body = (await c.req.json()) as Record<string, string | number | undefined>;
+  const map: Record<string, string> = {
+    aiProvider: 'AI_PROVIDER',
+    aiModel: 'AI_MODEL',
+    aiTemperature: 'AI_TEMPERATURE',
+    editorialPrompt: 'EDITORIAL_PROMPT',
+    seoPrompt: 'SEO_PROMPT',
+    defaultLanguage: 'DEFAULT_LANGUAGE',
+    editorialStyle: 'EDITORIAL_STYLE',
+    defaultRewriteMode: 'DEFAULT_REWRITE_MODE',
+    publisherWorkerUrl: 'PUBLISHER_WORKER_URL',
+    cloudflareAccountId: 'CLOUDFLARE_ACCOUNT_ID'
+  };
+  for (const [k, dbKey] of Object.entries(map)) {
+    if (body[k] !== undefined) setSetting(dbKey, String(body[k]).trim());
+  }
+  const secretMap: Record<string, string> = {
+    aiApiKey: 'AI_API_KEY',
+    githubToken: 'GITHUB_TOKEN',
+    bunnyStorageKey: 'BUNNY_STORAGE_KEY',
+    bunnyAccountKey: 'BUNNY_ACCOUNT_KEY',
+    cloudflareToken: 'CLOUDFLARE_TOKEN',
+    publisherHmacSecret: 'PUBLISHER_HMAC_SECRET'
+  };
+  for (const [k, dbKey] of Object.entries(secretMap)) {
+    const val = body[k];
+    if (typeof val === 'string' && val.trim()) setSetting(dbKey, val.trim());
+  }
+  return c.json({ ok: true, settings: getPublicSettings() });
+});
+
+app.get('/api/ai/models', async (c) => {
+  const provider = c.req.query('provider');
+  const models = await fetchAvailableModels(provider);
+  return c.json({ ok: true, models });
+});
+
+app.get('/api/worker/health', async (c) => {
+  const health = await checkWorkerHealth();
+  return c.json({ ok: true, health });
+});
+
+// --- WEBSITES ---
+app.get('/api/websites', (c) => {
+  const sites = listWebsites().map((s) => {
+    const articles = listArticles(s.website_id);
+    return {
+      ...s,
+      stats: {
+        total: articles.length,
+        published: articles.filter((a) => a.editorial_status === 'published').length,
+        approved: articles.filter((a) => a.editorial_status === 'approved').length,
+        errors: articles.filter((a) => a.processing_status === 'error' || a.validation_status === 'ERROR').length
+      }
+    };
+  });
+  return c.json({ ok: true, websites: sites });
+});
+
+app.post('/api/websites', async (c) => {
+  const site = (await c.req.json()) as WebsiteRecord;
+  if (!site.website_id?.trim()) throw new Error('Website ID là bắt buộc.');
+  upsertWebsite(site);
+  return c.json({ ok: true, website: getWebsite(site.website_id.trim()) });
+});
+
+app.delete('/api/websites/:websiteId', (c) => {
+  deleteWebsite(c.req.param('websiteId'));
+  return c.json({ ok: true });
+});
+
+app.post('/api/websites/:websiteId/rebuild', async (c) => {
+  const res = await rebuildWebsite(c.req.param('websiteId'));
+  return c.json({ ok: true, rebuild: res.rebuild });
+});
+
+// --- ARTICLES ---
+app.get('/api/websites/:websiteId/articles', (c) => {
+  const articles = listArticles(c.req.param('websiteId'));
+  return c.json({ ok: true, articles });
+});
+
+app.post('/api/websites/:websiteId/articles/import', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as { urls: string[] };
+  const settings = getPublicSettings();
+  const created: string[] = [];
+
+  for (const raw of body.urls || []) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const parsed = assertSafeUrl(trimmed);
+    const articleId = generateNextArticleId(websiteId);
+    const sourceName = parsed.hostname.replace(/^www\./, '');
+    db.prepare(`
+      INSERT INTO articles (
+        article_id, website_id, source_url, source_name, source_type, date_added,
+        processing_status, rewrite_mode, rewrite_tone, editorial_status
+      ) VALUES (?, ?, ?, ?, 'article', ?, 'new', ?, ?, 'draft')
+    `).run(
+      articleId,
+      websiteId,
+      parsed.toString(),
+      sourceName,
+      new Date().toISOString(),
+      settings.defaultRewriteMode,
+      settings.editorialStyle
+    );
+    created.push(articleId);
+  }
+  return c.json({ ok: true, created });
+});
+
+app.patch('/api/websites/:websiteId/articles/:articleId', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const articleId = c.req.param('articleId');
+  const fields = (await c.req.json()) as Partial<ArticleRecord>;
+  updateArticleFields(websiteId, articleId, { ...fields, modified_date: new Date().toISOString() });
+  return c.json({ ok: true, article: getArticle(websiteId, articleId) });
+});
+
+app.delete('/api/websites/:websiteId/articles/:articleId', (c) => {
+  deleteArticle(c.req.param('websiteId'), c.req.param('articleId'));
+  return c.json({ ok: true });
+});
+
+app.post('/api/websites/:websiteId/articles/:articleId/extract', async (c) => {
+  const res = await extractSourceForArticle(c.req.param('websiteId'), c.req.param('articleId'));
+  return c.json({ ok: true, result: res, article: getArticle(c.req.param('websiteId'), c.req.param('articleId')) });
+});
+
+app.post('/api/websites/:websiteId/articles/:articleId/generate', async (c) => {
+  const opts = (await c.req.json().catch(() => ({}))) as {
+    rewriteMode?: 'rewrite' | 'keep_source';
+    tone?: string;
+    isReRewrite?: boolean;
+  };
+  const res = await generateArticle(c.req.param('websiteId'), c.req.param('articleId'), opts);
+  return c.json({ ok: true, result: res, article: getArticle(c.req.param('websiteId'), c.req.param('articleId')) });
+});
+
+app.post('/api/websites/:websiteId/articles/:articleId/seo', async (c) => {
+  const res = await generateSeo(c.req.param('websiteId'), c.req.param('articleId'));
+  return c.json({ ok: true, result: res, article: getArticle(c.req.param('websiteId'), c.req.param('articleId')) });
+});
+
+app.post('/api/websites/:websiteId/articles/:articleId/validate', (c) => {
+  const report = validateArticle(c.req.param('websiteId'), c.req.param('articleId'));
+  return c.json({ ok: true, report, article: getArticle(c.req.param('websiteId'), c.req.param('articleId')) });
+});
+
+app.get('/api/websites/:websiteId/articles/:articleId/universal-json', (c) => {
+  const websiteId = c.req.param('websiteId');
+  const articleId = c.req.param('articleId');
+  const article = getArticle(websiteId, articleId);
+  const site = getWebsite(websiteId);
+  if (!article || !site) throw new Error('Không tìm thấy bài viết hoặc website');
+  return c.json({ ok: true, json: buildUniversalJson(article, site) });
+});
+
+// --- BATCH PUBLISHING & LOGS ---
+app.post('/api/publish/batch', async (c) => {
+  const body = (await c.req.json()) as { websiteId: string; articleIds: string[]; runImmediately?: boolean };
+  const created = createBatch(body.websiteId, body.articleIds);
+  const run = body.runImmediately !== false ? await processBatch(created.batchId) : null;
+  return c.json({ ok: true, created, run });
+});
+
+app.post('/api/publish/run', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { batchId?: string };
+  const run = await processBatch(body.batchId);
+  return c.json({ ok: true, run });
+});
+
+app.post('/api/publish/retry', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { batchId?: string };
+  const res = await retryFailedJobs(body.batchId);
+  return c.json({ ok: true, result: res });
+});
+
+app.post('/api/publish/cancel', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { batchId?: string };
+  const cancelled = cancelPendingJobs(body.batchId);
+  return c.json({ ok: true, cancelled });
+});
+
+app.get('/api/publish/batches', (c) => {
+  return c.json({ ok: true, batches: listBatches(), queue: listQueueJobs() });
+});
+
+app.get('/api/publish/logs', (c) => {
+  return c.json({ ok: true, logs: listPublishLogs(250) });
+});
+
+// Serve production Vite build when running `npm start`
+const distDir = path.resolve(process.cwd(), 'dist');
+if (fs.existsSync(distDir)) {
+  app.use('/*', serveStatic({ root: './dist' }));
+  app.get('*', (c) => {
+    const html = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+    return c.html(html);
+  });
+}
+
+const PORT = Number(process.env.PORT || '3000');
+serve({ fetch: app.fetch, port: PORT }, () => {
+  console.log(`PostCMS Local Newsroom running at http://localhost:${PORT}`);
+});

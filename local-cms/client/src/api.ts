@@ -1,0 +1,101 @@
+import type {
+  ArticleRecord,
+  PublicSettings,
+  PublishBatchRecord,
+  PublishLogRecord,
+  PublishQueueRecord,
+  WebsiteRecord
+} from '../../server/types.js';
+
+export interface WebsiteWithStats extends WebsiteRecord {
+  stats: { total: number; published: number; approved: number; errors: number };
+}
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...init
+  });
+  const data = (await resp.json()) as { ok?: boolean; error?: string } & T;
+  if (!resp.ok || data.ok === false) {
+    throw new Error(data.error || `HTTP ${resp.status}`);
+  }
+  return data;
+}
+
+export const api = {
+  getSettings: () => req<{ settings: PublicSettings }>('/api/settings'),
+  saveSettings: (payload: Record<string, string | number>) =>
+    req<{ settings: PublicSettings }>('/api/settings', { method: 'POST', body: JSON.stringify(payload) }),
+  loadModels: (provider: string) => req<{ models: string[] }>(`/api/ai/models?provider=${encodeURIComponent(provider)}`),
+  checkWorkerHealth: () => req<{ health: Record<string, unknown> }>('/api/worker/health'),
+
+  listWebsites: () => req<{ websites: WebsiteWithStats[] }>('/api/websites'),
+  saveWebsite: (site: WebsiteRecord) => req<{ website: WebsiteRecord }>('/api/websites', { method: 'POST', body: JSON.stringify(site) }),
+  deleteWebsite: (websiteId: string) => req<{ ok: boolean }>(`/api/websites/${encodeURIComponent(websiteId)}`, { method: 'DELETE' }),
+  rebuildWebsite: (websiteId: string) =>
+    req<{ rebuild: { published_articles_count: number; uploaded_files: string[] } }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/rebuild`,
+      { method: 'POST' }
+    ),
+
+  listArticles: (websiteId: string) =>
+    req<{ articles: ArticleRecord[] }>(`/api/websites/${encodeURIComponent(websiteId)}/articles`),
+  importUrls: (websiteId: string, urls: string[]) =>
+    req<{ created: string[] }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/import`, {
+      method: 'POST',
+      body: JSON.stringify({ urls })
+    }),
+  updateArticle: (websiteId: string, articleId: string, fields: Partial<ArticleRecord>) =>
+    req<{ article: ArticleRecord }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(fields)
+    }),
+  deleteArticle: (websiteId: string, articleId: string) =>
+    req<{ ok: boolean }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}`, {
+      method: 'DELETE'
+    }),
+  extractArticle: (websiteId: string, articleId: string) =>
+    req<{ article: ArticleRecord; result: { title: string; textLength: number; imageCount: number } }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}/extract`,
+      { method: 'POST' }
+    ),
+  generateArticle: (
+    websiteId: string,
+    articleId: string,
+    opts?: { rewriteMode?: 'rewrite' | 'keep_source'; tone?: string; isReRewrite?: boolean }
+  ) =>
+    req<{ article: ArticleRecord }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}/generate`, {
+      method: 'POST',
+      body: JSON.stringify(opts || {})
+    }),
+  generateSeo: (websiteId: string, articleId: string) =>
+    req<{ article: ArticleRecord }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}/seo`, {
+      method: 'POST'
+    }),
+  validateArticle: (websiteId: string, articleId: string) =>
+    req<{ article: ArticleRecord; report: { canPublish: boolean; summary: { errors: number; warnings: number; suggestions: number } } }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}/validate`,
+      { method: 'POST' }
+    ),
+  getUniversalJson: (websiteId: string, articleId: string) =>
+    req<{ json: unknown }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}/universal-json`),
+
+  publishBatch: (websiteId: string, articleIds: string[]) =>
+    req<{
+      created: { batchId: string; queuedCount: number; skipped: string[] };
+      run: { processed: number; succeeded: number; failed: number; finalizedWebsites: string[] };
+    }>('/api/publish/batch', {
+      method: 'POST',
+      body: JSON.stringify({ websiteId, articleIds, runImmediately: true })
+    }),
+  retryFailed: (batchId?: string) =>
+    req<{ result: { requeued: number; succeeded: number; failed: number } }>('/api/publish/retry', {
+      method: 'POST',
+      body: JSON.stringify({ batchId })
+    }),
+  cancelPending: (batchId?: string) =>
+    req<{ cancelled: number }>('/api/publish/cancel', { method: 'POST', body: JSON.stringify({ batchId }) }),
+  listBatches: () => req<{ batches: PublishBatchRecord[]; queue: PublishQueueRecord[] }>('/api/publish/batches'),
+  listLogs: () => req<{ logs: PublishLogRecord[] }>('/api/publish/logs')
+};
