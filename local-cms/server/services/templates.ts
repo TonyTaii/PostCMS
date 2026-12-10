@@ -945,7 +945,7 @@ export function buildLocalStaticSite(websiteId: string) {
     const relDir = item.relPath.replace(/^\/+|\/+$/g, '');
     const fullDir = path.join(outDir, relDir);
     fs.mkdirSync(fullDir, { recursive: true });
-    fs.writeFileSync(path.join(fullDir, 'index.html'), html, 'utf8');
+    fs.writeFileSync(path.join(fullDir, 'index.html'), normalizeRootAssetUrls(html), 'utf8');
     writtenFiles.push(`${relDir}/index.html`);
   }
 
@@ -1036,7 +1036,7 @@ export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: 
     });
 
     const relDir = item.relPath.replace(/^\/+|\/+$/g, '');
-    files.push({ path: `${relDir}/index.html`, content: html, contentType: 'text/html; charset=utf-8' });
+    files.push({ path: `${relDir}/index.html`, content: normalizeRootAssetUrls(html), contentType: 'text/html; charset=utf-8' });
   }
 
   // 3. Homepage index.html with latest Grid Loop Cards
@@ -1522,6 +1522,30 @@ function rewritePreviewAssetUrls(html: string, staticPrefix: string): string {
   out = out.replace(
     /(url\(\s*["']?)(?:\/(?!\/|api\/)|(?:\.\.\/)+)([^"')]+["']?\s*\))/gi,
     `$1${staticPrefix}$2`
+  );
+  return out;
+}
+
+/**
+ * Normalizes relative WP/static asset paths (wp-content/..., ../wp-content/..., assets/...)
+ * to root-relative (/wp-content/..., /assets/...) so CSS, JS, fonts, and logos NEVER 404
+ * on nested article routes like /news/<slug>/ or /tin-tuc/<slug>/!
+ */
+function normalizeRootAssetUrls(html: string): string {
+  let out = html;
+  // Convert href="../wp-content/..." or href="wp-content/..." (and wp-includes, assets, media, images) -> "/..."
+  out = out.replace(
+    /(\b(?:href|src)=["'])(?:\.\.\/)+((?:wp-content|wp-includes|assets|media|images|css|js|fonts)\/[^"']+["'])/gi,
+    '$1/$2'
+  );
+  out = out.replace(
+    /(\b(?:href|src)=["'])((?:wp-content|wp-includes|assets|media|images|css|js|fonts)\/[^"']+["'])/gi,
+    '$1/$2'
+  );
+  // Also normalize CSS url(wp-content/...) or url(../wp-content/...) inside inline <style>
+  out = out.replace(
+    /(url\(\s*["']?)(?:\.\.\/)*((?:wp-content|wp-includes|assets|media|images|css|js|fonts)\/[^"')]+["']?\s*\))/gi,
+    '$1/$2'
   );
   return out;
 }
