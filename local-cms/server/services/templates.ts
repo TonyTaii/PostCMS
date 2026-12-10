@@ -8,6 +8,7 @@ import { buildUniversalJson } from './universal.js';
 export interface WebsiteTemplateRecord {
   website_id: string;
   template_mode: 'NEWS01' | 'custom_wp';
+  active_template_id: string;
   static_folder_path: string;
   post_template_html: string;
   card_template_html: string;
@@ -15,6 +16,20 @@ export interface WebsiteTemplateRecord {
   home_grid_limit: number;
   related_limit: number;
   updated_at: string;
+}
+
+export interface SavedTemplateRecord {
+  id: string;
+  name: string;
+  description: string;
+  source_website_id: string;
+  post_template_html: string;
+  card_template_html: string;
+  home_template_html: string;
+  home_grid_limit: number;
+  related_limit: number;
+  updated_at: string;
+  used_by_websites?: string[];
 }
 
 export const DEFAULT_CARD_TEMPLATE = `<article class="news-card" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#fff;">
@@ -92,10 +107,11 @@ export function getWebsiteTemplate(websiteId: string): WebsiteTemplateRecord {
     .prepare('SELECT * FROM website_templates WHERE website_id = ?')
     .get(websiteId) as unknown as WebsiteTemplateRecord | undefined;
 
-  if (row) return row;
+  if (row) return { ...row, active_template_id: row.active_template_id || 'TPL-NEWS01' };
   return {
     website_id: websiteId,
     template_mode: 'NEWS01',
+    active_template_id: 'TPL-NEWS01',
     static_folder_path: '',
     post_template_html: DEFAULT_POST_TEMPLATE,
     card_template_html: DEFAULT_CARD_TEMPLATE,
@@ -110,12 +126,13 @@ export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplate
   const now = new Date().toISOString();
   db.prepare(`
     INSERT INTO website_templates (
-      website_id, template_mode, static_folder_path,
+      website_id, template_mode, active_template_id, static_folder_path,
       post_template_html, card_template_html, home_template_html,
       home_grid_limit, related_limit, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(website_id) DO UPDATE SET
       template_mode = excluded.template_mode,
+      active_template_id = excluded.active_template_id,
       static_folder_path = excluded.static_folder_path,
       post_template_html = excluded.post_template_html,
       card_template_html = excluded.card_template_html,
@@ -125,7 +142,8 @@ export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplate
       updated_at = excluded.updated_at
   `).run(
     tpl.website_id,
-    tpl.template_mode || 'NEWS01',
+    tpl.template_mode || 'custom_wp',
+    tpl.active_template_id || 'CUSTOM',
     tpl.static_folder_path || '',
     tpl.post_template_html || DEFAULT_POST_TEMPLATE,
     tpl.card_template_html || DEFAULT_CARD_TEMPLATE,
@@ -135,6 +153,153 @@ export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplate
     now
   );
   return getWebsiteTemplate(tpl.website_id);
+}
+
+// --- SAVED TEMPLATE LIBRARY (Reusable across Websites) ---
+
+function ensureDefaultLibraryTemplate(): void {
+  const exists = db.prepare('SELECT id FROM saved_templates WHERE id = ?').get('TPL-NEWS01');
+  if (!exists) {
+    db.prepare(`
+      INSERT INTO saved_templates (
+        id, name, description, source_website_id,
+        post_template_html, card_template_html, home_template_html,
+        home_grid_limit, related_limit, updated_at
+      ) VALUES (?, ?, ?, '', ?, ?, ?, 6, 4, ?)
+    `).run(
+      'TPL-NEWS01',
+      'NEWS01 (Mặc định PostCMS)',
+      'Mẫu mặc định gọn nhẹ, chuẩn SEO, tự có Grid Loop và Bài viết liên quan.',
+      DEFAULT_POST_TEMPLATE,
+      DEFAULT_CARD_TEMPLATE,
+      DEFAULT_HOME_TEMPLATE,
+      new Date().toISOString()
+    );
+  }
+}
+
+export function listSavedTemplates(): SavedTemplateRecord[] {
+  ensureDefaultLibraryTemplate();
+  const rows = db
+    .prepare('SELECT * FROM saved_templates ORDER BY CASE WHEN id = \'TPL-NEWS01\' THEN 0 ELSE 1 END, updated_at DESC')
+    .all() as unknown as SavedTemplateRecord[];
+  const assignments = db
+    .prepare('SELECT website_id, active_template_id FROM website_templates')
+    .all() as unknown as Array<{ website_id: string; active_template_id: string }>;
+
+  return rows.map((r) => ({
+    ...r,
+    used_by_websites: assignments.filter((a) => a.active_template_id === r.id).map((a) => a.website_id)
+  }));
+}
+
+export function saveTemplateToLibrary(input: {
+  id?: string;
+  name: string;
+  description?: string;
+  source_website_id?: string;
+  post_template_html: string;
+  card_template_html: string;
+  home_template_html: string;
+  home_grid_limit?: number;
+  related_limit?: number;
+}): SavedTemplateRecord {
+  ensureDefaultLibraryTemplate();
+  const name = input.name.trim();
+  if (!name) throw new Error('Tên Template không được để trống.');
+  const id = input.id?.trim() || `TPL-${slugify(name).slice(0, 24) || 'custom'}-${Date.now().toString().slice(-4)}`;
+  const now = new Date().toISOString();
+
+  db.prepare(`
+    INSERT INTO saved_templates (
+      id, name, description, source_website_id,
+      post_template_html, card_template_html, home_template_html,
+      home_grid_limit, related_limit, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      description = excluded.description,
+      source_website_id = excluded.source_website_id,
+      post_template_html = excluded.post_template_html,
+      card_template_html = excluded.card_template_html,
+      home_template_html = excluded.home_template_html,
+      home_grid_limit = excluded.home_grid_limit,
+      related_limit = excluded.related_limit,
+      updated_at = excluded.updated_at
+  `).run(
+    id,
+    name,
+    (input.description || '').trim(),
+    input.source_website_id || '',
+    input.post_template_html || DEFAULT_POST_TEMPLATE,
+    input.card_template_html || DEFAULT_CARD_TEMPLATE,
+    input.home_template_html || DEFAULT_HOME_TEMPLATE,
+    input.home_grid_limit || 6,
+    input.related_limit || 4,
+    now
+  );
+
+  // If saved from a website, also link that website's active_template_id to this saved template
+  if (input.source_website_id) {
+    const current = getWebsiteTemplate(input.source_website_id);
+    saveWebsiteTemplate({
+      ...current,
+      template_mode: id === 'TPL-NEWS01' ? 'NEWS01' : 'custom_wp',
+      active_template_id: id,
+      post_template_html: input.post_template_html,
+      card_template_html: input.card_template_html,
+      home_template_html: input.home_template_html,
+      home_grid_limit: input.home_grid_limit || current.home_grid_limit,
+      related_limit: input.related_limit || current.related_limit
+    });
+  }
+
+  return listSavedTemplates().find((t) => t.id === id)!;
+}
+
+export function deleteSavedTemplate(templateId: string): void {
+  if (templateId === 'TPL-NEWS01') {
+    throw new Error('Không thể xóa template mặc định TPL-NEWS01.');
+  }
+  db.prepare('DELETE FROM saved_templates WHERE id = ?').run(templateId);
+}
+
+export function assignSavedTemplateToWebsite(websiteId: string, templateId: string): WebsiteTemplateRecord {
+  ensureDefaultLibraryTemplate();
+  const saved = db.prepare('SELECT * FROM saved_templates WHERE id = ?').get(templateId) as unknown as
+    | SavedTemplateRecord
+    | undefined;
+  if (!saved) throw new Error(`Không tìm thấy template "${templateId}" trong Thư viện.`);
+
+  const current = getWebsiteTemplate(websiteId);
+  const updated = saveWebsiteTemplate({
+    ...current,
+    website_id: websiteId,
+    template_mode: templateId === 'TPL-NEWS01' ? 'NEWS01' : 'custom_wp',
+    active_template_id: saved.id,
+    post_template_html: saved.post_template_html,
+    card_template_html: saved.card_template_html,
+    home_template_html: saved.home_template_html,
+    home_grid_limit: saved.home_grid_limit,
+    related_limit: saved.related_limit
+  });
+
+  // Also update websites.template_id for clear visibility across Dashboard / WebsitesView
+  db.prepare('UPDATE websites SET template_id = ? WHERE website_id = ?').run(saved.name, websiteId);
+  return updated;
+}
+
+export function getWebsiteTemplateAssignments() {
+  ensureDefaultLibraryTemplate();
+  const rows = db
+    .prepare('SELECT website_id, active_template_id, static_folder_path, updated_at FROM website_templates')
+    .all() as unknown as Array<{
+      website_id: string;
+      active_template_id: string;
+      static_folder_path: string;
+      updated_at: string;
+    }>;
+  return rows;
 }
 
 /**
@@ -252,6 +417,7 @@ export function extractTemplatesFromStaticFolder(
   const saved = saveWebsiteTemplate({
     website_id: websiteId,
     template_mode: 'custom_wp',
+    active_template_id: 'CUSTOM',
     static_folder_path: folder,
     post_template_html: postTemplate,
     card_template_html: cardTemplate,

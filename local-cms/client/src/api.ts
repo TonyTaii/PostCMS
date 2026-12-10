@@ -11,7 +11,7 @@ import type {
   ScanMigrationRequest,
   ScannedMigrationItem
 } from '../../server/services/migration.js';
-import type { WebsiteTemplateRecord } from '../../server/services/templates.js';
+import type { SavedTemplateRecord, WebsiteTemplateRecord } from '../../server/services/templates.js';
 
 export interface WebsiteWithStats extends WebsiteRecord {
   stats: { total: number; published: number; approved: number; errors: number };
@@ -158,5 +158,33 @@ export const api = {
     req<{ template: WebsiteTemplateRecord; report: string[] }>(
       `/api/templates/${encodeURIComponent(websiteId)}/apply-preset`,
       { method: 'POST', body: JSON.stringify({ presetId, scope }) }
-    )
+    ),
+
+  listSavedTemplates: () =>
+    req<{
+      templates: SavedTemplateRecord[];
+      assignments: Array<{ website_id: string; active_template_id: string; static_folder_path: string; updated_at: string }>;
+    }>('/api/saved-templates'),
+  saveTemplateToLibrary: (payload: {
+    id?: string;
+    name: string;
+    description?: string;
+    source_website_id?: string;
+    post_template_html: string;
+    card_template_html: string;
+    home_template_html: string;
+    home_grid_limit?: number;
+    related_limit?: number;
+  }) =>
+    req<{ template: SavedTemplateRecord }>('/api/saved-templates', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  deleteSavedTemplate: (id: string) =>
+    req<{ ok: boolean }>(`/api/saved-templates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  assignTemplateToWebsite: (websiteId: string, templateId: string) =>
+    req<{ template: WebsiteTemplateRecord }>(`/api/websites/${encodeURIComponent(websiteId)}/assign-template`, {
+      method: 'POST',
+      body: JSON.stringify({ templateId })
+    })
 };

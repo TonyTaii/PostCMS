@@ -37,13 +37,18 @@ import {
 } from './services/publisher.js';
 import {
   applyPresetWithStaticShell,
+  assignSavedTemplateToWebsite,
   autoFillMissingTemplateSlots,
   buildLocalStaticSite,
+  deleteSavedTemplate,
   extractTemplatesFromStaticFolder,
   extractTemplatesWithAi,
   getWebsiteTemplate,
+  getWebsiteTemplateAssignments,
   LAYOUT_PRESETS,
+  listSavedTemplates,
   renderTemplatePreview,
+  saveTemplateToLibrary,
   saveWebsiteTemplate,
   type LayoutPresetId,
   type WebsiteTemplateRecord
@@ -372,6 +377,43 @@ app.post('/api/templates/:websiteId/apply-preset', async (c) => {
   const body = (await c.req.json()) as { presetId: LayoutPresetId; scope: 'both' | 'post_only' | 'grid_only' };
   const res = applyPresetWithStaticShell(websiteId, body.presetId, body.scope || 'both');
   return c.json({ ok: true, ...res });
+});
+
+// --- SAVED TEMPLATE LIBRARY & WEBSITE ASSIGNMENTS ---
+app.get('/api/saved-templates', (c) => {
+  return c.json({
+    ok: true,
+    templates: listSavedTemplates(),
+    assignments: getWebsiteTemplateAssignments()
+  });
+});
+
+app.post('/api/saved-templates', async (c) => {
+  const body = (await c.req.json()) as {
+    id?: string;
+    name: string;
+    description?: string;
+    source_website_id?: string;
+    post_template_html: string;
+    card_template_html: string;
+    home_template_html: string;
+    home_grid_limit?: number;
+    related_limit?: number;
+  };
+  const saved = saveTemplateToLibrary(body);
+  return c.json({ ok: true, template: saved });
+});
+
+app.delete('/api/saved-templates/:id', (c) => {
+  deleteSavedTemplate(c.req.param('id'));
+  return c.json({ ok: true });
+});
+
+app.post('/api/websites/:websiteId/assign-template', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as { templateId: string };
+  const template = assignSavedTemplateToWebsite(websiteId, body.templateId);
+  return c.json({ ok: true, template });
 });
 
 // Serve production Vite build when running `npm start`

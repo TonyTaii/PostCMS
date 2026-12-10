@@ -162,7 +162,21 @@ CREATE TABLE IF NOT EXISTS publish_logs (
 CREATE TABLE IF NOT EXISTS website_templates (
   website_id TEXT PRIMARY KEY,
   template_mode TEXT NOT NULL DEFAULT 'NEWS01',
+  active_template_id TEXT NOT NULL DEFAULT 'TPL-NEWS01',
   static_folder_path TEXT NOT NULL DEFAULT '',
+  post_template_html TEXT NOT NULL DEFAULT '',
+  card_template_html TEXT NOT NULL DEFAULT '',
+  home_template_html TEXT NOT NULL DEFAULT '',
+  home_grid_limit INTEGER NOT NULL DEFAULT 6,
+  related_limit INTEGER NOT NULL DEFAULT 4,
+  updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS saved_templates (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  source_website_id TEXT NOT NULL DEFAULT '',
   post_template_html TEXT NOT NULL DEFAULT '',
   card_template_html TEXT NOT NULL DEFAULT '',
   home_template_html TEXT NOT NULL DEFAULT '',
@@ -175,6 +189,11 @@ CREATE TABLE IF NOT EXISTS website_templates (
 // Safe schema upgrade for existing local cms.db
 try {
   db.exec("ALTER TABLE websites ADD COLUMN route_pattern TEXT NOT NULL DEFAULT '/news/{slug}';");
+} catch {
+  // Column already exists
+}
+try {
+  db.exec("ALTER TABLE website_templates ADD COLUMN active_template_id TEXT NOT NULL DEFAULT 'TPL-NEWS01';");
 } catch {
   // Column already exists
 }

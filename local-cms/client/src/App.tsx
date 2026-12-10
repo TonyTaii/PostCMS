@@ -775,7 +775,7 @@ export function App() {
 
           {view === 'websites' && <WebsitesView websites={websites} onChanged={() => void loadWebsites()} />}
 
-          {view === 'templates' && <TemplateStudioView websites={websites} />}
+          {view === 'templates' && <TemplateStudioView websites={websites} onWebsitesChanged={() => void loadWebsites()} />}
 
           {view === 'migration' && <MigrationView websites={websites} onDone={() => void loadWebsites()} />}
 
