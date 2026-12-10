@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   ExternalLink,
+  FileText,
   FolderKanban,
   Globe,
   Hammer,
   LayoutDashboard,
   ListChecks,
+  Loader2,
   Plus,
   RefreshCw,
   Rocket,
@@ -14,7 +17,8 @@ import {
   Search,
   Settings,
   Sparkles,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react';
 import type { ArticleRecord, PublishBatchRecord, PublishLogRecord, PublishQueueRecord } from '../../server/types.js';
 import { REWRITE_TONES } from '../../server/types.js';
@@ -24,6 +28,7 @@ import { SettingsView } from './components/SettingsView.js';
 import { WebsitesView } from './components/WebsitesView.js';
 
 type NavView = 'dashboard' | 'project' | 'websites' | 'batches' | 'logs' | 'settings';
+type StatusFilter = 'all' | 'draft' | 'approved' | 'published' | 'error';
 
 export function App() {
   const [view, setView] = useState<NavView>('dashboard');
@@ -32,14 +37,17 @@ export function App() {
   const [articles, setArticles] = useState<ArticleRecord[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [editingArticle, setEditingArticle] = useState<ArticleRecord | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [bulkUrls, setBulkUrls] = useState('');
+  const [showImportBox, setShowImportBox] = useState(true);
   const [bulkRewriteMode, setBulkRewriteMode] = useState<'rewrite' | 'keep_source'>('rewrite');
   const [bulkTone, setBulkTone] = useState<string>(REWRITE_TONES[0]);
   const [batches, setBatches] = useState<PublishBatchRecord[]>([]);
   const [queue, setQueue] = useState<PublishQueueRecord[]>([]);
   const [logs, setLogs] = useState<PublishLogRecord[]>([]);
-  const [busyText, setBusyText] = useState('');
-  const [toast, setToast] = useState('');
+  const [busyState, setBusyState] = useState<{ text: string; progress?: number } | null>(null);
+  const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
   const loadWebsites = useCallback(async () => {
     const res = await api.listWebsites();
@@ -73,15 +81,49 @@ export function App() {
     if (view === 'logs') void loadLogs();
   }, [view, activeSiteId, loadArticles, loadBatches, loadLogs]);
 
+  function notify(type: 'success' | 'error' | 'info', text: string) {
+    setToast({ type, text });
+  }
+
   function openProject(siteId: string) {
     setActiveSiteId(siteId);
     setSelectedIds(new Set());
+    setSearchQuery('');
+    setStatusFilter('all');
     setView('project');
   }
 
-  function showToast(msg: string) {
-    setToast(msg);
-  }
+  const filteredArticles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return articles.filter((a) => {
+      if (statusFilter === 'draft' && a.editorial_status !== 'draft' && a.editorial_status !== 'in_review') return false;
+      if (statusFilter === 'approved' && a.editorial_status !== 'approved') return false;
+      if (statusFilter === 'published' && a.editorial_status !== 'published') return false;
+      if (statusFilter === 'error' && a.processing_status !== 'error' && a.validation_status !== 'ERROR' && a.publish_status !== 'FAILED') {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        a.article_id.toLowerCase().includes(q) ||
+        a.title.toLowerCase().includes(q) ||
+        a.slug.toLowerCase().includes(q) ||
+        a.source_url.toLowerCase().includes(q)
+      );
+    });
+  }, [articles, searchQuery, statusFilter]);
+
+  const totalKpis = useMemo(() => {
+    return websites.reduce(
+      (acc, w) => ({
+        sites: acc.sites + 1,
+        total: acc.total + w.stats.total,
+        published: acc.published + w.stats.published,
+        approved: acc.approved + w.stats.approved,
+        errors: acc.errors + w.stats.errors
+      }),
+      { sites: 0, total: 0, published: 0, approved: 0, errors: 0 }
+    );
+  }, [websites]);
 
   async function handleImportUrls() {
     if (!activeSiteId || !bulkUrls.trim()) return;
@@ -89,32 +131,33 @@ export function App() {
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean);
-    setBusyText(`Đang nhập ${urls.length} URL...`);
+    setBusyState({ text: `Đang nhập ${urls.length} URL vào ${activeSiteId}...` });
     try {
       const res = await api.importUrls(activeSiteId, urls);
       setBulkUrls('');
       await loadArticles(activeSiteId);
       await loadWebsites();
-      showToast(`Đã nhập ${res.created.length} bài viết: ${res.created.join(', ')}`);
+      setSelectedIds(new Set(res.created));
+      notify('success', `Đã nhập ${res.created.length} bài viết (${res.created.join(', ')}) và tự động chọn sẵn.`);
     } catch (err) {
-      showToast(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
+      notify('error', err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyText('');
+      setBusyState(null);
     }
   }
 
-  async function runBulk(label: string, fn: (articleId: string) => Promise<void>) {
+  async function runBulk(label: string, fn: (articleId: string, idx: number, total: number) => Promise<void>) {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) {
-      showToast('Hãy tích chọn ít nhất 1 bài viết trước.');
+      notify('info', 'Hãy tích chọn ít nhất 1 bài viết trước khi chạy.');
       return;
     }
     let ok = 0;
     let fail = 0;
     for (let i = 0; i < ids.length; i++) {
-      setBusyText(`${label} (${i + 1}/${ids.length}): ${ids[i]}...`);
+      setBusyState({ text: `${label} (${i + 1}/${ids.length}): ${ids[i]}...`, progress: Math.round((i / ids.length) * 100) });
       try {
-        await fn(ids[i]);
+        await fn(ids[i], i, ids.length);
         ok++;
       } catch {
         fail++;
@@ -122,368 +165,575 @@ export function App() {
     }
     await loadArticles(activeSiteId);
     await loadWebsites();
-    setBusyText('');
-    showToast(`${label} hoàn tất: ${ok} thành công, ${fail} lỗi.`);
+    setBusyState(null);
+    notify(fail > 0 ? 'error' : 'success', `${label} hoàn tất: ${ok} thành công, ${fail} lỗi.`);
   }
 
   async function handlePublishBatch() {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) {
-      showToast('Hãy tích chọn các bài đã approved cần xuất bản.');
+      notify('info', 'Hãy tích chọn các bài đã Duyệt (Approved) cần xuất bản.');
       return;
     }
     if (!confirm(`Xuất bản ${ids.length} bài viết đã chọn lên "${activeSiteId}"?`)) return;
-    setBusyText(`Đang xuất bản Batch (${ids.length} bài) lên ${activeSiteId}...`);
+    setBusyState({ text: `Đang xuất bản Batch (${ids.length} bài) lên ${activeSiteId} & chạy Finalize...`, progress: 50 });
     try {
       const res = await api.publishBatch(activeSiteId, ids);
       await loadArticles(activeSiteId);
       await loadWebsites();
-      showToast(
+      notify(
+        res.run.failed > 0 ? 'error' : 'success',
         `Batch ${res.created.batchId}: ${res.run.succeeded} thành công, ${res.run.failed} lỗi` +
-          (res.run.finalizedWebsites.length ? ` | Đã Finalize: ${res.run.finalizedWebsites.join(', ')}` : '') +
-          (res.created.skipped.length ? ` | Bỏ qua: ${res.created.skipped.length}` : '')
+          (res.run.finalizedWebsites.length ? ` · Đã Finalize: ${res.run.finalizedWebsites.join(', ')}` : '') +
+          (res.created.skipped.length ? ` · Bỏ qua: ${res.created.skipped.length}` : '')
       );
     } catch (err) {
-      showToast(`Lỗi Publish Batch: ${err instanceof Error ? err.message : String(err)}`);
+      notify('error', err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyText('');
+      setBusyState(null);
     }
   }
 
   async function handleRebuild() {
     if (!activeSiteId) return;
     if (!confirm(`Rebuild toàn bộ index, category, sitemap.xml và robots.txt cho "${activeSiteId}"?`)) return;
-    setBusyText(`Đang Rebuild website ${activeSiteId}...`);
+    setBusyState({ text: `Đang Rebuild website ${activeSiteId}...`, progress: 65 });
     try {
       const res = await api.rebuildWebsite(activeSiteId);
-      showToast(`Rebuild thành công! ${res.rebuild.published_articles_count} bài, ${res.rebuild.uploaded_files.length} files cập nhật.`);
+      notify('success', `Rebuild thành công! ${res.rebuild.published_articles_count} bài, ${res.rebuild.uploaded_files.length} file đã cập nhật.`);
     } catch (err) {
-      showToast(`Lỗi Rebuild: ${err instanceof Error ? err.message : String(err)}`);
+      notify('error', err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyText('');
+      setBusyState(null);
     }
   }
 
   const activeSite = websites.find((w) => w.website_id === activeSiteId);
+  const urlCountPreview = bulkUrls
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean).length;
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900">
       {/* Sidebar */}
-      <aside className="flex w-64 shrink-0 flex-col bg-slate-950 text-slate-200">
-        <div className="border-b border-slate-800 px-5 py-4">
-          <div className="text-base font-bold tracking-tight text-white">📰 PostCMS Local</div>
-          <div className="text-[11px] text-slate-400">SQLite + AI Newsroom + Worker</div>
+      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-800/80 bg-[#0B1120] text-slate-300">
+        <div className="flex items-center gap-3 border-b border-slate-800/80 px-5 py-4">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-blue-600 text-white shadow-lg shadow-indigo-500/20">
+            <Sparkles className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="text-sm font-bold tracking-tight text-white">PostCMS Studio</div>
+            <div className="text-[11px] text-slate-400">Local AI Newsroom</div>
+          </div>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto p-3 text-xs font-medium">
-          <NavBtn active={view === 'dashboard'} onClick={() => setView('dashboard')} icon={<LayoutDashboard className="h-4 w-4" />} label="Dashboard" />
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4 text-[13px] font-medium">
+          <NavBtn active={view === 'dashboard'} onClick={() => setView('dashboard')} icon={<LayoutDashboard className="h-4 w-4" />} label="Tổng quan" />
           <NavBtn active={view === 'websites'} onClick={() => setView('websites')} icon={<Globe className="h-4 w-4" />} label="Quản lý Websites" />
-          <NavBtn active={view === 'batches'} onClick={() => setView('batches')} icon={<ListChecks className="h-4 w-4" />} label="Publish Queue & Batches" />
-          <NavBtn active={view === 'logs'} onClick={() => setView('logs')} icon={<ScrollText className="h-4 w-4" />} label="Publish Logs" />
-          <NavBtn active={view === 'settings'} onClick={() => setView('settings')} icon={<Settings className="h-4 w-4" />} label="Settings & Keys" />
+          <NavBtn active={view === 'batches'} onClick={() => setView('batches')} icon={<ListChecks className="h-4 w-4" />} label="Publish Queue" />
+          <NavBtn active={view === 'logs'} onClick={() => setView('logs')} icon={<ScrollText className="h-4 w-4" />} label="Lịch sử Publish" />
+          <NavBtn active={view === 'settings'} onClick={() => setView('settings')} icon={<Settings className="h-4 w-4" />} label="Cài đặt & Keys" />
 
-          <div className="px-2 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Dự án (Websites)</div>
-          {websites.map((w) => (
-            <button
-              key={w.website_id}
-              onClick={() => openProject(w.website_id)}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition ${
-                view === 'project' && activeSiteId === w.website_id ? 'bg-blue-600 text-white' : 'hover:bg-slate-800/80'
-              }`}
-            >
-              <span className="flex items-center gap-2 truncate">
-                <FolderKanban className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{w.website_name || w.website_id}</span>
-              </span>
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px]">{w.stats.total}</span>
-            </button>
-          ))}
+          <div className="flex items-center justify-between px-3 pt-6 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            <span>Dự án Websites ({websites.length})</span>
+          </div>
+          <div className="space-y-0.5">
+            {websites.map((w) => {
+              const isActive = view === 'project' && activeSiteId === w.website_id;
+              return (
+                <button
+                  key={w.website_id}
+                  onClick={() => openProject(w.website_id)}
+                  className={`group flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition ${
+                    isActive
+                      ? 'bg-indigo-600/90 text-white shadow-sm shadow-indigo-500/20'
+                      : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        w.storage_type === 'bunny' ? 'bg-emerald-400' : 'bg-sky-400'
+                      }`}
+                    />
+                    <span className="truncate text-xs font-medium">{w.website_name || w.website_id}</span>
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-400 group-hover:text-slate-200'
+                    }`}
+                  >
+                    {w.stats.total}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
+
+        <div className="border-t border-slate-800/80 px-4 py-3 text-[11px] text-slate-500">
+          <div className="flex items-center justify-between">
+            <span>SQLite Local Mode</span>
+            <span className="flex items-center gap-1 text-emerald-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Online
+            </span>
+          </div>
+        </div>
       </aside>
 
       {/* Main Content */}
       <main className="flex flex-1 flex-col overflow-hidden">
-        {(busyText || toast) && (
-          <div className={`flex items-center justify-between border-b px-6 py-2 text-xs font-medium ${toast.startsWith('Lỗi') ? 'bg-red-50 text-red-700' : 'bg-blue-50 text-blue-800'}`}>
-            <span>{busyText || toast}</span>
-            {!busyText && (
-              <button onClick={() => setToast('')} className="text-slate-500 hover:text-slate-800">
-                Đóng
-              </button>
-            )}
+        {/* Progress bar when busy */}
+        {busyState && (
+          <div className="border-b border-indigo-200 bg-indigo-50/90 px-6 py-2.5">
+            <div className="flex items-center justify-between text-xs font-semibold text-indigo-900">
+              <span className="flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                {busyState.text}
+              </span>
+              {typeof busyState.progress === 'number' && <span>{busyState.progress}%</span>}
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-indigo-200">
+              <div
+                className="h-full rounded-full bg-indigo-600 transition-all duration-300"
+                style={{ width: `${busyState.progress ?? 40}%` }}
+              />
+            </div>
           </div>
         )}
 
         <div className="flex-1 overflow-y-auto">
+          {/* DASHBOARD */}
           {view === 'dashboard' && (
-            <div className="space-y-6 p-6">
-              <div>
-                <h1 className="text-2xl font-bold text-slate-900">Project Dashboard</h1>
-                <p className="text-xs text-slate-500">Chọn một dự án bên dưới để quản lý bài viết, AI Rewrite, SEO và xuất bản hàng loạt.</p>
+            <div className="mx-auto max-w-6xl space-y-6 p-8">
+              <div className="flex items-end justify-between">
+                <div>
+                  <h1 className="text-2xl font-bold tracking-tight text-slate-900">Tổng quan Newsroom</h1>
+                  <p className="mt-1 text-sm text-slate-500">Quản lý nội dung, biên tập AI và xuất bản đa website tốc độ cao.</p>
+                </div>
+                <button
+                  onClick={() => setView('websites')}
+                  className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-slate-800"
+                >
+                  <Plus className="h-4 w-4" /> Quản lý Websites
+                </button>
               </div>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {websites.map((w) => (
-                  <div
-                    key={w.website_id}
-                    onClick={() => openProject(w.website_id)}
-                    className="cursor-pointer rounded-xl border bg-white p-5 shadow-sm transition hover:border-blue-500 hover:shadow-md"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs font-bold text-blue-700">{w.website_id}</span>
-                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase">
-                        {w.framework} · {w.storage_type}
-                      </span>
-                    </div>
-                    <h3 className="mt-2 text-base font-bold text-slate-900">{w.website_name}</h3>
-                    <p className="truncate text-xs text-slate-500">{w.domain}</p>
-                    <div className="mt-4 grid grid-cols-3 gap-2 border-t pt-3 text-center text-xs">
-                      <div>
-                        <div className="text-lg font-bold text-slate-900">{w.stats.total}</div>
-                        <div className="text-[11px] text-slate-500">Tổng bài</div>
+
+              {/* KPI Strip */}
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                <KpiCard label="Website Dự án" value={totalKpis.sites} accent="text-slate-900" sub="Đang hoạt động" />
+                <KpiCard label="Tổng bài viết" value={totalKpis.total} accent="text-indigo-600" sub={`${totalKpis.approved} bài chờ xuất bản`} />
+                <KpiCard label="Đã xuất bản" value={totalKpis.published} accent="text-emerald-600" sub="Live trên CDN / GitHub" />
+                <KpiCard label="Bài lỗi / Cần sửa" value={totalKpis.errors} accent={totalKpis.errors > 0 ? 'text-rose-600' : 'text-slate-400'} sub="Kiểm tra Validation" />
+              </div>
+
+              {/* Project Cards */}
+              <div>
+                <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">Chọn dự án để làm việc</h2>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  {websites.map((w) => {
+                    const pct = w.stats.total > 0 ? Math.round((w.stats.published / w.stats.total) * 100) : 0;
+                    return (
+                      <div
+                        key={w.website_id}
+                        onClick={() => openProject(w.website_id)}
+                        className="group cursor-pointer rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs transition hover:-translate-y-0.5 hover:border-indigo-400 hover:shadow-md"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                            {w.website_id}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                              w.storage_type === 'bunny'
+                                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                            }`}
+                          >
+                            {w.framework} · {w.storage_type}
+                          </span>
+                        </div>
+                        <h3 className="mt-3 text-base font-bold text-slate-900 group-hover:text-indigo-600">
+                          {w.website_name}
+                        </h3>
+                        <p className="mt-0.5 truncate text-xs text-slate-500">{w.domain || 'Chưa cấu hình domain'}</p>
+
+                        <div className="mt-4">
+                          <div className="mb-1 flex justify-between text-[11px] text-slate-500">
+                            <span>Tiến độ xuất bản</span>
+                            <span className="font-semibold text-slate-700">{pct}%</span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+
+                        <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-center">
+                          <div>
+                            <div className="text-base font-bold text-slate-900">{w.stats.total}</div>
+                            <div className="text-[11px] text-slate-500">Tổng bài</div>
+                          </div>
+                          <div>
+                            <div className="text-base font-bold text-emerald-600">{w.stats.published}</div>
+                            <div className="text-[11px] text-slate-500">Published</div>
+                          </div>
+                          <div>
+                            <div className="text-base font-bold text-rose-600">{w.stats.errors}</div>
+                            <div className="text-[11px] text-slate-500">Lỗi</div>
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <div className="text-lg font-bold text-emerald-600">{w.stats.published}</div>
-                        <div className="text-[11px] text-slate-500">Đã xuất bản</div>
-                      </div>
-                      <div>
-                        <div className="text-lg font-bold text-red-600">{w.stats.errors}</div>
-                        <div className="text-[11px] text-slate-500">Lỗi</div>
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
 
+          {/* PROJECT ARTICLES WORKSPACE */}
           {view === 'project' && activeSite && (
-            <div className="space-y-4 p-6">
+            <div className="mx-auto max-w-[1400px] space-y-4 p-6">
+              {/* Header */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h1 className="text-xl font-bold text-slate-900">{activeSite.website_name}</h1>
-                  <p className="text-xs text-slate-500">
-                    {activeSite.website_id} · {activeSite.framework}/{activeSite.storage_type} · {activeSite.domain}
-                  </p>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 ring-1 ring-indigo-100">
+                    <FolderKanban className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h1 className="text-lg font-bold text-slate-900">{activeSite.website_name}</h1>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                        {activeSite.website_id}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      {activeSite.framework.toUpperCase()} / {activeSite.storage_type.toUpperCase()} ·{' '}
+                      {activeSite.domain ? (
+                        <a href={activeSite.domain} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
+                          {activeSite.domain}
+                        </a>
+                      ) : (
+                        'Chưa có domain'
+                      )}
+                    </p>
+                  </div>
                 </div>
-                {activeSite.framework === 'static' && activeSite.storage_type === 'bunny' && (
+                <div className="flex items-center gap-2">
                   <button
-                    disabled={Boolean(busyText)}
-                    onClick={handleRebuild}
-                    className="flex items-center gap-1.5 rounded-lg border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 disabled:opacity-50"
+                    onClick={() => setShowImportBox((v) => !v)}
+                    className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
                   >
-                    <Hammer className="h-3.5 w-3.5" /> Rebuild Website
+                    <Plus className="h-3.5 w-3.5" /> {showImportBox ? 'Ẩn ô nhập URL' : 'Nhập URL mới'}
                   </button>
-                )}
+                  {activeSite.framework === 'static' && activeSite.storage_type === 'bunny' && (
+                    <button
+                      disabled={Boolean(busyState)}
+                      onClick={handleRebuild}
+                      className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <Hammer className="h-3.5 w-3.5" /> Rebuild Website
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {/* Bulk URL Import */}
-              <div className="flex gap-2 rounded-xl border bg-white p-3 shadow-sm">
-                <textarea
-                  rows={2}
-                  value={bulkUrls}
-                  onChange={(e) => setBulkUrls(e.target.value)}
-                  placeholder="Dán 1 hoặc nhiều URL bài báo nguồn (mỗi dòng 1 link) để tạo ART-0001, ART-0002..."
-                  className="flex-1 resize-none rounded border px-3 py-1.5 text-xs"
-                />
-                <button
-                  disabled={Boolean(busyText) || !bulkUrls.trim()}
-                  onClick={handleImportUrls}
-                  className="flex items-center gap-1 rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-                >
-                  <Plus className="h-4 w-4" /> Nhập URL
-                </button>
-              </div>
+              {/* Bulk URL Import Card */}
+              {showImportBox && (
+                <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
+                  <div className="mb-2 flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-700">Nhập nhanh URL bài báo nguồn (mỗi dòng 1 link)</label>
+                    {urlCountPreview > 0 && (
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                        {urlCountPreview} link sẵn sàng
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex gap-2.5">
+                    <textarea
+                      rows={2}
+                      value={bulkUrls}
+                      onChange={(e) => setBulkUrls(e.target.value)}
+                      placeholder="https://example.com/bai-viet-1&#10;https://example.com/bai-viet-2"
+                      className="flex-1 resize-none rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs focus:border-indigo-500 focus:bg-white focus:outline-none"
+                    />
+                    <button
+                      disabled={Boolean(busyState) || urlCountPreview === 0}
+                      onClick={handleImportUrls}
+                      className="flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-5 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      <Plus className="h-4 w-4" /> Nhập URL
+                    </button>
+                  </div>
+                </div>
+              )}
 
-              {/* Bulk Actions Bar: Rewrite Mode + Tone + 1-Click Pipeline + Re-Rewrite + Approve + Publish */}
-              <div className="space-y-2.5 rounded-xl border bg-white px-4 py-3 text-xs shadow-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-slate-600">Chế độ:</span>
-                  <select
-                    value={bulkRewriteMode}
-                    onChange={(e) => setBulkRewriteMode(e.target.value as 'rewrite' | 'keep_source')}
-                    className="rounded border bg-slate-50 px-2.5 py-1.5 text-xs font-medium"
-                  >
-                    <option value="rewrite">Có Rewrite (viết lại)</option>
-                    <option value="keep_source">Không Rewrite (giữ nguồn)</option>
-                  </select>
+              {/* Unified Editorial Command Bar */}
+              <div className="rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={bulkRewriteMode}
+                      onChange={(e) => setBulkRewriteMode(e.target.value as 'rewrite' | 'keep_source')}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="rewrite">✍️ Có Rewrite (viết lại)</option>
+                      <option value="keep_source">📄 Giữ nguồn (không rewrite)</option>
+                    </select>
+                    <select
+                      value={bulkTone}
+                      onChange={(e) => setBulkTone(e.target.value)}
+                      className="max-w-[260px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+                    >
+                      {REWRITE_TONES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                  <span className="ml-1 font-semibold text-slate-600">Văn phong:</span>
-                  <select
-                    value={bulkTone}
-                    onChange={(e) => setBulkTone(e.target.value)}
-                    className="max-w-xs rounded border bg-slate-50 px-2.5 py-1.5 text-xs font-medium"
-                  >
-                    {REWRITE_TONES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
+                  {/* Search & Filter */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Tìm bài viết, ID, slug..."
+                        className="w-48 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs focus:border-indigo-500 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+                      {(
+                        [
+                          ['all', 'Tất cả'],
+                          ['draft', 'Nháp'],
+                          ['approved', 'Đã duyệt'],
+                          ['published', 'Đã đăng'],
+                          ['error', 'Lỗi']
+                        ] as Array<[StatusFilter, string]>
+                      ).map(([k, lbl]) => (
+                        <button
+                          key={k}
+                          onClick={() => setStatusFilter(k)}
+                          className={`rounded-md px-2.5 py-1 transition ${
+                            statusFilter === k ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 border-t pt-2.5">
-                  <span className="font-semibold text-slate-600">Đã chọn: {selectedIds.size}</span>
+                {/* Action Buttons */}
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs">
+                  <span className="rounded-md bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+                    Đã chọn: <span className="text-indigo-600">{selectedIds.size}</span>
+                  </span>
 
                   <button
-                    disabled={Boolean(busyText)}
+                    disabled={Boolean(busyState)}
                     onClick={() =>
-                      runBulk('Chạy AI trọn gói', async (id) => {
-                        setBusyText(`[${id}] 1/4 Extract Source...`);
+                      runBulk('Chạy AI trọn gói', async (id, idx, total) => {
+                        const basePct = (idx / total) * 100;
+                        setBusyState({ text: `[${id}] 1/4 Extract Source...`, progress: Math.round(basePct + 5) });
                         await api.extractArticle(activeSiteId, id);
-                        setBusyText(`[${id}] 2/4 Generate Article (${bulkRewriteMode})...`);
+                        setBusyState({ text: `[${id}] 2/4 Generate Article...`, progress: Math.round(basePct + 35) });
                         await api.generateArticle(activeSiteId, id, {
                           rewriteMode: bulkRewriteMode,
                           tone: bulkTone,
                           isReRewrite: false
                         });
-                        setBusyText(`[${id}] 3/4 Generate SEO...`);
+                        setBusyState({ text: `[${id}] 3/4 Generate SEO...`, progress: Math.round(basePct + 70) });
                         await api.generateSeo(activeSiteId, id);
-                        setBusyText(`[${id}] 4/4 Validate...`);
+                        setBusyState({ text: `[${id}] 4/4 Validate...`, progress: Math.round(basePct + 90) });
                         await api.validateArticle(activeSiteId, id);
                       })
                     }
-                    className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
                   >
                     <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói (Extract → Viết → SEO → Validate)
                   </button>
 
                   <button
-                    disabled={Boolean(busyText)}
+                    disabled={Boolean(busyState)}
                     onClick={() =>
                       runBulk('Rewrite lại', async (id) => {
-                        setBusyText(`[${id}] Đang Rewrite lại (${bulkTone})...`);
+                        setBusyState({ text: `[${id}] Đang Rewrite lại (${bulkTone})...`, progress: 45 });
                         await api.generateArticle(activeSiteId, id, {
                           rewriteMode: 'rewrite',
                           tone: bulkTone,
                           isReRewrite: true
                         });
-                        setBusyText(`[${id}] Cập nhật SEO & Validate...`);
+                        setBusyState({ text: `[${id}] Cập nhật SEO & Validate...`, progress: 85 });
                         await api.generateSeo(activeSiteId, id);
                         await api.validateArticle(activeSiteId, id);
                       })
                     }
-                    className="flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                    className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
                   >
                     <RefreshCw className="h-3.5 w-3.5" /> Rewrite lại
                   </button>
 
                   <button
-                    disabled={Boolean(busyText)}
+                    disabled={Boolean(busyState)}
                     onClick={() =>
                       runBulk('Duyệt bài', async (id) => {
                         await api.updateArticle(activeSiteId, id, { editorial_status: 'approved' });
                       })
                     }
-                    className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" /> Duyệt (Approved)
                   </button>
 
                   <button
-                    disabled={Boolean(busyText)}
+                    disabled={Boolean(busyState)}
                     onClick={handlePublishBatch}
-                    className="ml-auto flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-1.5 font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                    className="ml-auto flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-1.5 font-bold text-white shadow-sm shadow-rose-500/20 transition hover:from-rose-700 hover:to-pink-700 disabled:opacity-50"
                   >
                     <Rocket className="h-3.5 w-3.5" /> Publish Batch
                   </button>
                 </div>
               </div>
 
-              {/* Articles Table */}
-              <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
+              {/* Production Articles Table */}
+              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-900 text-white">
+                  <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     <tr>
-                      <th className="w-10 px-3 py-3">
+                      <th className="w-10 px-4 py-3">
                         <input
                           type="checkbox"
-                          checked={articles.length > 0 && selectedIds.size === articles.length}
+                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          checked={filteredArticles.length > 0 && selectedIds.size === filteredArticles.length}
                           onChange={(e) =>
-                            setSelectedIds(e.target.checked ? new Set(articles.map((a) => a.article_id)) : new Set())
+                            setSelectedIds(e.target.checked ? new Set(filteredArticles.map((a) => a.article_id)) : new Set())
                           }
                         />
                       </th>
-                      <th className="px-3 py-3">ID</th>
-                      <th className="px-3 py-3">Tiêu đề / Nguồn</th>
-                      <th className="px-3 py-3">Xử lý</th>
+                      <th className="px-3 py-3">Bài viết</th>
+                      <th className="px-3 py-3">Chuyên mục</th>
+                      <th className="px-3 py-3">AI / Xử lý</th>
                       <th className="px-3 py-3">Biên tập</th>
                       <th className="px-3 py-3">Validate</th>
                       <th className="px-3 py-3">Xuất bản</th>
-                      <th className="px-3 py-3 text-right">Thao tác</th>
+                      <th className="px-4 py-3 text-right">Thao tác</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
-                    {articles.map((a) => (
-                      <tr key={a.article_id} className="hover:bg-slate-50">
-                        <td className="px-3 py-2.5">
-                          <input
-                            type="checkbox"
-                            checked={selectedIds.has(a.article_id)}
-                            onChange={(e) => {
-                              const next = new Set(selectedIds);
-                              if (e.target.checked) next.add(a.article_id);
-                              else next.delete(a.article_id);
-                              setSelectedIds(next);
-                            }}
-                          />
-                        </td>
-                        <td className="px-3 py-2.5 font-mono font-bold text-slate-800">{a.article_id}</td>
-                        <td className="max-w-md px-3 py-2.5">
-                          <button
-                            onClick={() => setEditingArticle(a)}
-                            className="line-clamp-1 text-left font-semibold text-blue-700 hover:underline"
-                          >
-                            {a.title || '(Chưa có tiêu đề — bấm để biên tập)'}
-                          </button>
-                          <div className="truncate text-[11px] text-slate-400">{a.source_url}</div>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <Badge text={a.processing_status} />
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <Badge text={a.editorial_status} />
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <Badge text={a.validation_status || '—'} />
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <Badge text={a.publish_status || '—'} />
-                          {a.published_url && (
-                            <a
-                              href={a.published_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="ml-1.5 inline-flex text-blue-600 hover:underline"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5 text-right">
-                          <button
-                            onClick={() => setEditingArticle(a)}
-                            className="mr-1.5 rounded bg-slate-100 px-2.5 py-1 font-semibold hover:bg-slate-200"
-                          >
-                            Mở
-                          </button>
-                          <button
-                            onClick={async () => {
-                              if (!confirm(`Xóa bài ${a.article_id}?`)) return;
-                              await api.deleteArticle(activeSiteId, a.article_id);
-                              await loadArticles(activeSiteId);
-                              await loadWebsites();
-                            }}
-                            className="rounded bg-red-50 p-1 text-red-600 hover:bg-red-100"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                    {articles.length === 0 && (
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredArticles.map((a) => {
+                      const isSelected = selectedIds.has(a.article_id);
+                      return (
+                        <tr
+                          key={a.article_id}
+                          className={`transition ${isSelected ? 'bg-indigo-50/40' : 'hover:bg-slate-50/80'}`}
+                        >
+                          <td className="px-4 py-3">
+                            <input
+                              type="checkbox"
+                              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              checked={isSelected}
+                              onChange={(e) => {
+                                const next = new Set(selectedIds);
+                                if (e.target.checked) next.add(a.article_id);
+                                else next.delete(a.article_id);
+                                setSelectedIds(next);
+                              }}
+                            />
+                          </td>
+                          <td className="max-w-lg px-3 py-3">
+                            <div className="flex items-center gap-3">
+                              {a.original_image_url ? (
+                                <img
+                                  src={a.original_image_url}
+                                  alt=""
+                                  className="h-11 w-16 shrink-0 rounded-lg border border-slate-200 object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-11 w-16 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-slate-300">
+                                  <FileText className="h-4 w-4" />
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-[11px] font-bold text-slate-500">{a.article_id}</span>
+                                  {a.rewrite_count > 0 && (
+                                    <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                                      RW×{a.rewrite_count}
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  onClick={() => setEditingArticle(a)}
+                                  className="mt-0.5 line-clamp-1 text-left text-[13px] font-semibold text-slate-900 hover:text-indigo-600"
+                                >
+                                  {a.title || '(Chưa có tiêu đề — bấm để xem)'}
+                                </button>
+                                <div className="truncate text-[11px] text-slate-400">{a.source_name || a.source_url}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-slate-600">{a.category || '—'}</td>
+                          <td className="px-3 py-3">
+                            <StatusPill text={a.processing_status} />
+                          </td>
+                          <td className="px-3 py-3">
+                            <StatusPill text={a.editorial_status} />
+                          </td>
+                          <td className="px-3 py-3">
+                            <StatusPill text={a.validation_status || '—'} />
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="flex items-center gap-1.5">
+                              <StatusPill text={a.publish_status || '—'} />
+                              {a.published_url && (
+                                <a
+                                  href={a.published_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title="Mở bài đã xuất bản"
+                                  className="rounded p-1 text-indigo-600 hover:bg-indigo-50"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                </a>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                onClick={() => setEditingArticle(a)}
+                                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+                              >
+                                Biên tập
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  if (!confirm(`Xóa bài ${a.article_id}?`)) return;
+                                  await api.deleteArticle(activeSiteId, a.article_id);
+                                  await loadArticles(activeSiteId);
+                                  await loadWebsites();
+                                }}
+                                title="Xóa bài"
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredArticles.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                          Chưa có bài viết nào. Dán URL nguồn ở ô phía trên để bắt đầu!
+                        <td colSpan={8} className="px-4 py-12 text-center">
+                          <FileText className="mx-auto h-8 w-8 text-slate-300" />
+                          <p className="mt-2 text-sm font-medium text-slate-500">Không có bài viết nào phù hợp</p>
+                          <p className="text-xs text-slate-400">Dán URL nguồn ở ô phía trên hoặc đổi bộ lọc tìm kiếm.</p>
                         </td>
                       </tr>
                     )}
@@ -496,82 +746,85 @@ export function App() {
           {view === 'websites' && <WebsitesView websites={websites} onChanged={() => void loadWebsites()} />}
 
           {view === 'batches' && (
-            <div className="space-y-5 p-6">
+            <div className="mx-auto max-w-6xl space-y-5 p-8">
               <div className="flex items-center justify-between">
-                <h1 className="text-xl font-bold">Publish Queue &amp; Batches</h1>
+                <div>
+                  <h1 className="text-xl font-bold text-slate-900">Publish Queue &amp; Batches</h1>
+                  <p className="text-xs text-slate-500">Theo dõi trạng thái xuất bản hàng loạt và retry các job lỗi.</p>
+                </div>
                 <div className="flex gap-2">
                   <button
                     onClick={async () => {
-                      setBusyText('Đang retry các job lỗi...');
+                      setBusyState({ text: 'Đang retry các job lỗi...' });
                       try {
                         const r = await api.retryFailed();
                         await loadBatches();
-                        showToast(`Retry xong: ${r.result.succeeded} thành công, ${r.result.failed} lỗi.`);
+                        notify('success', `Retry xong: ${r.result.succeeded} thành công, ${r.result.failed} lỗi.`);
                       } finally {
-                        setBusyText('');
+                        setBusyState(null);
                       }
                     }}
-                    className="flex items-center gap-1 rounded bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white"
+                    className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700"
                   >
                     <RefreshCw className="h-3.5 w-3.5" /> Retry Failed
                   </button>
                   <button
                     onClick={() => void loadBatches()}
-                    className="rounded border bg-white px-3 py-1.5 text-xs font-semibold"
+                    className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold hover:bg-slate-50"
                   >
                     Làm mới
                   </button>
                 </div>
               </div>
 
-              <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
+              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-900 text-white">
+                  <thead className="border-b bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                     <tr>
-                      <th className="px-3 py-2.5">Batch ID</th>
-                      <th className="px-3 py-2.5">Tổng</th>
-                      <th className="px-3 py-2.5">Thành công</th>
-                      <th className="px-3 py-2.5">Lỗi</th>
-                      <th className="px-3 py-2.5">Trạng thái</th>
-                      <th className="px-3 py-2.5">Tạo lúc</th>
+                      <th className="px-4 py-3">Batch ID</th>
+                      <th className="px-3 py-3">Tổng</th>
+                      <th className="px-3 py-3">Thành công</th>
+                      <th className="px-3 py-3">Lỗi</th>
+                      <th className="px-3 py-3">Trạng thái</th>
+                      <th className="px-3 py-3">Thời gian</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
+                  <tbody className="divide-y divide-slate-100">
                     {batches.map((b) => (
-                      <tr key={b.batch_id}>
-                        <td className="px-3 py-2 font-mono font-bold">{b.batch_id}</td>
-                        <td className="px-3 py-2">{b.total_articles}</td>
-                        <td className="px-3 py-2 font-bold text-emerald-600">{b.success_count}</td>
-                        <td className="px-3 py-2 font-bold text-red-600">{b.failed_count}</td>
-                        <td className="px-3 py-2"><Badge text={b.batch_status} /></td>
-                        <td className="px-3 py-2 text-slate-500">{b.created_at}</td>
+                      <tr key={b.batch_id} className="hover:bg-slate-50">
+                        <td className="px-4 py-2.5 font-mono font-bold text-slate-800">{b.batch_id}</td>
+                        <td className="px-3 py-2.5 font-semibold">{b.total_articles}</td>
+                        <td className="px-3 py-2.5 font-bold text-emerald-600">{b.success_count}</td>
+                        <td className="px-3 py-2.5 font-bold text-rose-600">{b.failed_count}</td>
+                        <td className="px-3 py-2.5"><StatusPill text={b.batch_status} /></td>
+                        <td className="px-3 py-2.5 text-slate-500">{b.created_at}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
 
-              <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
+              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-800 text-white">
+                  <thead className="border-b bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                     <tr>
-                      <th className="px-3 py-2.5">Job ID</th>
-                      <th className="px-3 py-2.5">Article</th>
-                      <th className="px-3 py-2.5">Website</th>
-                      <th className="px-3 py-2.5">Status</th>
-                      <th className="px-3 py-2.5">Attempts</th>
-                      <th className="px-3 py-2.5">Error</th>
+                      <th className="px-4 py-3">Job ID</th>
+                      <th className="px-3 py-3">Article</th>
+                      <th className="px-3 py-3">Website</th>
+                      <th className="px-3 py-3">Status</th>
+                      <th className="px-3 py-3">Attempts</th>
+                      <th className="px-3 py-3">Error</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
+                  <tbody className="divide-y divide-slate-100">
                     {queue.map((q) => (
-                      <tr key={q.job_id}>
-                        <td className="px-3 py-2 font-mono">{q.job_id}</td>
-                        <td className="px-3 py-2 font-mono">{q.article_id}</td>
-                        <td className="px-3 py-2">{q.website_id}</td>
-                        <td className="px-3 py-2"><Badge text={q.status} /></td>
-                        <td className="px-3 py-2">{q.attempts}</td>
-                        <td className="max-w-sm truncate px-3 py-2 text-red-600">{q.error_message}</td>
+                      <tr key={q.job_id} className="hover:bg-slate-50">
+                        <td className="px-4 py-2.5 font-mono text-slate-700">{q.job_id}</td>
+                        <td className="px-3 py-2.5 font-mono font-semibold">{q.article_id}</td>
+                        <td className="px-3 py-2.5">{q.website_id}</td>
+                        <td className="px-3 py-2.5"><StatusPill text={q.status} /></td>
+                        <td className="px-3 py-2.5">{q.attempts}</td>
+                        <td className="max-w-sm truncate px-3 py-2.5 text-rose-600">{q.error_message || '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -581,33 +834,36 @@ export function App() {
           )}
 
           {view === 'logs' && (
-            <div className="space-y-4 p-6">
-              <h1 className="text-xl font-bold">Publish Logs</h1>
-              <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
+            <div className="mx-auto max-w-6xl space-y-4 p-8">
+              <div>
+                <h1 className="text-xl font-bold text-slate-900">Lịch sử Publish</h1>
+                <p className="text-xs text-slate-500">Nhật ký toàn bộ thao tác xuất bản bài viết và Finalize website.</p>
+              </div>
+              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-900 text-white">
+                  <thead className="border-b bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                     <tr>
-                      <th className="px-3 py-2.5">Thời gian</th>
-                      <th className="px-3 py-2.5">Article</th>
-                      <th className="px-3 py-2.5">Website</th>
-                      <th className="px-3 py-2.5">Action</th>
-                      <th className="px-3 py-2.5">Kết quả</th>
-                      <th className="px-3 py-2.5">Chi tiết / URL</th>
+                      <th className="px-4 py-3">Thời gian</th>
+                      <th className="px-3 py-3">Article</th>
+                      <th className="px-3 py-3">Website</th>
+                      <th className="px-3 py-3">Action</th>
+                      <th className="px-3 py-3">Kết quả</th>
+                      <th className="px-3 py-3">URL / Chi tiết</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
+                  <tbody className="divide-y divide-slate-100">
                     {logs.map((l) => (
-                      <tr key={l.id}>
-                        <td className="px-3 py-2 text-slate-500">{l.timestamp}</td>
-                        <td className="px-3 py-2 font-mono font-bold">{l.article_id}</td>
-                        <td className="px-3 py-2">{l.website_id}</td>
-                        <td className="px-3 py-2">{l.action}</td>
-                        <td className="px-3 py-2"><Badge text={l.deployment_result} /></td>
-                        <td className="max-w-md truncate px-3 py-2">
+                      <tr key={l.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-2.5 text-slate-500">{l.timestamp}</td>
+                        <td className="px-3 py-2.5 font-mono font-bold text-slate-800">{l.article_id}</td>
+                        <td className="px-3 py-2.5">{l.website_id}</td>
+                        <td className="px-3 py-2.5 font-mono text-[11px]">{l.action}</td>
+                        <td className="px-3 py-2.5"><StatusPill text={l.deployment_result} /></td>
+                        <td className="max-w-md truncate px-3 py-2.5">
                           {l.error_details ? (
-                            <span className="text-red-600">{l.error_details}</span>
+                            <span className="text-rose-600">{l.error_details}</span>
                           ) : l.article_url ? (
-                            <a href={l.article_url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
+                            <a href={l.article_url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
                               {l.article_url}
                             </a>
                           ) : (
@@ -626,6 +882,21 @@ export function App() {
         </div>
       </main>
 
+      {/* Floating Toast */}
+      {toast && (
+        <div className="fixed right-5 bottom-5 z-50 flex max-w-md items-start gap-2.5 rounded-xl border bg-white px-4 py-3 text-xs shadow-xl ring-1 ring-slate-900/5">
+          {toast.type === 'error' ? (
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+          ) : (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          )}
+          <span className="flex-1 leading-relaxed font-medium text-slate-800">{toast.text}</span>
+          <button onClick={() => setToast(null)} className="text-slate-400 hover:text-slate-700">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {editingArticle && (
         <ArticleModal
           article={editingArticle}
@@ -637,6 +908,16 @@ export function App() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+function KpiCard({ label, value, accent, sub }: { label: string; value: number; accent: string; sub: string }) {
+  return (
+    <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
+      <div className="text-xs font-semibold text-slate-500">{label}</div>
+      <div className={`mt-2 text-3xl font-extrabold tracking-tight ${accent}`}>{value}</div>
+      <div className="mt-1 text-[11px] text-slate-400">{sub}</div>
     </div>
   );
 }
@@ -656,7 +937,7 @@ function NavBtn({
     <button
       onClick={onClick}
       className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 transition ${
-        active ? 'bg-slate-800 text-white' : 'text-slate-300 hover:bg-slate-900'
+        active ? 'bg-slate-800/90 text-white shadow-xs' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'
       }`}
     >
       {icon}
@@ -665,12 +946,27 @@ function NavBtn({
   );
 }
 
-function Badge({ text }: { text: string }) {
+function StatusPill({ text }: { text: string }) {
   const up = text.toUpperCase();
-  let cls = 'bg-slate-100 text-slate-700';
-  if (['PUBLISHED', 'PASS', 'COMPLETED', 'FINALIZED', 'GENERATED'].includes(up)) cls = 'bg-emerald-100 text-emerald-800';
-  else if (['APPROVED'].includes(up)) cls = 'bg-blue-100 text-blue-800';
-  else if (['ERROR', 'FAILED', 'FINALIZE_FAILED'].includes(up)) cls = 'bg-red-100 text-red-800';
-  else if (['WARNING', 'QUEUED', 'SENDING', 'PROCESSING', 'IN_REVIEW'].includes(up)) cls = 'bg-amber-100 text-amber-800';
-  return <span className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold uppercase ${cls}`}>{text}</span>;
+  let cls = 'bg-slate-100 text-slate-600';
+  let dot = 'bg-slate-400';
+  if (['PUBLISHED', 'PASS', 'COMPLETED', 'FINALIZED', 'GENERATED'].includes(up)) {
+    cls = 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80';
+    dot = 'bg-emerald-500';
+  } else if (['APPROVED'].includes(up)) {
+    cls = 'bg-blue-50 text-blue-700 ring-1 ring-blue-200/80';
+    dot = 'bg-blue-500';
+  } else if (['ERROR', 'FAILED', 'FINALIZE_FAILED'].includes(up)) {
+    cls = 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80';
+    dot = 'bg-rose-500';
+  } else if (['WARNING', 'QUEUED', 'SENDING', 'PROCESSING', 'IN_REVIEW', 'EXTRACTING'].includes(up)) {
+    cls = 'bg-amber-50 text-amber-700 ring-1 ring-amber-200/80';
+    dot = 'bg-amber-500';
+  }
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${cls}`}>
+      {text !== '—' && <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />}
+      {text}
+    </span>
+  );
 }

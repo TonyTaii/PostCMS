@@ -294,22 +294,56 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
           )}
 
           {tab === 'seo' && (
-            <div className="space-y-3">
+            <div className="space-y-5">
+              {/* Live Google SERP Preview */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">Google Search Preview (SERP)</div>
+                <div className="rounded-lg bg-white p-4 shadow-xs ring-1 ring-slate-200/70">
+                  <div className="truncate text-xs text-emerald-700">
+                    https://{form.website_id}/news/{form.slug || 'slug-bai-viet'}/
+                  </div>
+                  <div className="mt-0.5 line-clamp-1 text-lg font-medium text-[#1a0dab]">
+                    {form.seo_title || form.title || '(Chưa có SEO Title)'}
+                  </div>
+                  <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-600">
+                    {form.meta_description || form.excerpt || '(Chưa có Meta Description)'}
+                  </div>
+                </div>
+              </div>
+
               <div>
-                <label className="text-xs font-semibold text-slate-600">SEO Title ({form.seo_title.length} ký tự)</label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-600">SEO Title</label>
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      form.seo_title.length > 65 ? 'text-amber-600' : form.seo_title.length > 0 ? 'text-emerald-600' : 'text-slate-400'
+                    }`}
+                  >
+                    {form.seo_title.length} / 60 ký tự
+                  </span>
+                </div>
                 <input
                   value={form.seo_title}
                   onChange={(e) => setForm({ ...form, seo_title: e.target.value })}
-                  className="mt-1 w-full rounded border px-3 py-1.5 text-sm"
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600">Meta Description ({form.meta_description.length} ký tự)</label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-600">Meta Description</label>
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      form.meta_description.length > 160 ? 'text-amber-600' : form.meta_description.length > 0 ? 'text-emerald-600' : 'text-slate-400'
+                    }`}
+                  >
+                    {form.meta_description.length} / 155 ký tự
+                  </span>
+                </div>
                 <textarea
                   rows={3}
                   value={form.meta_description}
                   onChange={(e) => setForm({ ...form, meta_description: e.target.value })}
-                  className="mt-1 w-full rounded border px-3 py-1.5 text-sm"
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
