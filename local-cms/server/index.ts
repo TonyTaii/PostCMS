@@ -36,6 +36,7 @@ import {
   syncWebsiteConfigToWorker
 } from './services/publisher.js';
 import {
+  autoFillMissingTemplateSlots,
   buildLocalStaticSite,
   extractTemplatesFromStaticFolder,
   extractTemplatesWithAi,
@@ -347,6 +348,11 @@ app.get('/api/templates/:websiteId/static/*', (c) => {
 app.post('/api/templates/:websiteId/build-local', (c) => {
   const res = buildLocalStaticSite(c.req.param('websiteId'));
   return c.json({ ok: true, build: res });
+});
+
+app.post('/api/templates/:websiteId/auto-fix', (c) => {
+  const res = autoFillMissingTemplateSlots(c.req.param('websiteId'));
+  return c.json({ ok: true, ...res });
 });
 
 // Serve production Vite build when running `npm start`

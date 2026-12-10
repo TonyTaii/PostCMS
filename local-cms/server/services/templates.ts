@@ -264,6 +264,115 @@ export function extractTemplatesFromStaticFolder(
   return { template: saved, report, samplePostUsed: postRel };
 }
 
+/**
+ * Inspects post_template_html, card_template_html, and home_template_html
+ * and automatically injects any missing required placeholders/sections so the template is 100% build-ready.
+ */
+export function autoFillMissingTemplateSlots(websiteId: string) {
+  const tpl = getWebsiteTemplate(websiteId);
+  let postHtml = tpl.post_template_html || DEFAULT_POST_TEMPLATE;
+  let cardHtml = tpl.card_template_html || DEFAULT_CARD_TEMPLATE;
+  let homeHtml = tpl.home_template_html || DEFAULT_HOME_TEMPLATE;
+  const added: string[] = [];
+
+  // 1. Check post_template_html
+  if (!postHtml.includes('{{SEO_HEAD}}')) {
+    postHtml = /<\/head>/i.test(postHtml)
+      ? postHtml.replace(/<\/head>/i, '  {{SEO_HEAD}}\n</head>')
+      : `{{SEO_HEAD}}\n${postHtml}`;
+    added.push('post.template.html: + {{SEO_HEAD}} vào <head>');
+  }
+
+  if (!postHtml.includes('{{POST_TITLE}}')) {
+    const titleBlock = '\n<h1 class="postcms-auto-title" style="max-width:960px;margin:24px auto 12px;padding:0 20px;">{{POST_TITLE}}</h1>\n';
+    if (/<main\b[^>]*>/i.test(postHtml)) {
+      postHtml = postHtml.replace(/(<main\b[^>]*>)/i, `$1${titleBlock}`);
+    } else if (/<body\b[^>]*>/i.test(postHtml)) {
+      postHtml = postHtml.replace(/(<body\b[^>]*>)/i, `$1${titleBlock}`);
+    } else {
+      postHtml = `${titleBlock}${postHtml}`;
+    }
+    added.push('post.template.html: + {{POST_TITLE}}');
+  }
+
+  if (!postHtml.includes('{{POST_CONTENT}}')) {
+    const contentBlock =
+      '\n<div class="postcms-auto-content" style="max-width:960px;margin:16px auto 32px;padding:0 20px;line-height:1.75;">\n{{POST_CONTENT}}\n</div>\n';
+    if (postHtml.includes('{{POST_TITLE}}')) {
+      postHtml = postHtml.replace(/(<h1\b[^>]*>[\s\S]*?\{\{POST_TITLE\}\}[\s\S]*?<\/h1>)/i, `$1${contentBlock}`);
+    } else if (/<\/main>/i.test(postHtml)) {
+      postHtml = postHtml.replace(/<\/main>/i, `${contentBlock}</main>`);
+    } else if (/<\/body>/i.test(postHtml)) {
+      postHtml = postHtml.replace(/<\/body>/i, `${contentBlock}</body>`);
+    } else {
+      postHtml += contentBlock;
+    }
+    added.push('post.template.html: + {{POST_CONTENT}}');
+  }
+
+  if (!postHtml.includes('{{RELATED_POSTS}}')) {
+    const relatedBlock = [
+      '\n<section class="postcms-auto-related" style="max-width:1160px;margin:48px auto;padding:24px 20px;border-top:1px solid #e2e8f0;">',
+      '  <h2 style="font-size:22px;margin:0 0 18px;">Bài viết liên quan</h2>',
+      '  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:20px;">',
+      '    {{RELATED_POSTS}}',
+      '  </div>',
+      '</section>\n'
+    ].join('\n');
+    if (/<footer\b/i.test(postHtml)) {
+      postHtml = postHtml.replace(/(<footer\b)/i, `${relatedBlock}$1`);
+    } else if (/<\/main>/i.test(postHtml)) {
+      postHtml = postHtml.replace(/<\/main>/i, `${relatedBlock}</main>`);
+    } else if (/<\/body>/i.test(postHtml)) {
+      postHtml = postHtml.replace(/<\/body>/i, `${relatedBlock}</body>`);
+    } else {
+      postHtml += relatedBlock;
+    }
+    added.push('post.template.html: + Khối {{RELATED_POSTS}}');
+  }
+
+  // 2. Check home_template_html
+  if (!homeHtml.includes('{{NEWS_GRID_CARDS}}')) {
+    const gridBlock = [
+      '\n<section class="postcms-auto-news-grid" style="max-width:1200px;margin:48px auto;padding:0 20px;">',
+      '  <h2 style="font-size:26px;margin:0 0 20px;">Tin tức mới nhất</h2>',
+      '  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:22px;">',
+      '    {{NEWS_GRID_CARDS}}',
+      '  </div>',
+      '</section>\n'
+    ].join('\n');
+    if (/<footer\b/i.test(homeHtml)) {
+      homeHtml = homeHtml.replace(/(<footer\b)/i, `${gridBlock}$1`);
+    } else if (/<\/main>/i.test(homeHtml)) {
+      homeHtml = homeHtml.replace(/<\/main>/i, `${gridBlock}</main>`);
+    } else if (/<\/body>/i.test(homeHtml)) {
+      homeHtml = homeHtml.replace(/<\/body>/i, `${gridBlock}</body>`);
+    } else {
+      homeHtml += gridBlock;
+    }
+    added.push('home.template.html: + Khối {{NEWS_GRID_CARDS}}');
+  }
+
+  // 3. Check card_template_html
+  if (!cardHtml.includes('{{CARD_TITLE}}') || !cardHtml.includes('{{CARD_URL}}')) {
+    cardHtml = DEFAULT_CARD_TEMPLATE;
+    added.push('card.template.html: Khôi phục thẻ Card chuẩn (đủ {{CARD_URL}}, {{CARD_IMAGE}}, {{CARD_TITLE}}, {{CARD_EXCERPT}}, {{CARD_DATE}})');
+  }
+
+  const saved = saveWebsiteTemplate({
+    ...tpl,
+    post_template_html: postHtml,
+    card_template_html: cardHtml,
+    home_template_html: homeHtml
+  });
+
+  return {
+    template: saved,
+    added,
+    summary: added.length > 0 ? `Đã tự bổ sung ${added.length} mục còn thiếu.` : 'Tất cả slot bắt buộc đã đầy đủ 100%, không thiếu gì!'
+  };
+}
+
 export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'): string {
   const site = getWebsite(websiteId);
   const tpl = getWebsiteTemplate(websiteId);

@@ -148,5 +148,10 @@ export const api = {
     req<{ build: { outDir: string; articleCount: number; writtenFiles: string[] } }>(
       `/api/templates/${encodeURIComponent(websiteId)}/build-local`,
       { method: 'POST' }
+    ),
+  autoFixTemplateSlots: (websiteId: string) =>
+    req<{ template: WebsiteTemplateRecord; added: string[]; summary: string }>(
+      `/api/templates/${encodeURIComponent(websiteId)}/auto-fix`,
+      { method: 'POST' }
     )
 };

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Code2, Eye, FolderOpen, Hammer, LayoutTemplate, Loader2, Save, Sparkles } from 'lucide-react';
+import { Code2, Eye, FolderOpen, Hammer, LayoutTemplate, Loader2, Save, Sparkles, Wrench } from 'lucide-react';
 import type { WebsiteTemplateRecord } from '../../../server/services/templates.js';
 import { api, type WebsiteWithStats } from '../api.js';
 
@@ -102,6 +102,24 @@ export function TemplateStudioView({ websites }: Props) {
     }
   }
 
+  async function handleAutoFixSlots() {
+    if (!tpl) return;
+    setBusy('Đang kiểm tra & tự bổ sung các Slot còn thiếu...');
+    setMsg('');
+    try {
+      await api.saveTemplate(websiteId, tpl);
+      const res = await api.autoFixTemplateSlots(websiteId);
+      setTpl(res.template);
+      setExtractReport(res.added.length > 0 ? res.added : [res.summary]);
+      setPreviewNonce((n) => n + 1);
+      setMsg(res.summary);
+    } catch (err) {
+      setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function handleBuildLocal() {
     if (!tpl) return;
     if (!confirm(`Build toàn bộ bài viết, Grid trang chủ, posts-index.json & sitemap.xml vào thư mục:\n${tpl.static_folder_path}?`)) {
@@ -149,7 +167,15 @@ export function TemplateStudioView({ websites }: Props) {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            disabled={Boolean(busy)}
+            onClick={handleAutoFixSlots}
+            title="Kiểm tra 3 file Template và tự động chèn các slot còn thiếu ({{SEO_HEAD}}, {{POST_TITLE}}, {{POST_CONTENT}}, {{RELATED_POSTS}}, {{NEWS_GRID_CARDS}}, {{CARD_*}})"
+            className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+          >
+            <Wrench className="h-3.5 w-3.5" /> Tự bổ sung Slot thiếu
+          </button>
           <button
             disabled={Boolean(busy)}
             onClick={handleSave}
