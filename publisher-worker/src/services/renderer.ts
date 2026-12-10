@@ -1,6 +1,6 @@
 import { resolveTemplate } from '../config/templates.js';
 import { escapeHtml } from '../utils/validation.js';
-import type { SitePartials, UniversalContentJson, WebsiteRuntimeConfig } from '../types.js';
+import type { UniversalContentJson, WebsiteRuntimeConfig } from '../types.js';
 
 export interface RenderedArticleOutput {
   html: string;
@@ -26,8 +26,7 @@ export function buildArticlePaths(
 
 export function renderArticleHtml(
   article: UniversalContentJson,
-  website: WebsiteRuntimeConfig,
-  partials?: SitePartials
+  website: WebsiteRuntimeConfig
 ): RenderedArticleOutput {
   const template = resolveTemplate(website.templateId, website.templateVersion);
   const { articleUrl, storageHtmlPath } = buildArticlePaths(article, website);
@@ -39,8 +38,7 @@ export function renderArticleHtml(
     website,
     articleUrl,
     seoHeadTags,
-    bodyHtml,
-    partials
+    bodyHtml
   });
 
   return { html, articleUrl, storageHtmlPath };

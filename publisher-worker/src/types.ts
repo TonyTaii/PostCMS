@@ -288,13 +288,6 @@ export interface StoredWebsiteConfig {
   updated_at: string;
 }
 
-export interface SitePartials {
-  headerHtml?: string;
-  footerHtml?: string;
-  brandCssUrl?: string;
-  brandJsUrl?: string;
-}
-
 export interface WorkerEnv {
   PUBLISHER_HMAC_SECRET: string;
   BUNNY_STORAGE_KEY?: string;
