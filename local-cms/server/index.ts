@@ -38,6 +38,7 @@ import {
 import {
   buildLocalStaticSite,
   extractTemplatesFromStaticFolder,
+  extractTemplatesWithAi,
   getWebsiteTemplate,
   renderTemplatePreview,
   saveWebsiteTemplate,
@@ -296,8 +297,10 @@ app.put('/api/templates/:websiteId', async (c) => {
 
 app.post('/api/templates/:websiteId/extract', async (c) => {
   const websiteId = c.req.param('websiteId');
-  const body = (await c.req.json()) as { staticFolderPath: string; samplePostRelPath?: string };
-  const res = extractTemplatesFromStaticFolder(websiteId, body.staticFolderPath, body.samplePostRelPath);
+  const body = (await c.req.json()) as { staticFolderPath: string; samplePostRelPath?: string; useAi?: boolean };
+  const res = body.useAi
+    ? await extractTemplatesWithAi(websiteId, body.staticFolderPath, body.samplePostRelPath)
+    : extractTemplatesFromStaticFolder(websiteId, body.staticFolderPath, body.samplePostRelPath);
   return c.json({ ok: true, ...res });
 });
 

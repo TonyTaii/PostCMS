@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, getWebsite, listArticles } from '../db.js';
 import { slugify, type ArticleRecord, type WebsiteRecord } from '../types.js';
+import { callAiJson } from './ai.js';
 import { buildUniversalJson } from './universal.js';
 
 export interface WebsiteTemplateRecord {
@@ -142,10 +143,68 @@ export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplate
  * and converts 1 sample post HTML + homepage index.html into slot-based templates
  * preserving 100% of original CSS, JS, Header, Footer, and animations!
  */
-export function extractTemplatesFromStaticFolder(
+export interface AiStructureMap {
+  postContentClass?: string;
+  homeCardClass?: string;
+  relatedCardClass?: string;
+}
+
+export async function extractTemplatesWithAi(
   websiteId: string,
   staticFolderPath: string,
   samplePostRelPath?: string
+) {
+  const folder = staticFolderPath.trim();
+  if (!folder || !fs.existsSync(folder)) {
+    throw new Error(`Thư mục Static không tồn tại: "${folder}"`);
+  }
+
+  const homePath = path.join(folder, 'index.html');
+  const rawHome = fs.existsSync(homePath) ? fs.readFileSync(homePath, 'utf8') : '';
+  let postRel = (samplePostRelPath || '').trim().replace(/^\/+/, '');
+  if (!postRel) postRel = findFirstSamplePostHtml(folder);
+  const rawPost = postRel && fs.existsSync(path.join(folder, postRel)) ? fs.readFileSync(path.join(folder, postRel), 'utf8') : '';
+
+  const homeDigest = buildDomClassDigest(rawHome);
+  const postDigest = buildDomClassDigest(rawPost);
+
+  const systemPrompt = [
+    'You are a WordPress HTML/CSS template analyzer supporting all builders (Elementor, Flatsome, Divi, Bricks, WPBakery, Kadence, Gutenberg, custom themes).',
+    'Given compact DOM class summaries from a converted static homepage and a sample post page, identify the single most specific CSS class name (without leading dot) for:',
+    '1. postContentClass: container wrapping the main article body text/images on the post page.',
+    '2. homeCardClass: repeating individual post card element inside the homepage news grid/carousel.',
+    '3. relatedCardClass: repeating individual post card element inside the related-posts section on the post page.',
+    'Return STRICT JSON only with keys: postContentClass, homeCardClass, relatedCardClass (use empty string "" if not present).'
+  ].join(' ');
+
+  const userPrompt = [
+    'HOMEPAGE DOM CLASSES (tag.classes => sample text):',
+    homeDigest.slice(0, 3500),
+    '',
+    'SAMPLE POST DOM CLASSES (tag.classes => sample text):',
+    postDigest.slice(0, 3500)
+  ].join('\n');
+
+  const aiMap = await callAiJson<AiStructureMap>(systemPrompt, userPrompt);
+  const cleanClass = (s?: string) => (s || '').trim().replace(/^\./, '').split(/\s+/)[0] || '';
+  const extra: AiStructureMap = {
+    postContentClass: cleanClass(aiMap.postContentClass),
+    homeCardClass: cleanClass(aiMap.homeCardClass),
+    relatedCardClass: cleanClass(aiMap.relatedCardClass)
+  };
+
+  const result = extractTemplatesFromStaticFolder(websiteId, folder, postRel, extra);
+  result.report.unshift(
+    `🤖 AI đã nhận diện: Content=.${extra.postContentClass || '(auto)'} · HomeCard=.${extra.homeCardClass || '(auto)'} · RelatedCard=.${extra.relatedCardClass || '(auto)'}`
+  );
+  return { ...result, aiDetectedMap: extra };
+}
+
+export function extractTemplatesFromStaticFolder(
+  websiteId: string,
+  staticFolderPath: string,
+  samplePostRelPath?: string,
+  aiHint?: AiStructureMap
 ) {
   const folder = staticFolderPath.trim();
   if (!folder || !fs.existsSync(folder)) {
@@ -161,7 +220,7 @@ export function extractTemplatesFromStaticFolder(
   // 1. Extract Home & Grid Card from index.html
   if (fs.existsSync(homePath)) {
     const rawHome = fs.readFileSync(homePath, 'utf8');
-    const extractedHome = extractGridFromHtml(rawHome, '{{NEWS_GRID_CARDS}}');
+    const extractedHome = extractGridFromHtml(rawHome, '{{NEWS_GRID_CARDS}}', aiHint?.homeCardClass);
     homeTemplate = extractedHome.templateHtml;
     if (extractedHome.cardHtml) {
       cardTemplate = extractedHome.cardHtml;
@@ -180,7 +239,7 @@ export function extractTemplatesFromStaticFolder(
   }
   if (postRel && fs.existsSync(path.join(folder, postRel))) {
     const rawPost = fs.readFileSync(path.join(folder, postRel), 'utf8');
-    const extractedPost = extractPostTemplateFromHtml(rawPost);
+    const extractedPost = extractPostTemplateFromHtml(rawPost, aiHint);
     postTemplate = extractedPost.templateHtml;
     if (extractedPost.relatedCardHtml && cardTemplate === DEFAULT_CARD_TEMPLATE) {
       cardTemplate = extractedPost.relatedCardHtml;
@@ -512,7 +571,39 @@ function buildSeoHeadForLocalBuild(universal: ReturnType<typeof buildUniversalJs
     .join('\n  ');
 }
 
-function extractPostTemplateFromHtml(rawHtml: string) {
+function buildDomClassDigest(rawHtml: string): string {
+  if (!rawHtml) return '(empty)';
+  const bodyM = rawHtml.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  const body = (bodyM ? bodyM[1] : rawHtml)
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '');
+
+  const counts = new Map<string, { count: number; sample: string }>();
+  const re = /<(div|article|section|main)\b[^>]*\bclass=["']([^"']+)["'][^>]*>([\s\S]{0,180})/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body)) !== null) {
+    const tag = m[1].toLowerCase();
+    const classes = m[2].trim().split(/\s+/).slice(0, 6).join('.');
+    const key = `${tag}.${classes}`;
+    const text = m[3].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const prev = counts.get(key);
+    if (prev) {
+      prev.count++;
+    } else {
+      counts.set(key, { count: 1, sample: text });
+    }
+  }
+  return Array.from(counts.entries())
+    .slice(0, 70)
+    .map(([k, v]) => `[x${v.count}] ${k} => "${v.sample}"`)
+    .join('\n');
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractPostTemplateFromHtml(rawHtml: string, aiHint?: AiStructureMap) {
   let html = rawHtml;
   const notes: string[] = [];
 
@@ -534,11 +625,17 @@ function extractPostTemplateFromHtml(rawHtml: string) {
     notes.push('H1 → {{POST_TITLE}}');
   }
 
-  // 3. Detect multi-builder post content container & replace inner HTML with {{POST_CONTENT}}
-  const contentSelectors = [
+  // 3. Detect multi-builder post content container (AI-detected class first, then heuristics)
+  const contentSelectors: RegExp[] = [];
+  if (aiHint?.postContentClass) {
+    contentSelectors.push(
+      new RegExp(`<(?:div|article|section|main)\\b[^>]+class=["'][^"']*\\b${escapeRegExp(aiHint.postContentClass)}\\b[^"']*["'][^>]*>`, 'i')
+    );
+  }
+  contentSelectors.push(
     /<div[^>]+class=["'][^"']*elementor-widget-theme-post-content[^"']*["'][^>]*>/i,
     /<div[^>]+class=["'][^"']*(?:et_pb_post_content|brxe-post-content|entry-content|post-content|article-content|article-body|single-post-content)[^"']*["'][^>]*>/i
-  ];
+  );
   let replacedContent = false;
   for (const re of contentSelectors) {
     const span = findBalancedSpan(html, re);
@@ -558,7 +655,7 @@ function extractPostTemplateFromHtml(rawHtml: string) {
   }
 
   // 4. Detect Related Posts grid inside post page
-  const relGrid = extractGridFromHtml(html, '{{RELATED_POSTS}}');
+  const relGrid = extractGridFromHtml(html, '{{RELATED_POSTS}}', aiHint?.relatedCardClass || aiHint?.homeCardClass);
   if (relGrid.cardHtml) {
     html = relGrid.templateHtml;
     notes.push(`Related Posts (${relGrid.cardCount} cards) → {{RELATED_POSTS}}`);
@@ -567,13 +664,23 @@ function extractPostTemplateFromHtml(rawHtml: string) {
   return { templateHtml: html, relatedCardHtml: relGrid.cardHtml, summary: notes.join(' · ') };
 }
 
-function extractGridFromHtml(rawHtml: string, placeholder: string): { templateHtml: string; cardHtml: string; cardCount: number } {
-  // Strategy 1: Multi-builder <div> card items (Elementor Loop Grid/Carousel, Flatsome, Divi, WPBakery, Bricks)
-  const divCardRegexes = [
+function extractGridFromHtml(
+  rawHtml: string,
+  placeholder: string,
+  aiCardClass?: string
+): { templateHtml: string; cardHtml: string; cardCount: number } {
+  // Strategy 1: Multi-builder <div> card items (AI-detected class first, then Elementor/Flatsome/Divi/WPBakery/Bricks)
+  const divCardRegexes: RegExp[] = [];
+  if (aiCardClass) {
+    divCardRegexes.push(
+      new RegExp(`<(?:div|article|li)\\b[^>]*\\bclass=["'][^"']*\\b${escapeRegExp(aiCardClass)}\\b[^"']*["'][^>]*>`, 'gi')
+    );
+  }
+  divCardRegexes.push(
     /<div\b[^>]*\bclass=["'][^"']*\be-loop-item\b[^"']*["'][^>]*>/gi,
     /<div\b[^>]*\bdata-elementor-type=["']loop-item["'][^>]*>/gi,
     /<div\b[^>]*\bclass=["'][^"']*\b(?:post-item|et_pb_post|vc_grid-item|brxe-post)\b[^"']*["'][^>]*>/gi
-  ];
+  );
 
   for (const re of divCardRegexes) {
     const items = findAllBalancedSpans(rawHtml, re);

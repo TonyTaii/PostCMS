@@ -78,15 +78,19 @@ export function TemplateStudioView({ websites }: Props) {
     }
   }
 
-  async function handleExtract() {
+  async function handleExtract(useAi: boolean) {
     if (!tpl || !tpl.static_folder_path.trim()) {
       setMsg('Lỗi: Hãy nhập đường dẫn Thư mục Static Local trước khi tách Template.');
       return;
     }
-    setBusy('Đang quét Folder Static & tách Post / Card / Home Template...');
+    setBusy(
+      useAi
+        ? '🤖 AI đang phân tích cấu trúc DOM (Elementor / Flatsome / Divi / Custom) & tách Template...'
+        : 'Đang quét nhanh Folder Static & tách Post / Card / Home Template...'
+    );
     setMsg('');
     try {
-      const res = await api.extractTemplate(websiteId, tpl.static_folder_path, samplePostPath);
+      const res = await api.extractTemplate(websiteId, tpl.static_folder_path, samplePostPath, useAi);
       setTpl(res.template);
       setExtractReport(res.report);
       setPreviewNonce((n) => n + 1);
@@ -204,21 +208,29 @@ export function TemplateStudioView({ websites }: Props) {
               className="flex-1 rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs"
             />
           </div>
-          <div className="mt-1.5 flex items-center gap-2">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <input
               value={samplePostPath}
               onChange={(e) => setSamplePostPath(e.target.value)}
               placeholder="Bài mẫu (tùy chọn, VD: bai-viet-1/index.html)"
-              className="flex-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px]"
+              className="min-w-[160px] flex-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px]"
             />
             <button
               disabled={Boolean(busy)}
-              onClick={handleExtract}
-              title="Đọc index.html & 1 bài viết mẫu trong thư mục Static để tự động tách thành Template có Slot"
-              className="flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+              onClick={() => void handleExtract(false)}
+              title="Tách nhanh bằng Rule đa Builder (0 token AI)"
+              className="flex shrink-0 items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-slate-900 disabled:opacity-50"
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-              Tách Template
+              Tách nhanh
+            </button>
+            <button
+              disabled={Boolean(busy)}
+              onClick={() => void handleExtract(true)}
+              title="Dùng AI phân tích cây DOM của bất kỳ Builder WP nào để gắn đúng slot {{POST_CONTENT}}, {{NEWS_GRID_CARDS}}, {{RELATED_POSTS}}"
+              className="flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              🤖 AI Nhận diện
             </button>
           </div>
         </div>

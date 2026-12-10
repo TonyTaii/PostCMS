@@ -139,10 +139,10 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload)
     }),
-  extractTemplate: (websiteId: string, staticFolderPath: string, samplePostRelPath?: string) =>
+  extractTemplate: (websiteId: string, staticFolderPath: string, samplePostRelPath?: string, useAi = false) =>
     req<{ template: WebsiteTemplateRecord; report: string[]; samplePostUsed: string }>(
       `/api/templates/${encodeURIComponent(websiteId)}/extract`,
-      { method: 'POST', body: JSON.stringify({ staticFolderPath, samplePostRelPath }) }
+      { method: 'POST', body: JSON.stringify({ staticFolderPath, samplePostRelPath, useAi }) }
     ),
   buildLocalStatic: (websiteId: string) =>
     req<{ build: { outDir: string; articleCount: number; writtenFiles: string[] } }>(
