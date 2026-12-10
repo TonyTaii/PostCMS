@@ -196,6 +196,29 @@ app.post('/api/websites/:websiteId/articles/import', async (c) => {
   return c.json({ ok: true, created });
 });
 
+app.post('/api/websites/:websiteId/articles/manual', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json().catch(() => ({}))) as { title?: string };
+  const settings = getPublicSettings();
+  const articleId = generateNextArticleId(websiteId);
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO articles (
+      article_id, website_id, source_url, source_name, source_type, date_added,
+      processing_status, rewrite_mode, rewrite_tone, editorial_status, title, modified_date
+    ) VALUES (?, ?, '', 'Manual', 'manual', ?, 'generated', ?, ?, 'draft', ?, ?)
+  `).run(
+    articleId,
+    websiteId,
+    now,
+    settings.defaultRewriteMode,
+    settings.editorialStyle,
+    (body.title || '').trim(),
+    now
+  );
+  return c.json({ ok: true, article: getArticle(websiteId, articleId) });
+});
+
 app.patch('/api/websites/:websiteId/articles/:articleId', async (c) => {
   const websiteId = c.req.param('websiteId');
   const articleId = c.req.param('articleId');

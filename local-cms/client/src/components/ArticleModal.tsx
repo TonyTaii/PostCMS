@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
-import { CheckCircle2, Eye, FileJson, Image as ImageIcon, RefreshCw, Save, Search, Sparkles, X } from 'lucide-react';
+import { useEffect, useState, type ClipboardEvent } from 'react';
+import { CheckCircle2, ClipboardPaste, Eye, FileJson, Image as ImageIcon, RefreshCw, Save, Sparkles, X } from 'lucide-react';
 import type { ArticleRecord } from '../../../server/types.js';
-import { REWRITE_TONES } from '../../../server/types.js';
+import { REWRITE_TONES, slugify } from '../../../server/types.js';
 import { api } from '../api.js';
 
 interface Props {
@@ -64,7 +64,9 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
         featured_image_path: form.featured_image_path,
         image_filename: form.image_filename,
         image_alt: form.image_alt,
-        image_caption: form.image_caption
+        image_caption: form.image_caption,
+        candidate_images_json: form.candidate_images_json,
+        extracted_text: form.extracted_text
       });
       return res.article;
     });
@@ -78,6 +80,47 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
     } catch (err) {
       setUniversalJson(String(err));
     }
+  }
+
+  function handleRichPaste(e: ClipboardEvent<HTMLDivElement>) {
+    e.preventDefault();
+    const html = e.clipboardData.getData('text/html');
+    const plain = e.clipboardData.getData('text/plain');
+    const parsed = parseClipboardToBlocks(html, plain);
+    if (parsed.blocks.length === 0) {
+      setMsg('Không đọc được nội dung từ Clipboard.');
+      return;
+    }
+
+    const existingCandidates = safeParse<Array<{ url: string; alt?: string; caption?: string }>>(form.candidate_images_json, []);
+    const seenUrls = new Set(existingCandidates.map((c) => c.url));
+    const mergedCandidates = [...existingCandidates];
+    for (const img of parsed.images) {
+      if (!seenUrls.has(img.url)) {
+        seenUrls.add(img.url);
+        mergedCandidates.push(img);
+      }
+    }
+
+    const nextTitle = form.title || parsed.detectedTitle;
+    const nextSlug = form.slug || (nextTitle ? slugify(nextTitle) : '');
+    const nextExcerpt = form.excerpt || parsed.detectedExcerpt;
+    const firstImg = parsed.images[0];
+
+    setForm({
+      ...form,
+      title: nextTitle,
+      slug: nextSlug,
+      excerpt: nextExcerpt,
+      blocks_json: JSON.stringify(parsed.blocks, null, 2),
+      extracted_text: parsed.plainDigest,
+      candidate_images_json: JSON.stringify(mergedCandidates),
+      original_image_url: form.original_image_url || (firstImg ? firstImg.url : ''),
+      image_alt: form.image_alt || (firstImg ? firstImg.alt : nextTitle)
+    });
+    setMsg(
+      `Đã nhận diện ${parsed.blocks.length} blocks & ${parsed.images.length} hình ảnh từ Clipboard → tự tạo JSON Blocks! Hãy bấm "Lưu" hoặc mở tab "Review bài viết" để kiểm tra.`
+    );
   }
 
   const blocks = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
@@ -281,6 +324,22 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                   className="mt-1 w-full rounded border px-3 py-2 text-sm"
                 />
               </div>
+              {/* Smart Rich Paste Box: Copy Text + Images from any external page -> Auto JSON Blocks */}
+              <div className="rounded-xl border-2 border-dashed border-indigo-300 bg-indigo-50/40 p-3.5">
+                <div className="flex items-center gap-2 text-xs font-bold text-indigo-900">
+                  <ClipboardPaste className="h-4 w-4 text-indigo-600" />
+                  Dán nhanh Chữ + Ảnh từ Web ngoài / Word / Google Docs (Tự nhận diện ảnh &amp; tạo JSON Blocks)
+                </div>
+                <div
+                  contentEditable
+                  suppressContentEditableWarning
+                  onPaste={handleRichPaste}
+                  className="mt-2 min-h-[56px] cursor-text rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs text-slate-500 focus:border-indigo-500 focus:outline-none"
+                >
+                  Click vào đây và bấm Ctrl + V để dán bài viết (gồm cả chữ, tiêu đề phụ và ảnh)...
+                </div>
+              </div>
+
               <div>
                 <label className="text-xs font-semibold text-slate-600">Structured Content Blocks (JSON)</label>
                 <textarea
@@ -530,4 +589,112 @@ function safeParse<T>(raw: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function parseClipboardToBlocks(html: string, plain: string) {
+  const blocks: Array<Record<string, unknown>> = [];
+  const images: Array<{ url: string; alt: string; caption: string }> = [];
+  const seenImg = new Set<string>();
+  let detectedTitle = '';
+  let detectedExcerpt = '';
+
+  function pushImage(imgEl: Element, caption = '') {
+    const raw =
+      imgEl.getAttribute('data-lazy-src') ||
+      imgEl.getAttribute('data-src') ||
+      imgEl.getAttribute('src') ||
+      '';
+    const url = raw.trim();
+    if (!url || url.startsWith('data:image/svg') || url.endsWith('.svg')) return;
+    if (!/^https?:\/\//i.test(url)) return;
+    const alt = (imgEl.getAttribute('alt') || '').trim();
+    blocks.push({ type: 'image', src: url, alt, ...(caption ? { caption } : {}) });
+    if (!seenImg.has(url)) {
+      seenImg.add(url);
+      images.push({ url, alt, caption });
+    }
+  }
+
+  if (html && html.trim()) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const walk = (node: Element) => {
+      for (const child of Array.from(node.children)) {
+        const tag = child.tagName.toLowerCase();
+        if (['script', 'style', 'noscript', 'nav', 'header', 'footer'].includes(tag)) continue;
+
+        if (tag === 'h1') {
+          const text = (child.textContent || '').replace(/\s+/g, ' ').trim();
+          if (text && !detectedTitle) detectedTitle = text;
+          continue;
+        }
+        if (/^h[2-6]$/.test(tag)) {
+          const text = (child.textContent || '').replace(/\s+/g, ' ').trim();
+          if (text) blocks.push({ type: 'heading', level: Number(tag.slice(1)), text });
+          continue;
+        }
+        if (tag === 'img') {
+          pushImage(child);
+          continue;
+        }
+        if (tag === 'figure') {
+          const img = child.querySelector('img');
+          const cap = (child.querySelector('figcaption')?.textContent || '').replace(/\s+/g, ' ').trim();
+          if (img) pushImage(img, cap);
+          continue;
+        }
+        if (tag === 'ul' || tag === 'ol') {
+          const items = Array.from(child.querySelectorAll('li'))
+            .map((li) => (li.textContent || '').replace(/\s+/g, ' ').trim())
+            .filter(Boolean);
+          if (items.length > 0) blocks.push({ type: 'list', style: tag === 'ol' ? 'ordered' : 'unordered', items });
+          continue;
+        }
+        if (tag === 'blockquote') {
+          const text = (child.textContent || '').replace(/\s+/g, ' ').trim();
+          if (text) blocks.push({ type: 'quote', text });
+          continue;
+        }
+        if (tag === 'p') {
+          const imgs = child.querySelectorAll('img');
+          imgs.forEach((im) => pushImage(im));
+          const text = (child.textContent || '').replace(/\s+/g, ' ').trim();
+          if (text) {
+            if (!detectedExcerpt) detectedExcerpt = text.slice(0, 180);
+            blocks.push({ type: 'paragraph', text });
+          }
+          continue;
+        }
+        // Container elements (div, section, article, span...)
+        if (child.children.length > 0) {
+          walk(child);
+        } else {
+          const text = (child.textContent || '').replace(/\s+/g, ' ').trim();
+          if (text) {
+            if (!detectedExcerpt) detectedExcerpt = text.slice(0, 180);
+            blocks.push({ type: 'paragraph', text });
+          }
+        }
+      }
+    };
+    walk(doc.body);
+  }
+
+  // Plain-text fallback
+  if (blocks.length === 0 && plain.trim()) {
+    const paras = plain
+      .split(/\r?\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const p of paras) {
+      if (!detectedExcerpt) detectedExcerpt = p.slice(0, 180);
+      blocks.push({ type: 'paragraph', text: p });
+    }
+  }
+
+  const plainDigest = blocks
+    .map((b) => (typeof b.text === 'string' ? b.text : Array.isArray(b.items) ? b.items.join('\n') : ''))
+    .filter(Boolean)
+    .join('\n\n');
+
+  return { blocks, images, detectedTitle, detectedExcerpt, plainDigest };
 }

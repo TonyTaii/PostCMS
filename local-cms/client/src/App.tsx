@@ -13,6 +13,7 @@ import {
   ListChecks,
   Loader2,
   Plus,
+  PenLine,
   RefreshCw,
   Rocket,
   ScrollText,
@@ -196,6 +197,19 @@ export function App() {
       notify('error', err instanceof Error ? err.message : String(err));
     } finally {
       setBusyState(null);
+    }
+  }
+
+  async function handleCreateManualArticle() {
+    if (!activeSiteId) return;
+    try {
+      const res = await api.createManualArticle(activeSiteId);
+      await loadArticles(activeSiteId);
+      await loadWebsites();
+      setEditingArticle(res.article);
+      notify('success', `Đã tạo bài viết thủ công ${res.article.article_id} — bạn có thể dán trực tiếp chữ + ảnh vào khung nội dung!`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -440,6 +454,13 @@ export function App() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
+                  <button
+                    disabled={Boolean(busyState)}
+                    onClick={handleCreateManualArticle}
+                    className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    <PenLine className="h-3.5 w-3.5" /> Viết bài thủ công
+                  </button>
                   <button
                     onClick={() => setShowImportBox((v) => !v)}
                     className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"

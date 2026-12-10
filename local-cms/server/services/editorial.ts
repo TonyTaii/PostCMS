@@ -36,8 +36,19 @@ export async function generateArticle(
   if (!row) throw new Error(`Không tìm thấy bài viết ${articleId}`);
 
   if (!row.extracted_text) {
-    await extractSourceForArticle(websiteId, articleId);
-    row = getArticle(websiteId, articleId)!;
+    if (row.source_url) {
+      await extractSourceForArticle(websiteId, articleId);
+      row = getArticle(websiteId, articleId)!;
+    } else {
+      const manualBlocks = safeParse<Array<{ text?: string; items?: string[] }>>(row.blocks_json, []);
+      const fallbackText = manualBlocks
+        .map((b) => (b.text ? b.text : Array.isArray(b.items) ? b.items.join('\n') : ''))
+        .filter(Boolean)
+        .join('\n\n');
+      if (!fallbackText) throw new Error('Bài viết thủ công chưa có nội dung để AI xử lý.');
+      updateArticleFields(websiteId, articleId, { extracted_text: fallbackText });
+      row = getArticle(websiteId, articleId)!;
+    }
   }
 
   const settings = getPublicSettings();

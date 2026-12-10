@@ -61,6 +61,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ urls })
     }),
+  createManualArticle: (websiteId: string, title?: string) =>
+    req<{ article: ArticleRecord }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/manual`, {
+      method: 'POST',
+      body: JSON.stringify({ title: title || '' })
+    }),
   updateArticle: (websiteId: string, articleId: string, fields: Partial<ArticleRecord>) =>
     req<{ article: ArticleRecord }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}`, {
       method: 'PATCH',
