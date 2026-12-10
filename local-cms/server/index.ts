@@ -30,6 +30,7 @@ import {
   createBatch,
   deleteWebsiteConfigOnWorker,
   processBatch,
+  purgeWebsiteCache,
   rebuildWebsite,
   retryFailedJobs,
   syncWebsiteConfigToWorker
@@ -133,6 +134,11 @@ app.delete('/api/websites/:websiteId', async (c) => {
 app.post('/api/websites/:websiteId/rebuild', async (c) => {
   const res = await rebuildWebsite(c.req.param('websiteId'));
   return c.json({ ok: true, rebuild: res.rebuild });
+});
+
+app.post('/api/websites/:websiteId/purge-cache', async (c) => {
+  const res = await purgeWebsiteCache(c.req.param('websiteId'));
+  return c.json({ ok: true, purge: res });
 });
 
 // --- ARTICLES ---

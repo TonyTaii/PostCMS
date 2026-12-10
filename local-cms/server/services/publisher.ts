@@ -118,6 +118,39 @@ export async function rebuildWebsite(websiteId: string) {
   );
 }
 
+export async function purgeWebsiteCache(websiteId: string) {
+  const site = getWebsite(websiteId);
+  if (!site || site.storage_type !== 'bunny') {
+    throw new Error('Purge Cache chỉ áp dụng cho website dùng Bunny.');
+  }
+  const pullZoneId = (site.bunny_pull_zone_id || '').trim();
+  if (!pullZoneId) {
+    throw new Error(`Website "${websiteId}" chưa điền "Bunny Pull Zone ID" trong Quản lý Websites.`);
+  }
+
+  // Option 1: Direct Bunny CDN Purge if BUNNY_ACCOUNT_KEY is saved in Local CMS Settings
+  const localBunnyAccountKey = getSetting('BUNNY_ACCOUNT_KEY').trim();
+  if (localBunnyAccountKey) {
+    const resp = await fetch(`https://api.bunny.net/pullzone/${encodeURIComponent(pullZoneId)}/purgeCache`, {
+      method: 'POST',
+      headers: { AccessKey: localBunnyAccountKey }
+    });
+    if (!resp.ok) {
+      const txt = await resp.text();
+      throw new Error(`Bunny Purge Cache thất bại (HTTP ${resp.status}): ${txt.slice(0, 200)}`);
+    }
+    return { ok: true, website_id: websiteId, pull_zone_id: pullZoneId, purged: true, via: 'direct_bunny' };
+  }
+
+  // Option 2: Proxy through Cloudflare Worker (uses BUNNY_ACCOUNT_API_KEY secret on Worker)
+  const res = await callPublisherWorker<{ ok: boolean; website_id: string; pull_zone_id: string; purged: boolean }>(
+    'POST',
+    `/api/v1/websites/${encodeURIComponent(websiteId)}/purge-cache`,
+    { pull_zone_id: pullZoneId, website: buildWorkerWebsitePayload(site) }
+  );
+  return { ...res, via: 'cloudflare_worker' };
+}
+
 export async function syncWebsiteConfigToWorker(site: WebsiteRecord, bunnyStorageKey?: string) {
   if (!isWorkerStaticBunnySite(site)) return { synced: false, reason: 'not_static_bunny' };
   const baseUrl = getSetting('PUBLISHER_WORKER_URL').trim();

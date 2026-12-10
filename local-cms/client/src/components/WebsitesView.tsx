@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Globe, Plus, Trash2 } from 'lucide-react';
+import { Globe, Plus, Trash2, Zap } from 'lucide-react';
 import type { WebsiteRecord } from '../../../server/types.js';
 import { api, type WebsiteWithStats } from '../api.js';
 
@@ -61,6 +61,16 @@ export function WebsitesView({ websites, onChanged }: Props) {
     if (!confirm(`Xóa website "${websiteId}"?`)) return;
     await api.deleteWebsite(websiteId);
     onChanged();
+  }
+
+  async function handlePurge(websiteId: string) {
+    setMsg(`Đang Purge Cache Bunny CDN cho "${websiteId}"...`);
+    try {
+      const res = await api.purgeWebsiteCache(websiteId);
+      setMsg(`Đã Purge Cache thành công cho "${websiteId}" (Pull Zone ID: ${res.purge.pull_zone_id})!`);
+    } catch (err) {
+      setMsg(`Lỗi Purge Cache: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   return (
@@ -197,6 +207,15 @@ export function WebsitesView({ websites, onChanged }: Props) {
                 </td>
                 <td className="px-4 py-3 font-mono">{w.template_id ? `${w.template_id}@${w.template_version}` : '—'}</td>
                 <td className="px-4 py-3 text-right">
+                  {w.storage_type === 'bunny' && (
+                    <button
+                      onClick={() => void handlePurge(w.website_id)}
+                      title="Xóa toàn bộ cache Bunny CDN Pull Zone"
+                      className="mr-2 rounded bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-100"
+                    >
+                      <Zap className="mr-1 inline h-3.5 w-3.5" /> Purge Cache
+                    </button>
+                  )}
                   <button
                     onClick={() => setEditing(w)}
                     className="mr-2 rounded bg-slate-100 px-2.5 py-1 font-semibold hover:bg-slate-200"

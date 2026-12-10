@@ -99,6 +99,26 @@ export function createRouter(deps: AppDependencies = {}) {
         return jsonResp({ ok: true, finalize: result }, 200);
       }
 
+      // POST /api/v1/websites/:id/purge-cache (Purge Bunny CDN Pull Zone cache)
+      const purgeMatch = method === 'POST' ? pathname.match(/^\/api\/v1\/websites\/([^/]+)\/purge-cache$/) : null;
+      if (purgeMatch) {
+        const websiteId = decodeURIComponent(purgeMatch[1]);
+        const parsed = rawBody ? (parseJsonBody(rawBody) as { website?: PublishWebsitePayload; pull_zone_id?: string }) : {};
+        const website = await resolveWebsiteConfigWithStore(websiteId, parsed.website, env, store);
+        const pullZoneId = (parsed.pull_zone_id || website.bunnyPullZoneId || '').trim();
+        if (!pullZoneId) {
+          throw new PublisherError('VALIDATION_ERROR', `Website "${websiteId}" chưa có Bunny Pull Zone ID`, 400, false);
+        }
+        if (!env.BUNNY_ACCOUNT_API_KEY) {
+          throw new PublisherError('BUNNY_AUTH_ERROR', 'Chưa cấu hình BUNNY_ACCOUNT_API_KEY trên Worker', 500, false);
+        }
+        const purgeRes = await storage.purgePullZone(pullZoneId, env.BUNNY_ACCOUNT_API_KEY);
+        if (!purgeRes.purged) {
+          throw new PublisherError('BUNNY_PURGE_WARNING', purgeRes.warning || 'Purge cache thất bại', 502, true);
+        }
+        return jsonResp({ ok: true, website_id: websiteId, pull_zone_id: pullZoneId, purged: true }, 200);
+      }
+
       // POST /api/v1/websites/:id/rebuild
       const rebuildMatch = method === 'POST' ? pathname.match(/^\/api\/v1\/websites\/([^/]+)\/rebuild$/) : null;
       if (rebuildMatch) {

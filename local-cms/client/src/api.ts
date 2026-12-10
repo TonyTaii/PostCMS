@@ -47,6 +47,11 @@ export const api = {
       `/api/websites/${encodeURIComponent(websiteId)}/rebuild`,
       { method: 'POST' }
     ),
+  purgeWebsiteCache: (websiteId: string) =>
+    req<{ purge: { pull_zone_id: string; purged: boolean; via: string } }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/purge-cache`,
+      { method: 'POST' }
+    ),
 
   listArticles: (websiteId: string) =>
     req<{ articles: ArticleRecord[] }>(`/api/websites/${encodeURIComponent(websiteId)}/articles`),

@@ -19,7 +19,8 @@ import {
   Settings,
   Sparkles,
   Trash2,
-  X
+  X,
+  Zap
 } from 'lucide-react';
 import type { ArticleRecord, PublishBatchRecord, PublishLogRecord, PublishQueueRecord } from '../../server/types.js';
 import { REWRITE_TONES } from '../../server/types.js';
@@ -203,6 +204,19 @@ export function App() {
     try {
       const res = await api.rebuildWebsite(activeSiteId);
       notify('success', `Rebuild thành công! ${res.rebuild.published_articles_count} bài, ${res.rebuild.uploaded_files.length} file đã cập nhật.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyState(null);
+    }
+  }
+
+  async function handlePurgeCache() {
+    if (!activeSiteId) return;
+    setBusyState({ text: `Đang xóa cache Bunny CDN cho "${activeSiteId}"...`, progress: 70 });
+    try {
+      const res = await api.purgeWebsiteCache(activeSiteId);
+      notify('success', `Đã Purge Cache Bunny CDN thành công (Pull Zone ID: ${res.purge.pull_zone_id})!`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : String(err));
     } finally {
@@ -429,6 +443,16 @@ export function App() {
                   >
                     <Plus className="h-3.5 w-3.5" /> {showImportBox ? 'Ẩn ô nhập URL' : 'Nhập URL mới'}
                   </button>
+                  {activeSite.storage_type === 'bunny' && (
+                    <button
+                      disabled={Boolean(busyState)}
+                      onClick={handlePurgeCache}
+                      title="Xóa toàn bộ cache Bunny CDN Pull Zone của website này"
+                      className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 shadow-xs hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      <Zap className="h-3.5 w-3.5" /> Purge Cache
+                    </button>
+                  )}
                   {activeSite.framework === 'static' && activeSite.storage_type === 'bunny' && (
                     <button
                       disabled={Boolean(busyState)}

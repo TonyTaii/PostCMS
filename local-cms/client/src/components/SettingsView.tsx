@@ -203,21 +203,39 @@ export function SettingsView() {
         </div>
       </section>
 
-      {/* GitHub & Direct Bunny */}
+      {/* GitHub & Bunny Account API Key */}
       <section className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
-        <h2 className="text-sm font-bold text-slate-800">3. GitHub Token (cho site Next.js / GitHub)</h2>
-        <div>
-          <label className="text-xs font-semibold text-slate-600">
-            GitHub Personal Access Token{' '}
-            <span className="text-emerald-600">{settings.hasGithubToken ? '(đã lưu)' : '(chưa có)'}</span>
-          </label>
-          <input
-            type="password"
-            value={secrets.githubToken}
-            onChange={(e) => setSecrets({ ...secrets, githubToken: e.target.value })}
-            placeholder="ghp_... (để trống nếu giữ nguyên)"
-            className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
-          />
+        <h2 className="text-sm font-bold text-slate-800">3. Bunny Account API Key (Purge Cache CDN) &amp; GitHub Token</h2>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div>
+            <label className="text-xs font-semibold text-slate-600">
+              Bunny Account API Key (dùng cho nút Purge Cache){' '}
+              <span className="text-emerald-600">{settings.hasBunnyAccountKey ? '(đã lưu)' : '(chưa có)'}</span>
+            </label>
+            <input
+              type="password"
+              value={secrets.bunnyAccountKey}
+              onChange={(e) => setSecrets({ ...secrets, bunnyAccountKey: e.target.value })}
+              placeholder="Lấy tại Bunny Dashboard -> Account Settings -> API"
+              className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
+            />
+            <p className="mt-1 text-[11px] text-slate-400">
+              Nếu để trống, nút Purge Cache sẽ tự gọi qua BUNNY_ACCOUNT_API_KEY trên Cloudflare Worker.
+            </p>
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-600">
+              GitHub Personal Access Token{' '}
+              <span className="text-emerald-600">{settings.hasGithubToken ? '(đã lưu)' : '(chưa có)'}</span>
+            </label>
+            <input
+              type="password"
+              value={secrets.githubToken}
+              onChange={(e) => setSecrets({ ...secrets, githubToken: e.target.value })}
+              placeholder="ghp_... (để trống nếu giữ nguyên)"
+              className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
+            />
+          </div>
         </div>
       </section>
     </div>
