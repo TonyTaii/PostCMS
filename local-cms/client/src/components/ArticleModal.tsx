@@ -105,53 +105,54 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
         <div className="flex flex-wrap items-center gap-2 border-b bg-slate-50 px-5 py-2.5 text-xs">
           <button
             disabled={Boolean(busy)}
-            onClick={() => runAction('Extract Source', async () => (await api.extractArticle(form.website_id, form.article_id)).article)}
-            className="rounded bg-slate-200 px-2.5 py-1.5 font-medium hover:bg-slate-300 disabled:opacity-50"
-          >
-            1. Extract Source
-          </button>
-          <button
-            disabled={Boolean(busy)}
             onClick={() =>
-              runAction('Generate Article', async () =>
-                (await api.generateArticle(form.website_id, form.article_id, {
+              runAction('Chạy AI trọn gói (Extract → Viết → SEO → Validate)', async () => {
+                setBusy('1/4 Extract Source...');
+                await api.extractArticle(form.website_id, form.article_id);
+                setBusy('2/4 Generate Article...');
+                await api.generateArticle(form.website_id, form.article_id, {
                   rewriteMode: form.rewrite_mode,
                   tone: form.rewrite_tone
-                })).article
-              )
+                });
+                setBusy('3/4 Generate SEO...');
+                await api.generateSeo(form.website_id, form.article_id);
+                setBusy('4/4 Validate...');
+                return (await api.validateArticle(form.website_id, form.article_id)).article;
+              })
             }
-            className="flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            className="flex items-center gap-1 rounded bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
           >
-            <Sparkles className="h-3.5 w-3.5" /> 2. Generate Article
+            <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói
           </button>
           <button
             disabled={Boolean(busy)}
             onClick={() =>
-              runAction('Rewrite lại', async () =>
-                (await api.generateArticle(form.website_id, form.article_id, {
+              runAction('Rewrite lại + SEO + Validate', async () => {
+                setBusy('Đang Rewrite lại...');
+                await api.generateArticle(form.website_id, form.article_id, {
                   rewriteMode: 'rewrite',
                   tone: form.rewrite_tone,
                   isReRewrite: true
-                })).article
-              )
+                });
+                setBusy('Cập nhật SEO & Validate...');
+                await api.generateSeo(form.website_id, form.article_id);
+                return (await api.validateArticle(form.website_id, form.article_id)).article;
+              })
             }
-            className="flex items-center gap-1 rounded bg-amber-600 px-2.5 py-1.5 font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+            className="flex items-center gap-1 rounded bg-amber-600 px-2.5 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
           >
             <RefreshCw className="h-3.5 w-3.5" /> Rewrite lại ({form.rewrite_count})
           </button>
           <button
             disabled={Boolean(busy)}
-            onClick={() => runAction('Generate SEO', async () => (await api.generateSeo(form.website_id, form.article_id)).article)}
-            className="flex items-center gap-1 rounded bg-purple-600 px-2.5 py-1.5 font-medium text-white hover:bg-purple-700 disabled:opacity-50"
+            onClick={() =>
+              runAction('Duyệt bài (Approved)', async () =>
+                (await api.updateArticle(form.website_id, form.article_id, { editorial_status: 'approved' })).article
+              )
+            }
+            className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
           >
-            <Search className="h-3.5 w-3.5" /> 3. Generate SEO
-          </button>
-          <button
-            disabled={Boolean(busy)}
-            onClick={() => runAction('Validate', async () => (await api.validateArticle(form.website_id, form.article_id)).article)}
-            className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1.5 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" /> 4. Validate ({form.validation_status || '—'})
+            <CheckCircle2 className="h-3.5 w-3.5" /> Duyệt ({form.validation_status || '—'})
           </button>
           <div className="ml-auto flex items-center gap-2">
             <select

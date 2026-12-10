@@ -17,6 +17,7 @@ import {
   Trash2
 } from 'lucide-react';
 import type { ArticleRecord, PublishBatchRecord, PublishLogRecord, PublishQueueRecord } from '../../server/types.js';
+import { REWRITE_TONES } from '../../server/types.js';
 import { api, type WebsiteWithStats } from './api.js';
 import { ArticleModal } from './components/ArticleModal.js';
 import { SettingsView } from './components/SettingsView.js';
@@ -32,6 +33,8 @@ export function App() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [editingArticle, setEditingArticle] = useState<ArticleRecord | null>(null);
   const [bulkUrls, setBulkUrls] = useState('');
+  const [bulkRewriteMode, setBulkRewriteMode] = useState<'rewrite' | 'keep_source'>('rewrite');
+  const [bulkTone, setBulkTone] = useState<string>(REWRITE_TONES[0]);
   const [batches, setBatches] = useState<PublishBatchRecord[]>([]);
   const [queue, setQueue] = useState<PublishQueueRecord[]>([]);
   const [logs, setLogs] = useState<PublishLogRecord[]>([]);
@@ -291,55 +294,99 @@ export function App() {
                 </button>
               </div>
 
-              {/* Bulk Actions Bar */}
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-white px-4 py-2.5 text-xs shadow-sm">
-                <span className="font-semibold text-slate-600">Đã chọn: {selectedIds.size}</span>
-                <button
-                  disabled={Boolean(busyText)}
-                  onClick={() => runBulk('Extract Source', async (id) => { await api.extractArticle(activeSiteId, id); })}
-                  className="rounded bg-slate-100 px-2.5 py-1.5 font-semibold hover:bg-slate-200 disabled:opacity-50"
-                >
-                  Extract
-                </button>
-                <button
-                  disabled={Boolean(busyText)}
-                  onClick={() => runBulk('Generate Article', async (id) => { await api.generateArticle(activeSiteId, id); })}
-                  className="flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  <Sparkles className="h-3.5 w-3.5" /> Generate AI
-                </button>
-                <button
-                  disabled={Boolean(busyText)}
-                  onClick={() => runBulk('Generate SEO', async (id) => { await api.generateSeo(activeSiteId, id); })}
-                  className="flex items-center gap-1 rounded bg-purple-600 px-2.5 py-1.5 font-semibold text-white hover:bg-purple-700 disabled:opacity-50"
-                >
-                  <Search className="h-3.5 w-3.5" /> Gen SEO
-                </button>
-                <button
-                  disabled={Boolean(busyText)}
-                  onClick={() => runBulk('Validate', async (id) => { await api.validateArticle(activeSiteId, id); })}
-                  className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Validate
-                </button>
-                <button
-                  disabled={Boolean(busyText)}
-                  onClick={() =>
-                    runBulk('Approve', async (id) => {
-                      await api.updateArticle(activeSiteId, id, { editorial_status: 'approved' });
-                    })
-                  }
-                  className="rounded bg-sky-600 px-2.5 py-1.5 font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
-                >
-                  Duyệt (Approved)
-                </button>
-                <button
-                  disabled={Boolean(busyText)}
-                  onClick={handlePublishBatch}
-                  className="ml-auto flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-1.5 font-bold text-white hover:bg-rose-700 disabled:opacity-50"
-                >
-                  <Rocket className="h-3.5 w-3.5" /> Publish Batch
-                </button>
+              {/* Bulk Actions Bar: Rewrite Mode + Tone + 1-Click Pipeline + Re-Rewrite + Approve + Publish */}
+              <div className="space-y-2.5 rounded-xl border bg-white px-4 py-3 text-xs shadow-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-600">Chế độ:</span>
+                  <select
+                    value={bulkRewriteMode}
+                    onChange={(e) => setBulkRewriteMode(e.target.value as 'rewrite' | 'keep_source')}
+                    className="rounded border bg-slate-50 px-2.5 py-1.5 text-xs font-medium"
+                  >
+                    <option value="rewrite">Có Rewrite (viết lại)</option>
+                    <option value="keep_source">Không Rewrite (giữ nguồn)</option>
+                  </select>
+
+                  <span className="ml-1 font-semibold text-slate-600">Văn phong:</span>
+                  <select
+                    value={bulkTone}
+                    onChange={(e) => setBulkTone(e.target.value)}
+                    className="max-w-xs rounded border bg-slate-50 px-2.5 py-1.5 text-xs font-medium"
+                  >
+                    {REWRITE_TONES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 border-t pt-2.5">
+                  <span className="font-semibold text-slate-600">Đã chọn: {selectedIds.size}</span>
+
+                  <button
+                    disabled={Boolean(busyText)}
+                    onClick={() =>
+                      runBulk('Chạy AI trọn gói', async (id) => {
+                        setBusyText(`[${id}] 1/4 Extract Source...`);
+                        await api.extractArticle(activeSiteId, id);
+                        setBusyText(`[${id}] 2/4 Generate Article (${bulkRewriteMode})...`);
+                        await api.generateArticle(activeSiteId, id, {
+                          rewriteMode: bulkRewriteMode,
+                          tone: bulkTone,
+                          isReRewrite: false
+                        });
+                        setBusyText(`[${id}] 3/4 Generate SEO...`);
+                        await api.generateSeo(activeSiteId, id);
+                        setBusyText(`[${id}] 4/4 Validate...`);
+                        await api.validateArticle(activeSiteId, id);
+                      })
+                    }
+                    className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói (Extract → Viết → SEO → Validate)
+                  </button>
+
+                  <button
+                    disabled={Boolean(busyText)}
+                    onClick={() =>
+                      runBulk('Rewrite lại', async (id) => {
+                        setBusyText(`[${id}] Đang Rewrite lại (${bulkTone})...`);
+                        await api.generateArticle(activeSiteId, id, {
+                          rewriteMode: 'rewrite',
+                          tone: bulkTone,
+                          isReRewrite: true
+                        });
+                        setBusyText(`[${id}] Cập nhật SEO & Validate...`);
+                        await api.generateSeo(activeSiteId, id);
+                        await api.validateArticle(activeSiteId, id);
+                      })
+                    }
+                    className="flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> Rewrite lại
+                  </button>
+
+                  <button
+                    disabled={Boolean(busyText)}
+                    onClick={() =>
+                      runBulk('Duyệt bài', async (id) => {
+                        await api.updateArticle(activeSiteId, id, { editorial_status: 'approved' });
+                      })
+                    }
+                    className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Duyệt (Approved)
+                  </button>
+
+                  <button
+                    disabled={Boolean(busyText)}
+                    onClick={handlePublishBatch}
+                    className="ml-auto flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-1.5 font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                  >
+                    <Rocket className="h-3.5 w-3.5" /> Publish Batch
+                  </button>
+                </div>
               </div>
 
               {/* Articles Table */}
