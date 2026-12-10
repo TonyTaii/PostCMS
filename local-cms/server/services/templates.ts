@@ -1,0 +1,684 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, getWebsite, listArticles } from '../db.js';
+import { slugify, type ArticleRecord, type WebsiteRecord } from '../types.js';
+import { buildUniversalJson } from './universal.js';
+
+export interface WebsiteTemplateRecord {
+  website_id: string;
+  template_mode: 'NEWS01' | 'custom_wp';
+  static_folder_path: string;
+  post_template_html: string;
+  card_template_html: string;
+  home_template_html: string;
+  home_grid_limit: number;
+  related_limit: number;
+  updated_at: string;
+}
+
+export const DEFAULT_CARD_TEMPLATE = `<article class="news-card" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#fff;">
+  <a href="{{CARD_URL}}" style="display:block;text-decoration:none;color:inherit;">
+    <img src="{{CARD_IMAGE}}" alt="{{CARD_ALT}}" loading="lazy" style="width:100%;height:190px;object-fit:cover;display:block;" />
+    <div style="padding:14px;">
+      <div style="font-size:11px;font-weight:700;color:#2563eb;text-transform:uppercase;">{{CARD_CATEGORY}}</div>
+      <h3 style="margin:6px 0;font-size:16px;line-height:1.4;color:#0f172a;">{{CARD_TITLE}}</h3>
+      <p style="margin:0 0 8px;font-size:13px;color:#475569;line-height:1.5;">{{CARD_EXCERPT}}</p>
+      <time style="font-size:11px;color:#94a3b8;">{{CARD_DATE}}</time>
+    </div>
+  </a>
+</article>`;
+
+export const DEFAULT_POST_TEMPLATE = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  {{SEO_HEAD}}
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#f8fafc;color:#1e293b;line-height:1.7}
+    .wrap{max-width:860px;margin:0 auto;padding:32px 20px}
+    h1{font-size:32px;line-height:1.25;color:#0f172a;margin:12px 0}
+    .meta{font-size:13px;color:#64748b;margin-bottom:20px}
+    .hero{width:100%;border-radius:12px;margin:16px 0}
+    .body img{max-width:100%;border-radius:10px;margin:14px 0}
+    .related-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px;margin-top:16px}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div style="font-size:12px;font-weight:700;color:#2563eb;text-transform:uppercase;">{{POST_CATEGORY}}</div>
+    <h1>{{POST_TITLE}}</h1>
+    <div class="meta">Tác giả: <strong>{{POST_AUTHOR}}</strong> · <time>{{POST_DATE}}</time></div>
+    <p style="font-size:17px;color:#475569;">{{POST_EXCERPT}}</p>
+    <img class="hero" src="{{POST_IMAGE}}" alt="{{POST_TITLE}}" />
+    <article class="body">
+      {{POST_CONTENT}}
+    </article>
+    <section style="margin-top:48px;border-top:1px solid #e2e8f0;padding-top:24px;">
+      <h2 style="font-size:20px;margin:0;">Bài viết liên quan</h2>
+      <div class="related-grid">
+        {{RELATED_POSTS}}
+      </div>
+    </section>
+  </main>
+</body>
+</html>`;
+
+export const DEFAULT_HOME_TEMPLATE = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{SITE_NAME}}</title>
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#f8fafc;color:#1e293b}
+    .wrap{max-width:1120px;margin:0 auto;padding:32px 20px}
+    .news-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px;margin-top:20px}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <h1 style="margin:0;font-size:28px;">{{SITE_NAME}} — Tin tức mới nhất</h1>
+    <section class="news-grid">
+      {{NEWS_GRID_CARDS}}
+    </section>
+  </main>
+</body>
+</html>`;
+
+export function getWebsiteTemplate(websiteId: string): WebsiteTemplateRecord {
+  const row = db
+    .prepare('SELECT * FROM website_templates WHERE website_id = ?')
+    .get(websiteId) as unknown as WebsiteTemplateRecord | undefined;
+
+  if (row) return row;
+  return {
+    website_id: websiteId,
+    template_mode: 'NEWS01',
+    static_folder_path: '',
+    post_template_html: DEFAULT_POST_TEMPLATE,
+    card_template_html: DEFAULT_CARD_TEMPLATE,
+    home_template_html: DEFAULT_HOME_TEMPLATE,
+    home_grid_limit: 6,
+    related_limit: 4,
+    updated_at: ''
+  };
+}
+
+export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplateRecord {
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO website_templates (
+      website_id, template_mode, static_folder_path,
+      post_template_html, card_template_html, home_template_html,
+      home_grid_limit, related_limit, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(website_id) DO UPDATE SET
+      template_mode = excluded.template_mode,
+      static_folder_path = excluded.static_folder_path,
+      post_template_html = excluded.post_template_html,
+      card_template_html = excluded.card_template_html,
+      home_template_html = excluded.home_template_html,
+      home_grid_limit = excluded.home_grid_limit,
+      related_limit = excluded.related_limit,
+      updated_at = excluded.updated_at
+  `).run(
+    tpl.website_id,
+    tpl.template_mode || 'NEWS01',
+    tpl.static_folder_path || '',
+    tpl.post_template_html || DEFAULT_POST_TEMPLATE,
+    tpl.card_template_html || DEFAULT_CARD_TEMPLATE,
+    tpl.home_template_html || DEFAULT_HOME_TEMPLATE,
+    tpl.home_grid_limit || 6,
+    tpl.related_limit || 4,
+    now
+  );
+  return getWebsiteTemplate(tpl.website_id);
+}
+
+/**
+ * Multi-Builder WP Static Template Extractor:
+ * Reads a converted static folder (Elementor, Flatsome, Divi, WPBakery, Bricks, Gutenberg...)
+ * and converts 1 sample post HTML + homepage index.html into slot-based templates
+ * preserving 100% of original CSS, JS, Header, Footer, and animations!
+ */
+export function extractTemplatesFromStaticFolder(
+  websiteId: string,
+  staticFolderPath: string,
+  samplePostRelPath?: string
+) {
+  const folder = staticFolderPath.trim();
+  if (!folder || !fs.existsSync(folder)) {
+    throw new Error(`Thư mục Static không tồn tại: "${folder}"`);
+  }
+
+  const report: string[] = [];
+  const homePath = path.join(folder, 'index.html');
+  let homeTemplate = DEFAULT_HOME_TEMPLATE;
+  let cardTemplate = DEFAULT_CARD_TEMPLATE;
+  let postTemplate = DEFAULT_POST_TEMPLATE;
+
+  // 1. Extract Home & Grid Card from index.html
+  if (fs.existsSync(homePath)) {
+    const rawHome = fs.readFileSync(homePath, 'utf8');
+    const extractedHome = extractGridFromHtml(rawHome, '{{NEWS_GRID_CARDS}}');
+    homeTemplate = extractedHome.templateHtml;
+    if (extractedHome.cardHtml) {
+      cardTemplate = extractedHome.cardHtml;
+      report.push(`Trang chủ: Đã nhận diện Grid Loop (${extractedHome.cardCount} cards) & tách thành công card.template.html.`);
+    } else {
+      report.push('Trang chủ: Giữ nguyên HTML gốc, chưa thấy khối Grid lặp tự động (bạn có thể chèn {{NEWS_GRID_CARDS}} thủ công).');
+    }
+  } else {
+    report.push('Không thấy index.html ở gốc thư mục Static — dùng mẫu mặc định cho Trang chủ.');
+  }
+
+  // 2. Find sample post HTML (user-specified or auto-detect first post folder)
+  let postRel = (samplePostRelPath || '').trim().replace(/^\/+/, '');
+  if (!postRel) {
+    postRel = findFirstSamplePostHtml(folder);
+  }
+  if (postRel && fs.existsSync(path.join(folder, postRel))) {
+    const rawPost = fs.readFileSync(path.join(folder, postRel), 'utf8');
+    const extractedPost = extractPostTemplateFromHtml(rawPost);
+    postTemplate = extractedPost.templateHtml;
+    if (extractedPost.relatedCardHtml && cardTemplate === DEFAULT_CARD_TEMPLATE) {
+      cardTemplate = extractedPost.relatedCardHtml;
+    }
+    report.push(`Bài viết mẫu (${postRel}): ${extractedPost.summary}`);
+  } else {
+    report.push('Chưa tìm thấy bài viết mẫu index.html trong thư mục con — hãy nhập đường dẫn bài mẫu hoặc sửa thủ công.');
+  }
+
+  const saved = saveWebsiteTemplate({
+    website_id: websiteId,
+    template_mode: 'custom_wp',
+    static_folder_path: folder,
+    post_template_html: postTemplate,
+    card_template_html: cardTemplate,
+    home_template_html: homeTemplate,
+    home_grid_limit: 6,
+    related_limit: 4,
+    updated_at: new Date().toISOString()
+  });
+
+  return { template: saved, report, samplePostUsed: postRel };
+}
+
+export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'): string {
+  const site = getWebsite(websiteId);
+  const tpl = getWebsiteTemplate(websiteId);
+  const isCustom = tpl.template_mode === 'custom_wp';
+  const postTpl = isCustom && tpl.post_template_html ? tpl.post_template_html : DEFAULT_POST_TEMPLATE;
+  const cardTpl = isCustom && tpl.card_template_html ? tpl.card_template_html : DEFAULT_CARD_TEMPLATE;
+  const homeTpl = isCustom && tpl.home_template_html ? tpl.home_template_html : DEFAULT_HOME_TEMPLATE;
+
+  const articles = listArticles(websiteId);
+  const indexItems = articles.length > 0 ? articles.map((a) => articleToIndexItem(a, site)) : createSampleIndexItems();
+  const baseTag =
+    tpl.static_folder_path && fs.existsSync(tpl.static_folder_path)
+      ? `<base href="/api/templates/${encodeURIComponent(websiteId)}/static/" />`
+      : '';
+
+  if (target === 'home') {
+    const cardsHtml = indexItems
+      .slice(0, tpl.home_grid_limit || 6)
+      .map((item) => renderCard(cardTpl, item))
+      .join('\n');
+    const html = homeTpl
+      .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site?.website_name || websiteId))
+      .replace(/\{\{NEWS_GRID_CARDS\}\}/g, cardsHtml);
+    return injectBaseTag(html, baseTag);
+  }
+
+  const firstArticle = articles[0];
+  const sampleItem = indexItems[0];
+  const relatedHtml = indexItems
+    .slice(1, 1 + (tpl.related_limit || 4))
+    .map((item) => renderCard(cardTpl, item))
+    .join('\n');
+
+  const bodyHtml = firstArticle
+    ? renderBlocksHtml(safeParse<Array<Record<string, unknown>>>(firstArticle.blocks_json, []))
+    : '<p>Đây là đoạn nội dung mẫu giúp bạn kiểm tra font chữ, khoảng cách dòng và bố cục bài viết thực tế trên template này.</p><h2>Tiêu đề phụ H2</h2><p>Toàn bộ Header, Footer, CSS Animation và Related Posts được giữ nguyên 100% từ website WordPress gốc của bạn.</p>';
+
+  const seoHead = `<title>${escapeHtml(sampleItem.seoTitle)}</title>\n<meta name="description" content="${escapeHtml(sampleItem.excerpt)}" />`;
+  const html = renderPostHtml(postTpl, {
+    seoHead,
+    title: sampleItem.title,
+    excerpt: sampleItem.excerpt,
+    category: sampleItem.category,
+    author: sampleItem.author,
+    date: sampleItem.date,
+    image: sampleItem.image,
+    contentHtml: bodyHtml,
+    relatedHtml,
+    siteName: site?.website_name || websiteId
+  });
+  return injectBaseTag(html, baseTag);
+}
+
+/**
+ * Builds full Static Site locally into `static_folder_path` from SQLite JSON articles:
+ * - Writes `posts-index.json`
+ * - Renders every approved/published article at exact `route_pattern` (preserving WP slugs!) + Related Posts
+ * - Updates homepage `index.html` Grid Loop Cards (preserving all other homepage sections)
+ * - Writes `sitemap.xml` & `robots.txt`
+ */
+export function buildLocalStaticSite(websiteId: string) {
+  const site = getWebsite(websiteId);
+  if (!site) throw new Error(`Không tìm thấy website "${websiteId}"`);
+  const tpl = getWebsiteTemplate(websiteId);
+  const outDir = tpl.static_folder_path.trim();
+  if (!outDir) {
+    throw new Error('Chưa nhập "Thư mục Static Local" cho website này trong Template Studio.');
+  }
+  if (!fs.existsSync(outDir)) {
+    fs.mkdirSync(outDir, { recursive: true });
+  }
+
+  const isCustom = tpl.template_mode === 'custom_wp';
+  const postTpl = isCustom && tpl.post_template_html ? tpl.post_template_html : DEFAULT_POST_TEMPLATE;
+  const cardTpl = isCustom && tpl.card_template_html ? tpl.card_template_html : DEFAULT_CARD_TEMPLATE;
+  const homeTpl = isCustom && tpl.home_template_html ? tpl.home_template_html : DEFAULT_HOME_TEMPLATE;
+
+  const articles = listArticles(websiteId)
+    .filter((a) => a.editorial_status === 'approved' || a.editorial_status === 'published')
+    .sort((a, b) => (b.publication_date || b.date_added).localeCompare(a.publication_date || a.date_added));
+
+  const indexItems = articles.map((a) => articleToIndexItem(a, site));
+  const writtenFiles: string[] = [];
+
+  // 1. Write posts-index.json
+  fs.writeFileSync(path.join(outDir, 'posts-index.json'), JSON.stringify(indexItems, null, 2), 'utf8');
+  writtenFiles.push('posts-index.json');
+
+  // 2. Render each article at exact route_pattern + Related Posts
+  for (let i = 0; i < articles.length; i++) {
+    const art = articles[i];
+    const item = indexItems[i];
+    const universal = buildUniversalJson(art, site);
+
+    // Pick related posts (prefer same category, exclude self)
+    const sameCat = indexItems.filter((x) => x.slug !== item.slug && x.category === item.category);
+    const others = indexItems.filter((x) => x.slug !== item.slug && x.category !== item.category);
+    const relatedList = [...sameCat, ...others].slice(0, tpl.related_limit || 4);
+    const relatedHtml = relatedList.map((r) => renderCard(cardTpl, r)).join('\n');
+
+    const bodyHtml = renderBlocksHtml(universal.content.content);
+    const seoHead = buildSeoHeadForLocalBuild(universal, site, item.url);
+    const html = renderPostHtml(postTpl, {
+      seoHead,
+      title: item.title,
+      excerpt: item.excerpt,
+      category: item.category,
+      author: item.author,
+      date: item.date,
+      image: item.image,
+      contentHtml: bodyHtml,
+      relatedHtml,
+      siteName: site.website_name || websiteId
+    });
+
+    const relDir = item.relPath.replace(/^\/+|\/+$/g, '');
+    const fullDir = path.join(outDir, relDir);
+    fs.mkdirSync(fullDir, { recursive: true });
+    fs.writeFileSync(path.join(fullDir, 'index.html'), html, 'utf8');
+    writtenFiles.push(`${relDir}/index.html`);
+  }
+
+  // 3. Render Homepage index.html with latest Grid Loop Cards
+  const homeCardsHtml = indexItems
+    .slice(0, tpl.home_grid_limit || 6)
+    .map((item) => renderCard(cardTpl, item))
+    .join('\n');
+  const homeHtml = homeTpl
+    .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site.website_name || websiteId))
+    .replace(/\{\{NEWS_GRID_CARDS\}\}/g, homeCardsHtml);
+  fs.writeFileSync(path.join(outDir, 'index.html'), homeHtml, 'utf8');
+  writtenFiles.push('index.html');
+
+  // 4. Write sitemap.xml & robots.txt
+  const domain = (site.domain || '').replace(/\/+$/, '');
+  const sitemapItems = [
+    `  <url>\n    <loc>${escapeHtml(domain)}/</loc>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>`,
+    ...indexItems.map(
+      (it) =>
+        `  <url>\n    <loc>${escapeHtml(it.url)}</loc>\n    <lastmod>${escapeHtml(it.isoDate)}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`
+    )
+  ].join('\n');
+  const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemapItems}\n</urlset>\n`;
+  fs.writeFileSync(path.join(outDir, 'sitemap.xml'), sitemapXml, 'utf8');
+  writtenFiles.push('sitemap.xml');
+
+  const robotsTxt = `User-agent: *\nAllow: /\n\nSitemap: ${domain}/sitemap.xml\n`;
+  fs.writeFileSync(path.join(outDir, 'robots.txt'), robotsTxt, 'utf8');
+  writtenFiles.push('robots.txt');
+
+  return { outDir, articleCount: articles.length, writtenFiles };
+}
+
+// ---------------- EXTRACTION & RENDERING HELPERS ----------------
+
+interface IndexItem {
+  slug: string;
+  relPath: string;
+  url: string;
+  title: string;
+  seoTitle: string;
+  excerpt: string;
+  category: string;
+  author: string;
+  date: string;
+  isoDate: string;
+  image: string;
+  imageAlt: string;
+}
+
+function articleToIndexItem(a: ArticleRecord, site?: WebsiteRecord): IndexItem {
+  const slug = slugify(a.slug || a.title || a.article_id);
+  const catSlug = slugify(a.category || 'tin-tuc') || 'tin-tuc';
+  const pattern = site?.route_pattern || '/news/{slug}';
+  const relPath = `/${pattern.replace('{slug}', slug).replace('{category}', catSlug).replace(/^\/+|\/+$/g, '')}/`;
+  const domain = (site?.domain || '').replace(/\/+$/, '');
+  const iso = a.publication_date || a.date_added || new Date().toISOString();
+  return {
+    slug,
+    relPath,
+    url: domain ? `${domain}${relPath}` : relPath,
+    title: a.title || a.article_id,
+    seoTitle: a.seo_title || a.title || a.article_id,
+    excerpt: a.excerpt || a.meta_description || '',
+    category: a.category || 'Tin tức',
+    author: a.author || 'Ban Biên Tập',
+    date: iso.slice(0, 10),
+    isoDate: iso,
+    image: a.featured_image_path || a.original_image_url || 'https://placehold.co/800x450?text=PostCMS',
+    imageAlt: a.image_alt || a.title || ''
+  };
+}
+
+function createSampleIndexItems(): IndexItem[] {
+  return [1, 2, 3, 4].map((n) => ({
+    slug: `bai-viet-mau-${n}`,
+    relPath: `/bai-viet-mau-${n}/`,
+    url: `/bai-viet-mau-${n}/`,
+    title: `Tiêu đề bài viết mẫu số ${n} — Kiểm tra hiển thị Template`,
+    seoTitle: `SEO Title mẫu số ${n}`,
+    excerpt: 'Đoạn tóm tắt ngắn mô phỏng nội dung bài viết hiển thị trong thẻ Card Grid trang chủ và mục Bài viết liên quan.',
+    category: 'Tin tức',
+    author: 'Ban Biên Tập',
+    date: '2026-12-10',
+    isoDate: '2026-12-10T10:00:00.000Z',
+    image: `https://placehold.co/800x450/e2e8f0/1e293b?text=Sample+Post+${n}`,
+    imageAlt: `Ảnh mẫu ${n}`
+  }));
+}
+
+function renderCard(cardTpl: string, item: IndexItem): string {
+  return cardTpl
+    .replace(/\{\{CARD_URL\}\}/g, escapeHtml(item.relPath))
+    .replace(/\{\{CARD_IMAGE\}\}/g, escapeHtml(item.image))
+    .replace(/\{\{CARD_ALT\}\}/g, escapeHtml(item.imageAlt || item.title))
+    .replace(/\{\{CARD_TITLE\}\}/g, escapeHtml(item.title))
+    .replace(/\{\{CARD_EXCERPT\}\}/g, escapeHtml(item.excerpt))
+    .replace(/\{\{CARD_DATE\}\}/g, escapeHtml(item.date))
+    .replace(/\{\{CARD_CATEGORY\}\}/g, escapeHtml(item.category));
+}
+
+function renderPostHtml(
+  postTpl: string,
+  data: {
+    seoHead: string;
+    title: string;
+    excerpt: string;
+    category: string;
+    author: string;
+    date: string;
+    image: string;
+    contentHtml: string;
+    relatedHtml: string;
+    siteName: string;
+  }
+): string {
+  return postTpl
+    .replace(/\{\{SEO_HEAD\}\}/g, data.seoHead)
+    .replace(/\{\{POST_TITLE\}\}/g, escapeHtml(data.title))
+    .replace(/\{\{POST_EXCERPT\}\}/g, escapeHtml(data.excerpt))
+    .replace(/\{\{POST_CATEGORY\}\}/g, escapeHtml(data.category))
+    .replace(/\{\{POST_AUTHOR\}\}/g, escapeHtml(data.author))
+    .replace(/\{\{POST_DATE\}\}/g, escapeHtml(data.date))
+    .replace(/\{\{POST_IMAGE\}\}/g, escapeHtml(data.image))
+    .replace(/\{\{POST_CONTENT\}\}/g, data.contentHtml)
+    .replace(/\{\{RELATED_POSTS\}\}/g, data.relatedHtml)
+    .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(data.siteName));
+}
+
+function renderBlocksHtml(blocks: Array<Record<string, unknown>>): string {
+  return blocks
+    .map((b) => {
+      const type = String(b.type || 'paragraph');
+      if (type === 'heading') {
+        const lvl = Math.min(6, Math.max(2, Number(b.level) || 2));
+        return `<h${lvl}>${escapeHtml(String(b.text || ''))}</h${lvl}>`;
+      }
+      if (type === 'image') {
+        const cap = b.caption ? `<figcaption>${escapeHtml(String(b.caption))}</figcaption>` : '';
+        return `<figure><img src="${escapeHtml(String(b.src || ''))}" alt="${escapeHtml(String(b.alt || ''))}" loading="lazy" />${cap}</figure>`;
+      }
+      if (type === 'list' && Array.isArray(b.items)) {
+        const tag = b.style === 'ordered' ? 'ol' : 'ul';
+        return `<${tag}>${b.items.map((x) => `<li>${escapeHtml(String(x))}</li>`).join('')}</${tag}>`;
+      }
+      if (type === 'quote') {
+        return `<blockquote><p>${escapeHtml(String(b.text || ''))}</p></blockquote>`;
+      }
+      if (type === 'separator') return '<hr />';
+      return `<p>${escapeHtml(String(b.text || ''))}</p>`;
+    })
+    .join('\n');
+}
+
+function buildSeoHeadForLocalBuild(universal: ReturnType<typeof buildUniversalJson>, site: WebsiteRecord, url: string): string {
+  const title = universal.seo.title || universal.content.title;
+  const desc = universal.seo.description || universal.content.excerpt;
+  const canonical = universal.seo.canonical || url;
+  const ogImg = String(universal.seo.openGraph.image || universal.media.featuredImage.src || '');
+  const ld = {
+    '@context': 'https://schema.org',
+    '@type': universal.seo.schema.articleType || 'NewsArticle',
+    headline: universal.content.title,
+    description: desc,
+    image: ogImg ? [ogImg] : undefined,
+    datePublished: universal.publication.publishedAt || universal.createdAt,
+    dateModified: universal.publication.modifiedAt || universal.updatedAt,
+    author: { '@type': 'Person', name: universal.content.author.name },
+    publisher: { '@type': 'Organization', name: site.website_name || site.website_id },
+    mainEntityOfPage: { '@type': 'WebPage', '@id': canonical }
+  };
+  return [
+    `<title>${escapeHtml(title)}</title>`,
+    `<meta name="description" content="${escapeHtml(desc)}" />`,
+    `<link rel="canonical" href="${escapeHtml(canonical)}" />`,
+    `<meta property="og:type" content="article" />`,
+    `<meta property="og:title" content="${escapeHtml(title)}" />`,
+    `<meta property="og:description" content="${escapeHtml(desc)}" />`,
+    ogImg ? `<meta property="og:image" content="${escapeHtml(ogImg)}" />` : '',
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>`
+  ]
+    .filter(Boolean)
+    .join('\n  ');
+}
+
+function extractPostTemplateFromHtml(rawHtml: string) {
+  let html = rawHtml;
+  const notes: string[] = [];
+
+  // 1. Replace SEO tags in <head> with {{SEO_HEAD}}
+  html = html
+    .replace(/<title[^>]*>[\s\S]*?<\/title>/i, '{{SEO_HEAD}}')
+    .replace(/<meta[^>]+name=["']description["'][^>]*>/gi, '')
+    .replace(/<link[^>]+rel=["']canonical["'][^>]*>/gi, '')
+    .replace(/<meta[^>]+property=["']og:[^"']+["'][^>]*>/gi, '')
+    .replace(/<meta[^>]+name=["']twitter:[^"']+["'][^>]*>/gi, '')
+    .replace(/<script[^>]+type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, '');
+  if (!html.includes('{{SEO_HEAD}}')) {
+    html = html.replace(/<\/head>/i, '  {{SEO_HEAD}}\n</head>');
+  }
+
+  // 2. Replace main <h1> inner text with {{POST_TITLE}}
+  if (/<h1\b[^>]*>[\s\S]*?<\/h1>/i.test(html)) {
+    html = html.replace(/(<h1\b[^>]*>)[\s\S]*?(<\/h1>)/i, '$1{{POST_TITLE}}$2');
+    notes.push('H1 → {{POST_TITLE}}');
+  }
+
+  // 3. Detect multi-builder post content container & replace inner HTML with {{POST_CONTENT}}
+  const contentSelectors = [
+    /<div[^>]+class=["'][^"']*elementor-widget-theme-post-content[^"']*["'][^>]*>/i,
+    /<div[^>]+class=["'][^"']*(?:et_pb_post_content|brxe-post-content|entry-content|post-content|article-content|article-body|single-post-content)[^"']*["'][^>]*>/i
+  ];
+  let replacedContent = false;
+  for (const re of contentSelectors) {
+    const span = findBalancedSpan(html, re);
+    if (span) {
+      const openEnd = html.indexOf('>', span.start) + 1;
+      const closeStart = html.lastIndexOf('</', span.end);
+      if (openEnd > span.start && closeStart > openEnd) {
+        html = `${html.slice(0, openEnd)}\n{{POST_CONTENT}}\n${html.slice(closeStart)}`;
+        replacedContent = true;
+        notes.push('Content → {{POST_CONTENT}}');
+        break;
+      }
+    }
+  }
+  if (!replacedContent) {
+    notes.push('Chưa nhận diện tự động vùng Content (hãy đặt {{POST_CONTENT}} thủ công)');
+  }
+
+  // 4. Detect Related Posts grid inside post page
+  const relGrid = extractGridFromHtml(html, '{{RELATED_POSTS}}');
+  if (relGrid.cardHtml) {
+    html = relGrid.templateHtml;
+    notes.push(`Related Posts (${relGrid.cardCount} cards) → {{RELATED_POSTS}}`);
+  }
+
+  return { templateHtml: html, relatedCardHtml: relGrid.cardHtml, summary: notes.join(' · ') };
+}
+
+function extractGridFromHtml(rawHtml: string, placeholder: string): { templateHtml: string; cardHtml: string; cardCount: number } {
+  // Match repeated <article ...>...</article> cards (Elementor Posts, Flatsome, Astra, Kadence, GeneratePress, WP Query Loop)
+  const articleRe = /<article\b[^>]*>[\s\S]*?<\/article>/gi;
+  const matches: Array<{ start: number; end: number; html: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = articleRe.exec(rawHtml)) !== null) {
+    // Only consider card-like articles (contain an <a> and an <img> or heading, and aren't huge full-page wrappers)
+    if (m[0].length < 8000 && /<a\b/i.test(m[0]) && (/<img\b/i.test(m[0]) || /<h[2-5]\b/i.test(m[0]))) {
+      matches.push({ start: m.index, end: m.index + m[0].length, html: m[0] });
+    }
+  }
+
+  if (matches.length >= 2) {
+    // Group consecutive adjacent cards (gap < 250 chars of whitespace/wrapper tags)
+    let bestGroup: typeof matches = [];
+    let current: typeof matches = [matches[0]];
+    for (let i = 1; i < matches.length; i++) {
+      const gap = matches[i].start - matches[i - 1].end;
+      if (gap < 300) {
+        current.push(matches[i]);
+      } else {
+        if (current.length > bestGroup.length) bestGroup = current;
+        current = [matches[i]];
+      }
+    }
+    if (current.length > bestGroup.length) bestGroup = current;
+
+    if (bestGroup.length >= 2) {
+      const first = bestGroup[0];
+      const last = bestGroup[bestGroup.length - 1];
+      const cardTpl = templatizeSingleCard(first.html);
+      const updated = `${rawHtml.slice(0, first.start)}\n${placeholder}\n${rawHtml.slice(last.end)}`;
+      return { templateHtml: updated, cardHtml: cardTpl, cardCount: bestGroup.length };
+    }
+  }
+
+  return { templateHtml: rawHtml, cardHtml: '', cardCount: 0 };
+}
+
+function templatizeSingleCard(cardHtml: string): string {
+  let c = cardHtml;
+  c = c.replace(/(<a\b[^>]*\bhref=["'])([^"']+)(["'])/gi, '$1{{CARD_URL}}$3');
+  c = c.replace(/(<img\b[^>]*\bsrc=["'])([^"']+)(["'])/i, '$1{{CARD_IMAGE}}$3');
+  c = c.replace(/\bsrcset=["'][^"']*["']/gi, '');
+  c = c.replace(/(<img\b[^>]*\balt=["'])([^"']*)(["'])/i, '$1{{CARD_ALT}}$3');
+  c = c.replace(/(<h[2-5]\b[^>]*>(?:\s*<a\b[^>]*>)?)([\s\S]*?)((?:<\/a>\s*)?<\/h[2-5]>)/i, '$1{{CARD_TITLE}}$3');
+  c = c.replace(/(<p\b[^>]*>)([\s\S]*?)(<\/p>)/i, '$1{{CARD_EXCERPT}}$3');
+  c = c.replace(/(<time\b[^>]*>)([\s\S]*?)(<\/time>)/i, '$1{{CARD_DATE}}$3');
+  return c;
+}
+
+function findBalancedSpan(html: string, startRegex: RegExp): { start: number; end: number } | null {
+  const m = startRegex.exec(html);
+  if (!m) return null;
+  const tagM = m[0].match(/^<([a-z0-9]+)/i);
+  if (!tagM) return null;
+  const tag = tagM[1].toLowerCase();
+  const re = new RegExp(`<\\/?${tag}\\b[^>]*>`, 'gi');
+  re.lastIndex = m.index;
+  let depth = 0;
+  let hit: RegExpExecArray | null;
+  while ((hit = re.exec(html)) !== null) {
+    if (hit[0].startsWith('</')) {
+      depth--;
+      if (depth <= 0) return { start: m.index, end: re.lastIndex };
+    } else if (!hit[0].endsWith('/>')) {
+      depth++;
+    }
+  }
+  return null;
+}
+
+function findFirstSamplePostHtml(rootDir: string): string {
+  const skip = new Set(['assets', 'partials', 'media', 'wp-content', 'wp-includes', 'category', 'tag', 'author', 'page', 'news', 'tin-tuc']);
+  const entries = fs.readdirSync(rootDir, { withFileTypes: true });
+  for (const e of entries) {
+    if (!e.isDirectory() || skip.has(e.name.toLowerCase())) continue;
+    const candidate = path.join(rootDir, e.name, 'index.html');
+    if (fs.existsSync(candidate)) return `${e.name}/index.html`;
+  }
+  // Also check 1 level deeper inside /news/ or /tin-tuc/
+  for (const sub of ['tin-tuc', 'news']) {
+    const subDir = path.join(rootDir, sub);
+    if (!fs.existsSync(subDir)) continue;
+    for (const e of fs.readdirSync(subDir, { withFileTypes: true })) {
+      if (e.isDirectory() && fs.existsSync(path.join(subDir, e.name, 'index.html'))) {
+        return `${sub}/${e.name}/index.html`;
+      }
+    }
+  }
+  return '';
+}
+
+function injectBaseTag(html: string, baseTag: string): string {
+  if (!baseTag) return html;
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/(<head\b[^>]*>)/i, `$1\n  ${baseTag}`);
+  }
+  return `${baseTag}\n${html}`;
+}
+
+function escapeHtml(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function safeParse<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}

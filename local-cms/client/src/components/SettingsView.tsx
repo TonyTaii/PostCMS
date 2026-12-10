@@ -9,7 +9,6 @@ export function SettingsView() {
     aiApiKey: '',
     publisherHmacSecret: '',
     githubToken: '',
-    bunnyStorageKey: '',
     bunnyAccountKey: ''
   });
   const [models, setModels] = useState<string[]>([]);
@@ -44,7 +43,7 @@ export function SettingsView() {
         ...secrets
       });
       setSettings(res.settings);
-      setSecrets({ aiApiKey: '', publisherHmacSecret: '', githubToken: '', bunnyStorageKey: '', bunnyAccountKey: '' });
+      setSecrets({ aiApiKey: '', publisherHmacSecret: '', githubToken: '', bunnyAccountKey: '' });
       setStatus('Đã lưu cấu hình an toàn vào SQLite cục bộ!');
     } catch (err) {
       setStatus(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);

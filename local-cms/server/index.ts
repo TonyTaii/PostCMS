@@ -35,6 +35,14 @@ import {
   retryFailedJobs,
   syncWebsiteConfigToWorker
 } from './services/publisher.js';
+import {
+  buildLocalStaticSite,
+  extractTemplatesFromStaticFolder,
+  getWebsiteTemplate,
+  renderTemplatePreview,
+  saveWebsiteTemplate,
+  type WebsiteTemplateRecord
+} from './services/templates.js';
 import { buildUniversalJson, validateArticle } from './services/universal.js';
 import type { ArticleRecord, WebsiteRecord } from './types.js';
 
@@ -270,6 +278,72 @@ app.post('/api/migration/execute', async (c) => {
   const body = (await c.req.json()) as ExecuteMigrationRequest;
   const result = await executeMigration(body);
   return c.json({ ok: true, result });
+});
+
+// --- TEMPLATE STUDIO & LOCAL STATIC BUILDER ---
+app.get('/api/templates/:websiteId', (c) => {
+  const template = getWebsiteTemplate(c.req.param('websiteId'));
+  return c.json({ ok: true, template });
+});
+
+app.put('/api/templates/:websiteId', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as Partial<WebsiteTemplateRecord>;
+  const current = getWebsiteTemplate(websiteId);
+  const saved = saveWebsiteTemplate({ ...current, ...body, website_id: websiteId });
+  return c.json({ ok: true, template: saved });
+});
+
+app.post('/api/templates/:websiteId/extract', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as { staticFolderPath: string; samplePostRelPath?: string };
+  const res = extractTemplatesFromStaticFolder(websiteId, body.staticFolderPath, body.samplePostRelPath);
+  return c.json({ ok: true, ...res });
+});
+
+app.get('/api/templates/:websiteId/preview/:target', (c) => {
+  const websiteId = c.req.param('websiteId');
+  const target = c.req.param('target') === 'home' ? 'home' : 'post';
+  const html = renderTemplatePreview(websiteId, target);
+  return c.html(html);
+});
+
+// Serves local static assets (CSS, JS, images, fonts) so Live Preview renders 100% real WP styling!
+app.get('/api/templates/:websiteId/static/*', (c) => {
+  const websiteId = c.req.param('websiteId');
+  const tpl = getWebsiteTemplate(websiteId);
+  if (!tpl.static_folder_path || !fs.existsSync(tpl.static_folder_path)) {
+    return c.text('Static folder not configured', 404);
+  }
+  const prefix = `/api/templates/${encodeURIComponent(websiteId)}/static/`;
+  const rawRel = decodeURIComponent(c.req.path.slice(prefix.length));
+  const resolvedRoot = path.resolve(tpl.static_folder_path);
+  const fullPath = path.resolve(resolvedRoot, rawRel);
+  if (!fullPath.startsWith(resolvedRoot) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+    return c.text('Not found', 404);
+  }
+  const ext = path.extname(fullPath).toLowerCase();
+  const mimeMap: Record<string, string> = {
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.svg': 'image/svg+xml',
+    '.woff2': 'font/woff2',
+    '.woff': 'font/woff',
+    '.ttf': 'font/ttf',
+    '.json': 'application/json'
+  };
+  const buf = fs.readFileSync(fullPath);
+  return new Response(buf, { headers: { 'Content-Type': mimeMap[ext] || 'application/octet-stream' } });
+});
+
+app.post('/api/templates/:websiteId/build-local', (c) => {
+  const res = buildLocalStaticSite(c.req.param('websiteId'));
+  return c.json({ ok: true, build: res });
 });
 
 // Serve production Vite build when running `npm start`

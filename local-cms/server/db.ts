@@ -158,6 +158,18 @@ CREATE TABLE IF NOT EXISTS publish_logs (
   action TEXT NOT NULL DEFAULT 'publish',
   article_url TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS website_templates (
+  website_id TEXT PRIMARY KEY,
+  template_mode TEXT NOT NULL DEFAULT 'NEWS01',
+  static_folder_path TEXT NOT NULL DEFAULT '',
+  post_template_html TEXT NOT NULL DEFAULT '',
+  card_template_html TEXT NOT NULL DEFAULT '',
+  home_template_html TEXT NOT NULL DEFAULT '',
+  home_grid_limit INTEGER NOT NULL DEFAULT 6,
+  related_limit INTEGER NOT NULL DEFAULT 4,
+  updated_at TEXT NOT NULL DEFAULT ''
+);
 `);
 
 // Safe schema upgrade for existing local cms.db

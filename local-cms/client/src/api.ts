@@ -11,6 +11,7 @@ import type {
   ScanMigrationRequest,
   ScannedMigrationItem
 } from '../../server/services/migration.js';
+import type { WebsiteTemplateRecord } from '../../server/services/templates.js';
 
 export interface WebsiteWithStats extends WebsiteRecord {
   stats: { total: number; published: number; approved: number; errors: number };
@@ -129,5 +130,23 @@ export const api = {
     }>('/api/migration/execute', {
       method: 'POST',
       body: JSON.stringify(payload)
-    })
+    }),
+
+  getTemplate: (websiteId: string) =>
+    req<{ template: WebsiteTemplateRecord }>(`/api/templates/${encodeURIComponent(websiteId)}`),
+  saveTemplate: (websiteId: string, payload: Partial<WebsiteTemplateRecord>) =>
+    req<{ template: WebsiteTemplateRecord }>(`/api/templates/${encodeURIComponent(websiteId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+  extractTemplate: (websiteId: string, staticFolderPath: string, samplePostRelPath?: string) =>
+    req<{ template: WebsiteTemplateRecord; report: string[]; samplePostUsed: string }>(
+      `/api/templates/${encodeURIComponent(websiteId)}/extract`,
+      { method: 'POST', body: JSON.stringify({ staticFolderPath, samplePostRelPath }) }
+    ),
+  buildLocalStatic: (websiteId: string) =>
+    req<{ build: { outDir: string; articleCount: number; writtenFiles: string[] } }>(
+      `/api/templates/${encodeURIComponent(websiteId)}/build-local`,
+      { method: 'POST' }
+    )
 };
