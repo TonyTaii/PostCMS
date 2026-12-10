@@ -36,13 +36,16 @@ import {
   syncWebsiteConfigToWorker
 } from './services/publisher.js';
 import {
+  applyPresetWithStaticShell,
   autoFillMissingTemplateSlots,
   buildLocalStaticSite,
   extractTemplatesFromStaticFolder,
   extractTemplatesWithAi,
   getWebsiteTemplate,
+  LAYOUT_PRESETS,
   renderTemplatePreview,
   saveWebsiteTemplate,
+  type LayoutPresetId,
   type WebsiteTemplateRecord
 } from './services/templates.js';
 import { buildUniversalJson, validateArticle } from './services/universal.js';
@@ -352,6 +355,22 @@ app.post('/api/templates/:websiteId/build-local', (c) => {
 
 app.post('/api/templates/:websiteId/auto-fix', (c) => {
   const res = autoFillMissingTemplateSlots(c.req.param('websiteId'));
+  return c.json({ ok: true, ...res });
+});
+
+app.get('/api/template-presets', (c) => {
+  const list = Object.entries(LAYOUT_PRESETS).map(([id, p]) => ({
+    id,
+    name: p.name,
+    description: p.description
+  }));
+  return c.json({ ok: true, presets: list });
+});
+
+app.post('/api/templates/:websiteId/apply-preset', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as { presetId: LayoutPresetId; scope: 'both' | 'post_only' | 'grid_only' };
+  const res = applyPresetWithStaticShell(websiteId, body.presetId, body.scope || 'both');
   return c.json({ ok: true, ...res });
 });
 

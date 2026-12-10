@@ -373,6 +373,262 @@ export function autoFillMissingTemplateSlots(websiteId: string) {
   };
 }
 
+export type LayoutPresetId = 'modern_magazine' | 'real_estate_luxury' | 'editorial_classic' | 'compact_news';
+
+export const LAYOUT_PRESETS: Record<
+  LayoutPresetId,
+  { name: string; description: string; cardHtml: string; postMainHtml: string; gridWrapperHtml: string }
+> = {
+  modern_magazine: {
+    name: 'Modern Magazine (Tạp chí hiện đại — 3 cột)',
+    description: 'Card bo tròn đổ bóng nhẹ, ảnh 16:9, bài viết 860px sắc nét — tự thừa hưởng font & màu chủ đạo của web.',
+    cardHtml: `<article class="pcms-card-mag" style="border:1px solid rgba(0,0,0,.08);border-radius:14px;overflow:hidden;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.04);transition:transform .2s;">
+  <a href="{{CARD_URL}}" style="display:block;text-decoration:none;color:inherit;">
+    <div style="aspect-ratio:16/9;overflow:hidden;background:#f1f5f9;">
+      <img src="{{CARD_IMAGE}}" alt="{{CARD_ALT}}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;" />
+    </div>
+    <div style="padding:16px 18px;">
+      <span style="display:inline-block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--e-global-color-primary,var(--wp--preset--color--primary,#2563eb));">{{CARD_CATEGORY}}</span>
+      <h3 style="margin:8px 0 8px;font-size:17px;line-height:1.4;font-weight:700;color:inherit;">{{CARD_TITLE}}</h3>
+      <p style="margin:0 0 10px;font-size:13.5px;opacity:.78;line-height:1.55;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;">{{CARD_EXCERPT}}</p>
+      <time style="font-size:12px;opacity:.55;">{{CARD_DATE}}</time>
+    </div>
+  </a>
+</article>`,
+    postMainHtml: `<main class="pcms-post-shell" style="max-width:880px;margin:40px auto;padding:0 20px;">
+  <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--e-global-color-primary,var(--wp--preset--color--primary,#2563eb));">{{POST_CATEGORY}}</div>
+  <h1 style="margin:10px 0 14px;font-size:clamp(26px,3.5vw,38px);line-height:1.25;font-weight:800;">{{POST_TITLE}}</h1>
+  <div style="font-size:13px;opacity:.65;margin-bottom:20px;">Tác giả: <strong>{{POST_AUTHOR}}</strong> &middot; <time>{{POST_DATE}}</time></div>
+  <p style="font-size:17px;line-height:1.65;opacity:.85;margin-bottom:24px;">{{POST_EXCERPT}}</p>
+  <figure style="margin:0 0 28px;"><img src="{{POST_IMAGE}}" alt="{{POST_TITLE}}" style="width:100%;border-radius:14px;display:block;" /></figure>
+  <article class="pcms-article-body" style="font-size:16.5px;line-height:1.8;">{{POST_CONTENT}}</article>
+  <section style="margin-top:56px;padding-top:28px;border-top:1px solid rgba(0,0,0,.1);">
+    <h2 style="font-size:22px;font-weight:800;margin:0 0 20px;">Bài viết liên quan</h2>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:22px;">{{RELATED_POSTS}}</div>
+  </section>
+</main>`,
+    gridWrapperHtml: `<section class="pcms-grid-section" style="max-width:1200px;margin:48px auto;padding:0 20px;">
+  <h2 style="font-size:28px;font-weight:800;margin:0 0 24px;">Tin tức mới nhất</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:24px;">{{NEWS_GRID_CARDS}}</div>
+</section>`
+  },
+  real_estate_luxury: {
+    name: 'Real Estate Luxury (Bất động sản sang trọng — 3 cột)',
+    description: 'Phong cách dự án BĐS cao cấp: khung viền mảnh, ảnh lớn sắc nét, badge màu chủ đạo, bố cục bài rộng rãi.',
+    cardHtml: `<article class="pcms-card-lux" style="background:#fff;border:1px solid rgba(0,0,0,.09);border-radius:8px;overflow:hidden;">
+  <a href="{{CARD_URL}}" style="display:block;text-decoration:none;color:inherit;">
+    <div style="position:relative;aspect-ratio:16/10;overflow:hidden;background:#0f172a;">
+      <img src="{{CARD_IMAGE}}" alt="{{CARD_ALT}}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;" />
+      <span style="position:absolute;top:12px;left:12px;background:var(--e-global-color-primary,var(--wp--preset--color--primary,#1e3a8a));color:#fff;font-size:10px;font-weight:700;padding:4px 10px;border-radius:4px;text-transform:uppercase;">{{CARD_CATEGORY}}</span>
+    </div>
+    <div style="padding:18px 20px;">
+      <time style="font-size:11.5px;opacity:.55;letter-spacing:.04em;">{{CARD_DATE}}</time>
+      <h3 style="margin:6px 0 10px;font-size:17px;line-height:1.4;font-weight:700;">{{CARD_TITLE}}</h3>
+      <p style="margin:0;font-size:13.5px;opacity:.75;line-height:1.55;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">{{CARD_EXCERPT}}</p>
+    </div>
+  </a>
+</article>`,
+    postMainHtml: `<main class="pcms-post-lux" style="max-width:940px;margin:44px auto;padding:0 20px;">
+  <div style="text-align:center;margin-bottom:28px;">
+    <span style="display:inline-block;padding:4px 12px;border-radius:4px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;background:var(--e-global-color-primary,var(--wp--preset--color--primary,#1e3a8a));color:#fff;">{{POST_CATEGORY}}</span>
+    <h1 style="margin:14px 0 12px;font-size:clamp(26px,3.6vw,40px);line-height:1.25;font-weight:800;">{{POST_TITLE}}</h1>
+    <div style="font-size:13px;opacity:.65;">{{POST_AUTHOR}} &middot; <time>{{POST_DATE}}</time></div>
+  </div>
+  <figure style="margin:0 0 32px;"><img src="{{POST_IMAGE}}" alt="{{POST_TITLE}}" style="width:100%;border-radius:10px;display:block;" /></figure>
+  <article class="pcms-article-body" style="max-width:780px;margin:0 auto;font-size:16.5px;line-height:1.85;">{{POST_CONTENT}}</article>
+  <section style="margin-top:60px;padding-top:32px;border-top:1px solid rgba(0,0,0,.12);">
+    <h2 style="font-size:22px;font-weight:800;margin:0 0 22px;text-align:center;">Tin tức &amp; Dự án liên quan</h2>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:24px;">{{RELATED_POSTS}}</div>
+  </section>
+</main>`,
+    gridWrapperHtml: `<section class="pcms-grid-lux" style="max-width:1240px;margin:52px auto;padding:0 20px;">
+  <h2 style="font-size:28px;font-weight:800;margin:0 0 26px;text-align:center;">Tin tức &amp; Cập nhật tiến độ</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:26px;">{{NEWS_GRID_CARDS}}</div>
+</section>`
+  },
+  editorial_classic: {
+    name: 'Editorial Classic (Báo điện tử — Danh sách ngang)',
+    description: 'Card nằm ngang ảnh trái – chữ phải chuẩn báo điện tử, dễ đọc tiêu đề và tóm tắt dài.',
+    cardHtml: `<article class="pcms-card-list" style="border-bottom:1px solid rgba(0,0,0,.09);padding:16px 0;">
+  <a href="{{CARD_URL}}" style="display:grid;grid-template-columns:220px 1fr;gap:18px;align-items:start;text-decoration:none;color:inherit;">
+    <img src="{{CARD_IMAGE}}" alt="{{CARD_ALT}}" loading="lazy" style="width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:8px;display:block;" />
+    <div>
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--e-global-color-primary,var(--wp--preset--color--primary,#b91c1c));">{{CARD_CATEGORY}} · <time style="opacity:.6;font-weight:500;">{{CARD_DATE}}</time></div>
+      <h3 style="margin:6px 0 8px;font-size:18px;line-height:1.35;font-weight:700;">{{CARD_TITLE}}</h3>
+      <p style="margin:0;font-size:14px;opacity:.78;line-height:1.55;">{{CARD_EXCERPT}}</p>
+    </div>
+  </a>
+</article>`,
+    postMainHtml: `<main class="pcms-post-classic" style="max-width:820px;margin:36px auto;padding:0 20px;">
+  <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:var(--e-global-color-primary,var(--wp--preset--color--primary,#b91c1c));">{{POST_CATEGORY}}</div>
+  <h1 style="margin:8px 0 12px;font-size:clamp(26px,3.2vw,36px);line-height:1.25;font-weight:800;">{{POST_TITLE}}</h1>
+  <div style="font-size:13px;opacity:.65;padding-bottom:14px;border-bottom:1px solid rgba(0,0,0,.08);margin-bottom:20px;">{{POST_AUTHOR}} &middot; <time>{{POST_DATE}}</time></div>
+  <p style="font-size:17px;font-weight:600;line-height:1.6;margin-bottom:20px;">{{POST_EXCERPT}}</p>
+  <figure style="margin:0 0 24px;"><img src="{{POST_IMAGE}}" alt="{{POST_TITLE}}" style="width:100%;border-radius:6px;display:block;" /></figure>
+  <article class="pcms-article-body" style="font-size:16.5px;line-height:1.8;">{{POST_CONTENT}}</article>
+  <section style="margin-top:48px;padding-top:24px;border-top:2px solid rgba(0,0,0,.12);">
+    <h2 style="font-size:20px;font-weight:800;margin:0 0 12px;">Đọc tiếp</h2>
+    <div>{{RELATED_POSTS}}</div>
+  </section>
+</main>`,
+    gridWrapperHtml: `<section class="pcms-grid-classic" style="max-width:960px;margin:44px auto;padding:0 20px;">
+  <h2 style="font-size:24px;font-weight:800;margin:0 0 12px;padding-bottom:10px;border-bottom:2px solid var(--e-global-color-primary,#111);">Tin tức mới nhất</h2>
+  <div>{{NEWS_GRID_CARDS}}</div>
+</section>`
+  },
+  compact_news: {
+    name: 'Compact News (Điểm tin gọn nhẹ — 4 cột)',
+    description: 'Lưới 4 cột nhỏ gọn hiển thị được nhiều bài cùng lúc trên 1 màn hình.',
+    cardHtml: `<article class="pcms-card-compact" style="border:1px solid rgba(0,0,0,.08);border-radius:10px;overflow:hidden;background:#fff;">
+  <a href="{{CARD_URL}}" style="display:block;text-decoration:none;color:inherit;">
+    <img src="{{CARD_IMAGE}}" alt="{{CARD_ALT}}" loading="lazy" style="width:100%;aspect-ratio:16/10;object-fit:cover;display:block;" />
+    <div style="padding:12px;">
+      <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--e-global-color-primary,var(--wp--preset--color--primary,#0ea5e9));">{{CARD_CATEGORY}}</div>
+      <h3 style="margin:4px 0 6px;font-size:14.5px;line-height:1.35;font-weight:700;">{{CARD_TITLE}}</h3>
+      <time style="font-size:11px;opacity:.55;">{{CARD_DATE}}</time>
+    </div>
+  </a>
+</article>`,
+    postMainHtml: `<main class="pcms-post-compact" style="max-width:800px;margin:32px auto;padding:0 18px;">
+  <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--e-global-color-primary,var(--wp--preset--color--primary,#0ea5e9));">{{POST_CATEGORY}} · {{POST_DATE}}</div>
+  <h1 style="margin:8px 0 14px;font-size:clamp(24px,3vw,34px);line-height:1.25;font-weight:800;">{{POST_TITLE}}</h1>
+  <figure style="margin:0 0 22px;"><img src="{{POST_IMAGE}}" alt="{{POST_TITLE}}" style="width:100%;border-radius:10px;display:block;" /></figure>
+  <article class="pcms-article-body" style="font-size:16px;line-height:1.75;">{{POST_CONTENT}}</article>
+  <section style="margin-top:44px;padding-top:20px;border-top:1px solid rgba(0,0,0,.1);">
+    <h2 style="font-size:18px;font-weight:800;margin:0 0 16px;">Tin liên quan</h2>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px;">{{RELATED_POSTS}}</div>
+  </section>
+</main>`,
+    gridWrapperHtml: `<section class="pcms-grid-compact" style="max-width:1240px;margin:40px auto;padding:0 20px;">
+  <h2 style="font-size:22px;font-weight:800;margin:0 0 18px;">Điểm tin mới</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:18px;">{{NEWS_GRID_CARDS}}</div>
+</section>`
+  }
+};
+
+/**
+ * Applies a pre-built Post Layout &/or Grid Loop Card preset WHILE PRESERVING
+ * the website's own <head> (CSS, fonts, brand colors), <header>, <footer>, and scripts
+ * from its current Static Folder!
+ */
+export function applyPresetWithStaticShell(
+  websiteId: string,
+  presetId: LayoutPresetId,
+  scope: 'both' | 'post_only' | 'grid_only'
+) {
+  const preset = LAYOUT_PRESETS[presetId];
+  if (!preset) throw new Error(`Không tìm thấy preset: ${presetId}`);
+
+  const tpl = getWebsiteTemplate(websiteId);
+  const folder = (tpl.static_folder_path || '').trim();
+  const homePath = folder ? path.join(folder, 'index.html') : '';
+  const sourceShellHtml =
+    (homePath && fs.existsSync(homePath) ? fs.readFileSync(homePath, 'utf8') : '') ||
+    tpl.home_template_html ||
+    tpl.post_template_html ||
+    '';
+
+  const shell = extractSiteShell(sourceShellHtml);
+  let postHtml = tpl.post_template_html || DEFAULT_POST_TEMPLATE;
+  let cardHtml = tpl.card_template_html || DEFAULT_CARD_TEMPLATE;
+  let homeHtml = tpl.home_template_html || DEFAULT_HOME_TEMPLATE;
+  const notes: string[] = [];
+
+  if (scope === 'both' || scope === 'grid_only') {
+    cardHtml = preset.cardHtml;
+    notes.push(`Đã áp dụng mẫu Card "${preset.name}".`);
+    if (homeHtml.includes('{{NEWS_GRID_CARDS}}')) {
+      notes.push('Trang chủ đã có sẵn vị trí {{NEWS_GRID_CARDS}} — giữ nguyên khung trang chủ và dùng Card mới.');
+    } else if (sourceShellHtml) {
+      homeHtml = /<footer\b/i.test(sourceShellHtml)
+        ? sourceShellHtml.replace(/(<footer\b)/i, `\n${preset.gridWrapperHtml}\n$1`)
+        : sourceShellHtml.replace(/<\/body>/i, `\n${preset.gridWrapperHtml}\n</body>`);
+      notes.push('Đã chèn khối Grid Loop mới vào ngay trên Footer của Trang chủ gốc.');
+    } else {
+      homeHtml = `<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>{{SITE_NAME}}</title></head><body>${preset.gridWrapperHtml}</body></html>`;
+    }
+  }
+
+  if (scope === 'both' || scope === 'post_only') {
+    if (shell.hasShell) {
+      postHtml = `<!DOCTYPE html>
+<html lang="vi">
+${shell.headWithSeoSlot}
+${shell.bodyOpenTag}
+${shell.headerHtml}
+${preset.postMainHtml}
+${shell.footerHtml}
+${shell.trailingScripts}
+</body>
+</html>`;
+      notes.push('Đã ghép cấu trúc Bài viết từ Preset vào đúng <head> (CSS/màu sắc), <header> và <footer> gốc của thư mục Static!');
+    } else {
+      postHtml = `<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">{{SEO_HEAD}}</head><body>${preset.postMainHtml}</body></html>`;
+      notes.push('Chưa có thư mục Static để tách Header/Footer — dùng khung HTML chuẩn cho Preset.');
+    }
+  }
+
+  const saved = saveWebsiteTemplate({
+    ...tpl,
+    template_mode: 'custom_wp',
+    post_template_html: postHtml,
+    card_template_html: cardHtml,
+    home_template_html: homeHtml
+  });
+
+  return { template: saved, report: notes };
+}
+
+function extractSiteShell(html: string) {
+  if (!html || !/<head\b/i.test(html)) {
+    return { hasShell: false, headWithSeoSlot: '', bodyOpenTag: '<body>', headerHtml: '', footerHtml: '', trailingScripts: '' };
+  }
+  const headM = html.match(/<head\b[^>]*>[\s\S]*?<\/head>/i);
+  let headWithSeoSlot = headM ? headM[0] : '<head><meta charset="UTF-8">{{SEO_HEAD}}</head>';
+  headWithSeoSlot = headWithSeoSlot
+    .replace(/<title[^>]*>[\s\S]*?<\/title>/i, '{{SEO_HEAD}}')
+    .replace(/<meta[^>]+name=["']description["'][^>]*>/gi, '')
+    .replace(/<link[^>]+rel=["']canonical["'][^>]*>/gi, '')
+    .replace(/<meta[^>]+property=["']og:[^"']+["'][^>]*>/gi, '')
+    .replace(/<meta[^>]+name=["']twitter:[^"']+["'][^>]*>/gi, '')
+    .replace(/<script[^>]+type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, '');
+  if (!headWithSeoSlot.includes('{{SEO_HEAD}}')) {
+    headWithSeoSlot = headWithSeoSlot.replace(/<\/head>/i, '  {{SEO_HEAD}}\n</head>');
+  }
+
+  const bodyOpenM = html.match(/<body\b[^>]*>/i);
+  const bodyOpenTag = bodyOpenM ? bodyOpenM[0] : '<body>';
+
+  // Extract Elementor header or semantic <header>
+  const headerSpan =
+    findBalancedSpan(html, /<(?:div|header)\b[^>]*data-elementor-type=["']header["'][^>]*>/i) ||
+    findBalancedSpan(html, /<header\b[^>]*>/i);
+  const headerHtml = headerSpan ? html.slice(headerSpan.start, headerSpan.end) : '';
+
+  // Extract Elementor footer or semantic <footer>
+  const footerSpan =
+    findBalancedSpan(html, /<(?:div|footer)\b[^>]*data-elementor-type=["']footer["'][^>]*>/i) ||
+    findBalancedSpan(html, /<footer\b[^>]*>/i);
+  const footerHtml = footerSpan ? html.slice(footerSpan.start, footerSpan.end) : '';
+
+  // Keep scripts after footer so menus/animations keep working
+  let trailingScripts = '';
+  if (footerSpan) {
+    const afterFooter = html.slice(footerSpan.end).replace(/<\/body>[\s\S]*$/i, '');
+    const scripts = afterFooter.match(/<script\b[\s\S]*?<\/script>/gi) || [];
+    trailingScripts = scripts.join('\n');
+  }
+
+  return {
+    hasShell: Boolean(headM),
+    headWithSeoSlot,
+    bodyOpenTag,
+    headerHtml,
+    footerHtml,
+    trailingScripts
+  };
+}
+
 export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'): string {
   const site = getWebsite(websiteId);
   const tpl = getWebsiteTemplate(websiteId);

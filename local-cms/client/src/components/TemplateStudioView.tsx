@@ -41,6 +41,8 @@ export function TemplateStudioView({ websites }: Props) {
   const [websiteId, setWebsiteId] = useState(websites[0]?.website_id || '');
   const [tpl, setTpl] = useState<WebsiteTemplateRecord | null>(null);
   const [samplePostPath, setSamplePostPath] = useState('');
+  const [presetId, setPresetId] = useState('modern_magazine');
+  const [presetScope, setPresetScope] = useState<'both' | 'post_only' | 'grid_only'>('both');
   const [studioTab, setStudioTab] = useState<StudioTab>('preview');
   const [previewTarget, setPreviewTarget] = useState<'post' | 'home'>('post');
   const [sourceTab, setSourceTab] = useState<SourceFileTab>('post');
@@ -97,6 +99,24 @@ export function TemplateStudioView({ websites }: Props) {
       setMsg(`Tách Template thành công! Bài mẫu đã dùng: ${res.samplePostUsed || '(không có)'}.`);
     } catch (err) {
       setMsg(`Lỗi tách Template: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function handleApplyPreset() {
+    if (!tpl) return;
+    setBusy('Đang ghép Preset vào Header, Footer & màu sắc gốc của thư mục Static...');
+    setMsg('');
+    try {
+      await api.saveTemplate(websiteId, tpl);
+      const res = await api.applyTemplatePreset(websiteId, presetId, presetScope);
+      setTpl(res.template);
+      setExtractReport(res.report);
+      setPreviewNonce((n) => n + 1);
+      setMsg('Đã áp dụng Preset (giữ nguyên Header, Footer & CSS màu sắc gốc của website)!');
+    } catch (err) {
+      setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusy('');
     }
@@ -285,6 +305,45 @@ export function TemplateStudioView({ websites }: Props) {
             />
           </div>
           <p className="col-span-2 text-[10px] text-slate-400">Số lượng Card bơm vào Grid Trang chủ &amp; Related Posts.</p>
+        </div>
+
+        {/* Preset Layout Picker (Keeps Website's Original Header, Footer & Brand Colors from Static Folder) */}
+        <div className="flex flex-wrap items-end gap-3 border-t border-slate-100 pt-4 lg:col-span-12">
+          <div className="min-w-[260px] flex-1">
+            <label className="text-xs font-bold text-slate-700">
+              4. Chọn Preset cấu trúc có sẵn (Giữ nguyên Header, Footer &amp; màu sắc từ thư mục Static)
+            </label>
+            <select
+              value={presetId}
+              onChange={(e) => setPresetId(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold"
+            >
+              <option value="modern_magazine">Modern Magazine — Tạp chí hiện đại (Grid 3 cột bo tròn + Bài viết 880px)</option>
+              <option value="real_estate_luxury">Real Estate Luxury — Bất động sản sang trọng (Badge màu chủ đạo + Ảnh lớn)</option>
+              <option value="editorial_classic">Editorial Classic — Báo điện tử (Danh sách ngang ảnh trái – chữ phải)</option>
+              <option value="compact_news">Compact News — Điểm tin gọn nhẹ (Grid 4 cột nhỏ gọn)</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-xs font-bold text-slate-700">Phạm vi áp dụng</label>
+            <select
+              value={presetScope}
+              onChange={(e) => setPresetScope(e.target.value as 'both' | 'post_only' | 'grid_only')}
+              className="mt-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold"
+            >
+              <option value="both">Cả Bài viết + Grid Loop Card</option>
+              <option value="post_only">Chỉ thay cấu trúc trang Bài viết</option>
+              <option value="grid_only">Chỉ thay mẫu Grid Loop Card</option>
+            </select>
+          </div>
+          <button
+            disabled={Boolean(busy)}
+            onClick={handleApplyPreset}
+            title="Áp dụng bố cục Preset nhưng giữ nguyên 100% <head> CSS, màu chủ đạo, Header và Footer từ thư mục Static của website"
+            className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
+          >
+            🎨 Áp dụng Preset vào Khung Static
+          </button>
         </div>
       </div>
 

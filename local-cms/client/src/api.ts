@@ -153,5 +153,10 @@ export const api = {
     req<{ template: WebsiteTemplateRecord; added: string[]; summary: string }>(
       `/api/templates/${encodeURIComponent(websiteId)}/auto-fix`,
       { method: 'POST' }
+    ),
+  applyTemplatePreset: (websiteId: string, presetId: string, scope: 'both' | 'post_only' | 'grid_only') =>
+    req<{ template: WebsiteTemplateRecord; report: string[] }>(
+      `/api/templates/${encodeURIComponent(websiteId)}/apply-preset`,
+      { method: 'POST', body: JSON.stringify({ presetId, scope }) }
     )
 };
