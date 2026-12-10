@@ -568,51 +568,123 @@ function extractPostTemplateFromHtml(rawHtml: string) {
 }
 
 function extractGridFromHtml(rawHtml: string, placeholder: string): { templateHtml: string; cardHtml: string; cardCount: number } {
-  // Match repeated <article ...>...</article> cards (Elementor Posts, Flatsome, Astra, Kadence, GeneratePress, WP Query Loop)
+  // Strategy 1: Multi-builder <div> card items (Elementor Loop Grid/Carousel, Flatsome, Divi, WPBakery, Bricks)
+  const divCardRegexes = [
+    /<div\b[^>]*\bclass=["'][^"']*\be-loop-item\b[^"']*["'][^>]*>/gi,
+    /<div\b[^>]*\bdata-elementor-type=["']loop-item["'][^>]*>/gi,
+    /<div\b[^>]*\bclass=["'][^"']*\b(?:post-item|et_pb_post|vc_grid-item|brxe-post)\b[^"']*["'][^>]*>/gi
+  ];
+
+  for (const re of divCardRegexes) {
+    const items = findAllBalancedSpans(rawHtml, re);
+    const group = pickBestAdjacentGroup(items, 400);
+    if (group.length >= 2) {
+      const first = group[0];
+      const last = group[group.length - 1];
+      // Prefer a non-duplicate slide as the clean card template (Swiper clones have swiper-slide-duplicate)
+      const cleanCard = group.find((g) => !/swiper-slide-duplicate/i.test(g.html)) || first;
+      let cardHtml = cleanCard.html
+        .replace(/\s*swiper-slide-(?:active|next|prev|duplicate(?:-active|-next|-prev)?)/gi, '')
+        .replace(/\s+aria-hidden=["']true["']/gi, '')
+        .replace(/\s+inert(?:=["'][^"']*["'])?/gi, '');
+      const cardTpl = templatizeSingleCard(cardHtml);
+      let updated = `${rawHtml.slice(0, first.start)}\n${placeholder}\n${rawHtml.slice(last.end)}`;
+      // Reset frozen Swiper transform on swiper-wrapper so carousel starts cleanly at slide 0
+      updated = updated.replace(
+        /(<div\b[^>]*\bclass=["'][^"']*swiper-wrapper[^"']*["'][^>]*\bstyle=["'])[^"']*transform:[^"']*(["'])/i,
+        '$1$2'
+      );
+      return { templateHtml: updated, cardHtml: cardTpl, cardCount: group.length };
+    }
+  }
+
+  // Strategy 2: Standard <article> cards (Elementor Posts widget, Astra, Kadence, GeneratePress, WP Query Loop)
   const articleRe = /<article\b[^>]*>[\s\S]*?<\/article>/gi;
   const matches: Array<{ start: number; end: number; html: string }> = [];
   let m: RegExpExecArray | null;
   while ((m = articleRe.exec(rawHtml)) !== null) {
-    // Only consider card-like articles (contain an <a> and an <img> or heading, and aren't huge full-page wrappers)
-    if (m[0].length < 8000 && /<a\b/i.test(m[0]) && (/<img\b/i.test(m[0]) || /<h[2-5]\b/i.test(m[0]))) {
+    if (m[0].length < 12000 && /<a\b/i.test(m[0]) && (/<img\b/i.test(m[0]) || /<h[2-5]\b/i.test(m[0]))) {
       matches.push({ start: m.index, end: m.index + m[0].length, html: m[0] });
     }
   }
 
-  if (matches.length >= 2) {
-    // Group consecutive adjacent cards (gap < 250 chars of whitespace/wrapper tags)
-    let bestGroup: typeof matches = [];
-    let current: typeof matches = [matches[0]];
-    for (let i = 1; i < matches.length; i++) {
-      const gap = matches[i].start - matches[i - 1].end;
-      if (gap < 300) {
-        current.push(matches[i]);
-      } else {
-        if (current.length > bestGroup.length) bestGroup = current;
-        current = [matches[i]];
-      }
-    }
-    if (current.length > bestGroup.length) bestGroup = current;
-
-    if (bestGroup.length >= 2) {
-      const first = bestGroup[0];
-      const last = bestGroup[bestGroup.length - 1];
-      const cardTpl = templatizeSingleCard(first.html);
-      const updated = `${rawHtml.slice(0, first.start)}\n${placeholder}\n${rawHtml.slice(last.end)}`;
-      return { templateHtml: updated, cardHtml: cardTpl, cardCount: bestGroup.length };
-    }
+  const bestGroup = pickBestAdjacentGroup(matches, 300);
+  if (bestGroup.length >= 2) {
+    const first = bestGroup[0];
+    const last = bestGroup[bestGroup.length - 1];
+    const cardTpl = templatizeSingleCard(first.html);
+    const updated = `${rawHtml.slice(0, first.start)}\n${placeholder}\n${rawHtml.slice(last.end)}`;
+    return { templateHtml: updated, cardHtml: cardTpl, cardCount: bestGroup.length };
   }
 
   return { templateHtml: rawHtml, cardHtml: '', cardCount: 0 };
 }
 
+function findAllBalancedSpans(html: string, startRegex: RegExp): Array<{ start: number; end: number; html: string }> {
+  const results: Array<{ start: number; end: number; html: string }> = [];
+  const re = new RegExp(startRegex.source, 'gi');
+  let m: RegExpExecArray | null;
+  let lastEnd = 0;
+  while ((m = re.exec(html)) !== null) {
+    if (m.index < lastEnd) continue;
+    const tagM = m[0].match(/^<([a-z0-9]+)/i);
+    if (!tagM) continue;
+    const tag = tagM[1].toLowerCase();
+    const scanRe = new RegExp(`<\\/?${tag}\\b[^>]*>`, 'gi');
+    scanRe.lastIndex = m.index;
+    let depth = 0;
+    let hit: RegExpExecArray | null;
+    while ((hit = scanRe.exec(html)) !== null) {
+      if (hit[0].startsWith('</')) {
+        depth--;
+        if (depth <= 0) {
+          const end = scanRe.lastIndex;
+          const slice = html.slice(m.index, end);
+          if (slice.length < 25000) {
+            results.push({ start: m.index, end, html: slice });
+            lastEnd = end;
+          }
+          break;
+        }
+      } else if (!hit[0].endsWith('/>')) {
+        depth++;
+      }
+    }
+  }
+  return results;
+}
+
+function pickBestAdjacentGroup<T extends { start: number; end: number }>(items: T[], maxGap: number): T[] {
+  if (items.length < 2) return [];
+  let best: T[] = [];
+  let current: T[] = [items[0]];
+  for (let i = 1; i < items.length; i++) {
+    if (items[i].start - items[i - 1].end <= maxGap) {
+      current.push(items[i]);
+    } else {
+      if (current.length > best.length) best = current;
+      current = [items[i]];
+    }
+  }
+  if (current.length > best.length) best = current;
+  return best;
+}
+
 function templatizeSingleCard(cardHtml: string): string {
   let c = cardHtml;
-  c = c.replace(/(<a\b[^>]*\bhref=["'])([^"']+)(["'])/gi, '$1{{CARD_URL}}$3');
+  // Replace category tag links (rel="tag" or href*="category/") with {{CARD_CATEGORY}} first
+  c = c.replace(/(<a\b[^>]*\b(?:rel=["']tag["']|href=["'][^"']*category\/[^"']*["'])[^>]*>)([\s\S]*?)(<\/a>)/gi, '$1{{CARD_CATEGORY}}$3');
+  // Replace post links (non-category <a>) with {{CARD_URL}}
+  c = c.replace(/(<a\b(?![^>]*\brel=["']tag["'])(?![^>]*category\/)[^>]*\bhref=["'])([^"']+)(["'])/gi, '$1{{CARD_URL}}$3');
+  // Replace image src/alt and strip srcset
   c = c.replace(/(<img\b[^>]*\bsrc=["'])([^"']+)(["'])/i, '$1{{CARD_IMAGE}}$3');
   c = c.replace(/\bsrcset=["'][^"']*["']/gi, '');
   c = c.replace(/(<img\b[^>]*\balt=["'])([^"']*)(["'])/i, '$1{{CARD_ALT}}$3');
-  c = c.replace(/(<h[2-5]\b[^>]*>(?:\s*<a\b[^>]*>)?)([\s\S]*?)((?:<\/a>\s*)?<\/h[2-5]>)/i, '$1{{CARD_TITLE}}$3');
+  // Replace main post heading (h2/h3/h4 that is NOT a category tag) with {{CARD_TITLE}}
+  c = c.replace(
+    /(<h[2-4]\b[^>]*>(?:\s*<a\b(?![^>]*\brel=["']tag["'])(?![^>]*category\/)[^>]*>)?)([\s\S]*?)((?:<\/a>\s*)?<\/h[2-4]>)/i,
+    '$1{{CARD_TITLE}}$3'
+  );
   c = c.replace(/(<p\b[^>]*>)([\s\S]*?)(<\/p>)/i, '$1{{CARD_EXCERPT}}$3');
   c = c.replace(/(<time\b[^>]*>)([\s\S]*?)(<\/time>)/i, '$1{{CARD_DATE}}$3');
   return c;
