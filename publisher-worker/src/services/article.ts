@@ -1,4 +1,4 @@
-import { resolveWebsiteConfig } from '../config/websites.js';
+import { resolveWebsiteConfigWithStore } from '../config/websites.js';
 import { PublisherError } from '../utils/errors.js';
 import { sha256Hex } from '../utils/hash.js';
 import { processArticleImages } from './images.js';
@@ -93,7 +93,7 @@ export async function processPublishArticleJob(
   await store.upsertJob(job);
 
   try {
-    const website = resolveWebsiteConfig(req.website.website_id, req.website, env);
+    const website = await resolveWebsiteConfigWithStore(req.website.website_id, req.website, env, store);
 
     // Handle delete action cleanly
     if (req.action === 'delete') {

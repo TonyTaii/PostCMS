@@ -31,7 +31,11 @@ export const api = {
   checkWorkerHealth: () => req<{ health: Record<string, unknown> }>('/api/worker/health'),
 
   listWebsites: () => req<{ websites: WebsiteWithStats[] }>('/api/websites'),
-  saveWebsite: (site: WebsiteRecord) => req<{ website: WebsiteRecord }>('/api/websites', { method: 'POST', body: JSON.stringify(site) }),
+  saveWebsite: (site: WebsiteRecord & { bunny_storage_key?: string }) =>
+    req<{ website: WebsiteRecord; workerSync?: { synced: boolean; hasKey?: boolean; warning?: string } }>('/api/websites', {
+      method: 'POST',
+      body: JSON.stringify(site)
+    }),
   deleteWebsite: (websiteId: string) => req<{ ok: boolean }>(`/api/websites/${encodeURIComponent(websiteId)}`, { method: 'DELETE' }),
   rebuildWebsite: (websiteId: string) =>
     req<{ rebuild: { published_articles_count: number; uploaded_files: string[] } }>(

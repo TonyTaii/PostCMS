@@ -2,6 +2,7 @@ import type {
   BatchSummary,
   JobRecord,
   PublishedArticleIndexEntry,
+  StoredWebsiteConfig,
   UniversalContentJson
 } from '../types.js';
 
@@ -25,6 +26,10 @@ export interface PublisherStore {
   deletePublishedArticle(websiteId: string, articleId: string): Promise<void>;
   listPublishedArticles(websiteId: string): Promise<PublishedArticleIndexEntry[]>;
   getBatchSummary(batchId: string): Promise<BatchSummary | null>;
+
+  getWebsiteConfig(websiteId: string): Promise<StoredWebsiteConfig | null>;
+  upsertWebsiteConfig(cfg: StoredWebsiteConfig): Promise<void>;
+  deleteWebsiteConfig(websiteId: string): Promise<void>;
 }
 
 interface RawJobRow {
@@ -291,6 +296,61 @@ export class D1PublisherStore implements PublisherStore {
     const jobs = await this.getJobsByBatch(batchId);
     return buildBatchSummary(batchId, jobs);
   }
+
+  async getWebsiteConfig(websiteId: string): Promise<StoredWebsiteConfig | null> {
+    try {
+      const row = await this.db
+        .prepare('SELECT * FROM website_configs WHERE website_id = ?')
+        .bind(websiteId)
+        .first<StoredWebsiteConfig>();
+      return row || null;
+    } catch {
+      return null;
+    }
+  }
+
+  async upsertWebsiteConfig(cfg: StoredWebsiteConfig): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO website_configs (
+          website_id, site_name, site_url, bunny_storage_zone, bunny_region,
+          bunny_pull_zone_id, cdn_domain, template_id, template_version,
+          bunny_storage_key_enc, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(website_id) DO UPDATE SET
+          site_name = excluded.site_name,
+          site_url = excluded.site_url,
+          bunny_storage_zone = excluded.bunny_storage_zone,
+          bunny_region = excluded.bunny_region,
+          bunny_pull_zone_id = excluded.bunny_pull_zone_id,
+          cdn_domain = excluded.cdn_domain,
+          template_id = excluded.template_id,
+          template_version = excluded.template_version,
+          bunny_storage_key_enc = CASE
+            WHEN excluded.bunny_storage_key_enc <> '' THEN excluded.bunny_storage_key_enc
+            ELSE website_configs.bunny_storage_key_enc
+          END,
+          updated_at = excluded.updated_at`
+      )
+      .bind(
+        cfg.website_id,
+        cfg.site_name,
+        cfg.site_url,
+        cfg.bunny_storage_zone,
+        cfg.bunny_region,
+        cfg.bunny_pull_zone_id,
+        cfg.cdn_domain,
+        cfg.template_id,
+        cfg.template_version,
+        cfg.bunny_storage_key_enc,
+        cfg.updated_at
+      )
+      .run();
+  }
+
+  async deleteWebsiteConfig(websiteId: string): Promise<void> {
+    await this.db.prepare('DELETE FROM website_configs WHERE website_id = ?').bind(websiteId).run();
+  }
 }
 
 export class MemoryPublisherStore implements PublisherStore {
@@ -298,6 +358,7 @@ export class MemoryPublisherStore implements PublisherStore {
   private readonly locks = new Map<string, { owner: string; expiresAt: number }>();
   private readonly jobs = new Map<string, JobRecord>();
   private readonly articles = new Map<string, PublishedArticleIndexEntry>();
+  private readonly websiteConfigs = new Map<string, StoredWebsiteConfig>();
 
   async consumeNonce(nonce: string, expiresAtSec: number): Promise<boolean> {
     const now = Math.floor(Date.now() / 1000);
@@ -373,6 +434,24 @@ export class MemoryPublisherStore implements PublisherStore {
   async getBatchSummary(batchId: string): Promise<BatchSummary | null> {
     const jobs = await this.getJobsByBatch(batchId);
     return buildBatchSummary(batchId, jobs);
+  }
+
+  async getWebsiteConfig(websiteId: string): Promise<StoredWebsiteConfig | null> {
+    const cfg = this.websiteConfigs.get(websiteId);
+    return cfg ? structuredClone(cfg) : null;
+  }
+
+  async upsertWebsiteConfig(cfg: StoredWebsiteConfig): Promise<void> {
+    const existing = this.websiteConfigs.get(cfg.website_id);
+    const merged: StoredWebsiteConfig = {
+      ...cfg,
+      bunny_storage_key_enc: cfg.bunny_storage_key_enc || existing?.bunny_storage_key_enc || ''
+    };
+    this.websiteConfigs.set(cfg.website_id, structuredClone(merged));
+  }
+
+  async deleteWebsiteConfig(websiteId: string): Promise<void> {
+    this.websiteConfigs.delete(websiteId);
   }
 }
 

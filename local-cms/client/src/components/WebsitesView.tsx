@@ -32,14 +32,24 @@ const EMPTY_SITE: WebsiteRecord = {
 
 export function WebsitesView({ websites, onChanged }: Props) {
   const [editing, setEditing] = useState<WebsiteRecord | null>(null);
+  const [bunnyKey, setBunnyKey] = useState('');
   const [msg, setMsg] = useState('');
 
   async function handleSave() {
     if (!editing) return;
     try {
-      await api.saveWebsite(editing);
+      const res = await api.saveWebsite({ ...editing, ...(bunnyKey.trim() ? { bunny_storage_key: bunnyKey.trim() } : {}) });
       setEditing(null);
-      setMsg('Đã lưu cấu hình website.');
+      setBunnyKey('');
+      if (res.workerSync?.synced) {
+        setMsg(
+          `Đã lưu website & đồng bộ thẳng lên Cloudflare Worker D1! (${res.workerSync.hasKey ? 'Đã mã hóa Bunny Key trên D1' : 'Chưa có Bunny Key trên D1'})`
+        );
+      } else if (res.workerSync?.warning) {
+        setMsg(`Đã lưu local, nhưng đồng bộ Worker lỗi: ${res.workerSync.warning}`);
+      } else {
+        setMsg('Đã lưu cấu hình website.');
+      }
       onChanged();
     } catch (err) {
       setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
@@ -104,6 +114,16 @@ export function WebsitesView({ websites, onChanged }: Props) {
               <>
                 <Input label="Bunny Storage Zone" value={editing.bunny_storage_zone} onChange={(v) => setEditing({ ...editing, bunny_storage_zone: v })} />
                 <Input label="Bunny Region (sg/de/ny)" value={editing.bunny_region} onChange={(v) => setEditing({ ...editing, bunny_region: v })} />
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Bunny Storage AccessKey (Password → D1)</label>
+                  <input
+                    type="password"
+                    value={bunnyKey}
+                    onChange={(e) => setBunnyKey(e.target.value)}
+                    placeholder="Nhập để mã hóa & lưu thẳng lên Worker D1 (để trống giữ nguyên)"
+                    className="mt-1 w-full rounded border border-blue-300 bg-blue-50/40 px-2.5 py-1.5 text-sm"
+                  />
+                </div>
                 <Input label="Bunny Pull Zone ID" value={editing.bunny_pull_zone_id} onChange={(v) => setEditing({ ...editing, bunny_pull_zone_id: v })} />
                 <Input
                   label="Image Public Base URL"

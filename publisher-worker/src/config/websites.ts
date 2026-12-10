@@ -1,5 +1,7 @@
 import { PublisherError } from '../utils/errors.js';
-import type { PublishWebsitePayload, WebsiteRuntimeConfig, WorkerEnv } from '../types.js';
+import { decryptSecret } from '../utils/hash.js';
+import type { PublisherStore } from '../services/store.js';
+import type { PublishWebsitePayload, StoredWebsiteConfig, WebsiteRuntimeConfig, WorkerEnv } from '../types.js';
 
 interface WebsiteSecretEntry {
   bunnyStorageKey?: string;
@@ -24,10 +26,35 @@ interface WebsiteSecretEntry {
  *
  * Zero hardcoded website domains, storage zones, or secrets!
  */
+export async function resolveWebsiteConfigWithStore(
+  websiteId: string,
+  payloadWebsite: PublishWebsitePayload | undefined,
+  env: WorkerEnv,
+  store: PublisherStore
+): Promise<WebsiteRuntimeConfig> {
+  const stored = await store.getWebsiteConfig(websiteId);
+  let decryptedKey = '';
+  if (stored?.bunny_storage_key_enc) {
+    try {
+      decryptedKey = await decryptSecret(stored.bunny_storage_key_enc, env.PUBLISHER_HMAC_SECRET);
+    } catch {
+      throw new PublisherError(
+        'BUNNY_AUTH_ERROR',
+        `Failed to decrypt Bunny Storage AccessKey for website "${websiteId}"`,
+        500,
+        false
+      );
+    }
+  }
+  return resolveWebsiteConfig(websiteId, payloadWebsite, env, stored, decryptedKey);
+}
+
 export function resolveWebsiteConfig(
   websiteId: string,
   payloadWebsite: PublishWebsitePayload | undefined,
-  env: WorkerEnv
+  env: WorkerEnv,
+  stored?: StoredWebsiteConfig | null,
+  decryptedStorageKey?: string
 ): WebsiteRuntimeConfig {
   let secretsMap: Record<string, WebsiteSecretEntry> = {};
   if (env.WEBSITE_SECRETS_JSON) {
@@ -40,13 +67,14 @@ export function resolveWebsiteConfig(
 
   const siteSecret = secretsMap[websiteId] || {};
   const bunnyStorageZone = (
+    stored?.bunny_storage_zone ||
     siteSecret.bunnyStorageZone ||
     payloadWebsite?.bunny_storage_zone ||
     env.BUNNY_STORAGE_ZONE ||
     ''
   ).trim();
 
-  const bunnyStorageKey = (siteSecret.bunnyStorageKey || env.BUNNY_STORAGE_KEY || '').trim();
+  const bunnyStorageKey = (decryptedStorageKey || siteSecret.bunnyStorageKey || env.BUNNY_STORAGE_KEY || '').trim();
   if (!bunnyStorageZone || !bunnyStorageKey) {
     throw new PublisherError(
       'BUNNY_AUTH_ERROR',
@@ -57,6 +85,7 @@ export function resolveWebsiteConfig(
   }
 
   const bunnyRegion = (
+    stored?.bunny_region ||
     siteSecret.bunnyRegion ||
     payloadWebsite?.bunny_region ||
     env.BUNNY_STORAGE_REGION ||
@@ -66,28 +95,29 @@ export function resolveWebsiteConfig(
     .toLowerCase();
 
   const cdnDomain = (
+    stored?.cdn_domain ||
     siteSecret.cdnDomain ||
     payloadWebsite?.cdn_domain ||
     env.BUNNY_CDN_DOMAIN ||
     `https://${bunnyStorageZone}.b-cdn.net`
   ).replace(/\/+$/, '');
 
-  const siteUrl = (siteSecret.siteUrl || payloadWebsite?.site_url || cdnDomain).replace(/\/+$/, '');
-  const siteName = siteSecret.siteName || payloadWebsite?.site_name || websiteId;
+  const siteUrl = (stored?.site_url || siteSecret.siteUrl || payloadWebsite?.site_url || cdnDomain).replace(/\/+$/, '');
+  const siteName = stored?.site_name || siteSecret.siteName || payloadWebsite?.site_name || websiteId;
 
   return {
     websiteId,
     siteName,
     siteUrl,
     language: siteSecret.language || payloadWebsite?.language || 'vi-VN',
-    templateId: payloadWebsite?.template_id || 'NEWS01',
-    templateVersion: payloadWebsite?.template_version || '1.0.0',
+    templateId: stored?.template_id || payloadWebsite?.template_id || 'NEWS01',
+    templateVersion: stored?.template_version || payloadWebsite?.template_version || '1.0.0',
     routePattern: siteSecret.routePattern || payloadWebsite?.route_pattern || '/news/{slug}',
     storagePrefix: (siteSecret.storagePrefix ?? payloadWebsite?.storage_prefix ?? '').replace(/^\/+|\/+$/g, ''),
     bunnyStorageZone,
     bunnyRegion,
     bunnyStorageKey,
-    bunnyPullZoneId: siteSecret.bunnyPullZoneId || payloadWebsite?.bunny_pull_zone_id,
+    bunnyPullZoneId: stored?.bunny_pull_zone_id || siteSecret.bunnyPullZoneId || payloadWebsite?.bunny_pull_zone_id,
     cdnDomain,
     organizationName: siteSecret.organizationName || payloadWebsite?.organization_name || siteName,
     logoUrl: siteSecret.logoUrl || payloadWebsite?.logo_url || '/assets/logo.png'

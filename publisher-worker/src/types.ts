@@ -273,6 +273,20 @@ export interface WebsiteRuntimeConfig {
   logoUrl: string;
 }
 
+export interface StoredWebsiteConfig {
+  website_id: string;
+  site_name: string;
+  site_url: string;
+  bunny_storage_zone: string;
+  bunny_region: string;
+  bunny_pull_zone_id: string;
+  cdn_domain: string;
+  template_id: string;
+  template_version: string;
+  bunny_storage_key_enc: string;
+  updated_at: string;
+}
+
 export interface SitePartials {
   headerHtml?: string;
   footerHtml?: string;

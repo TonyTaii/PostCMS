@@ -117,6 +117,37 @@ export async function rebuildWebsite(websiteId: string) {
   );
 }
 
+export async function syncWebsiteConfigToWorker(site: WebsiteRecord, bunnyStorageKey?: string) {
+  if (!isWorkerStaticBunnySite(site)) return { synced: false, reason: 'not_static_bunny' };
+  const baseUrl = getSetting('PUBLISHER_WORKER_URL').trim();
+  const secret = getSetting('PUBLISHER_HMAC_SECRET').trim();
+  if (!baseUrl || secret.length < 16) {
+    return { synced: false, reason: 'worker_not_configured' };
+  }
+
+  const payload = buildWorkerWebsitePayload(site);
+  const res = await callPublisherWorker<{ ok: boolean; has_bunny_storage_key: boolean }>(
+    'PUT',
+    `/api/v1/websites/${encodeURIComponent(site.website_id)}/config`,
+    {
+      ...payload,
+      ...(bunnyStorageKey && bunnyStorageKey.trim() ? { bunny_storage_key: bunnyStorageKey.trim() } : {})
+    }
+  );
+  return { synced: true, hasKey: res.has_bunny_storage_key };
+}
+
+export async function deleteWebsiteConfigOnWorker(websiteId: string) {
+  const baseUrl = getSetting('PUBLISHER_WORKER_URL').trim();
+  const secret = getSetting('PUBLISHER_HMAC_SECRET').trim();
+  if (!baseUrl || secret.length < 16) return;
+  try {
+    await callPublisherWorker('DELETE', `/api/v1/websites/${encodeURIComponent(websiteId)}/config`);
+  } catch {
+    // Ignore if Worker is unreachable on local delete
+  }
+}
+
 export function createBatch(websiteId: string, articleIds: string[]) {
   const site = getWebsite(websiteId);
   if (!site) throw new Error(`Không tìm thấy website ${websiteId}`);

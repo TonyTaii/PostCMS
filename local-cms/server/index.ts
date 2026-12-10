@@ -27,9 +27,11 @@ import {
   cancelPendingJobs,
   checkWorkerHealth,
   createBatch,
+  deleteWebsiteConfigOnWorker,
   processBatch,
   rebuildWebsite,
-  retryFailedJobs
+  retryFailedJobs,
+  syncWebsiteConfigToWorker
 } from './services/publisher.js';
 import { buildUniversalJson, validateArticle } from './services/universal.js';
 import type { ArticleRecord, WebsiteRecord } from './types.js';
@@ -104,14 +106,26 @@ app.get('/api/websites', (c) => {
 });
 
 app.post('/api/websites', async (c) => {
-  const site = (await c.req.json()) as WebsiteRecord;
-  if (!site.website_id?.trim()) throw new Error('Website ID là bắt buộc.');
-  upsertWebsite(site);
-  return c.json({ ok: true, website: getWebsite(site.website_id.trim()) });
+  const body = (await c.req.json()) as WebsiteRecord & { bunny_storage_key?: string };
+  if (!body.website_id?.trim()) throw new Error('Website ID là bắt buộc.');
+  upsertWebsite(body);
+  const saved = getWebsite(body.website_id.trim())!;
+
+  let workerSync: { synced: boolean; hasKey?: boolean; warning?: string } = { synced: false };
+  try {
+    const syncRes = await syncWebsiteConfigToWorker(saved, body.bunny_storage_key);
+    workerSync = { synced: syncRes.synced, hasKey: syncRes.hasKey };
+  } catch (err) {
+    workerSync = { synced: false, warning: err instanceof Error ? err.message : String(err) };
+  }
+
+  return c.json({ ok: true, website: saved, workerSync });
 });
 
-app.delete('/api/websites/:websiteId', (c) => {
-  deleteWebsite(c.req.param('websiteId'));
+app.delete('/api/websites/:websiteId', async (c) => {
+  const id = c.req.param('websiteId');
+  deleteWebsite(id);
+  await deleteWebsiteConfigOnWorker(id);
   return c.json({ ok: true });
 });
 

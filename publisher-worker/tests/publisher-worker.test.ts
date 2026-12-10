@@ -868,3 +868,61 @@ test('Test 8: Injects per-website /partials/header.html, /partials/footer.html, 
   assert.ok(homeHtml.includes('<header class="custom-animated-header">'), 'Custom header injected into homepage');
   assert.ok(homeHtml.includes('<form id="newsletter-form">'), 'Custom footer injected into homepage');
 });
+
+// ============================================================================
+// TEST 9: Dynamic Website Config in D1 (AES-256-GCM Encrypted Bunny Key, Zero CLI)
+// ============================================================================
+test('Test 9: Saves encrypted per-website Bunny Storage AccessKey via API and publishes without WEBSITE_SECRETS_JSON', async () => {
+  const store = new MemoryPublisherStore();
+  const storage = new MockBunnyStorage();
+  const router = createRouter({ store, storage, fetcher: createMockFetcher() });
+  // Only ONE secret (PUBLISHER_HMAC_SECRET) — NO WEBSITE_SECRETS_JSON at all!
+  const minimalEnv: WorkerEnv = {
+    PUBLISHER_HMAC_SECRET: TEST_HMAC_SECRET
+  };
+
+  // 1. Register brand-new website dynamically via PUT /api/v1/websites/SITE_DYN/config
+  const putRes = await router(
+    await signedRequest('PUT', '/api/v1/websites/SITE_DYN/config', {
+      site_name: 'Dynamic Site VN',
+      site_url: 'https://dynamic.example.com',
+      bunny_storage_zone: 'zone-dynamic',
+      bunny_region: 'sg',
+      cdn_domain: 'https://cdn-dyn.example.com',
+      template_id: 'NEWS01',
+      template_version: '1.0.0',
+      bunny_storage_key: 'super-secret-bunny-password-123'
+    }),
+    minimalEnv
+  );
+  assert.equal(putRes.status, 200);
+  const putBody = (await putRes.json()) as { ok: boolean; has_bunny_storage_key: boolean };
+  assert.equal(putBody.ok, true);
+  assert.equal(putBody.has_bunny_storage_key, true);
+
+  // Verify stored key is encrypted (never plain-text!)
+  const storedCfg = await store.getWebsiteConfig('SITE_DYN');
+  assert.ok(storedCfg && storedCfg.bunny_storage_key_enc !== 'super-secret-bunny-password-123');
+
+  // 2. Publish article to SITE_DYN using ONLY D1 decrypted key
+  const art = makeSampleArticle('ART-DYN-1', 'dynamic-site-post', 'Tin Tuc', 'tin-tuc', 'https://dynamic.example.com');
+  const pubRes = await router(
+    await signedRequest('POST', '/api/v1/articles/publish', {
+      api_version: '1.0',
+      batch_id: 'BATCH-DYN',
+      job_id: 'JOB-DYN-1',
+      action: 'publish',
+      website: { website_id: 'SITE_DYN', template_id: 'NEWS01', template_version: '1.0.0' },
+      article: {
+        article_id: 'ART-DYN-1',
+        slug: 'dynamic-site-post',
+        content_hash: await sha256Hex(JSON.stringify(art)),
+        content_json: art,
+        images: []
+      }
+    }),
+    minimalEnv
+  );
+  assert.equal(pubRes.status, 200);
+  assert.ok(storage.files.has('zone-dynamic/news/dynamic-site-post/index.html'));
+});

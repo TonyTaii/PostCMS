@@ -1,5 +1,5 @@
 import { resolveTemplate } from '../config/templates.js';
-import { resolveWebsiteConfig } from '../config/websites.js';
+import { resolveWebsiteConfigWithStore } from '../config/websites.js';
 import { PublisherError } from '../utils/errors.js';
 import { escapeHtml } from '../utils/validation.js';
 import { loadSitePartials } from './partials.js';
@@ -36,7 +36,7 @@ export async function finalizeWebsite(
   store: PublisherStore,
   storage: StorageAdapter
 ): Promise<FinalizeWebsiteResult> {
-  const website = resolveWebsiteConfig(req.website_id, req.website, env);
+  const website = await resolveWebsiteConfigWithStore(req.website_id, req.website, env, store);
   const lockOwner = `${req.batch_id}:${Date.now()}`;
   const acquired = await store.acquireWebsiteLock(website.websiteId, lockOwner, 60);
   if (!acquired) {
@@ -85,7 +85,7 @@ export async function rebuildWebsite(
   store: PublisherStore,
   storage: StorageAdapter
 ): Promise<FinalizeWebsiteResult> {
-  const website = resolveWebsiteConfig(websiteId, payloadWebsite, env);
+  const website = await resolveWebsiteConfigWithStore(websiteId, payloadWebsite, env, store);
   const lockOwner = `rebuild:${Date.now()}`;
   const acquired = await store.acquireWebsiteLock(website.websiteId, lockOwner, 90);
   if (!acquired) {

@@ -5,6 +5,7 @@ import { finalizeWebsite, rebuildWebsite } from './services/finalizer.js';
 import { BunnyStorageAdapter, type StorageAdapter } from './services/storage.js';
 import { D1PublisherStore, MemoryPublisherStore, type PublisherStore } from './services/store.js';
 import { PublisherError } from './utils/errors.js';
+import { encryptSecret } from './utils/hash.js';
 import { validatePublishRequest } from './utils/validation.js';
 import type { FinalizeBatchRequest, RebuildWebsiteRequest, WorkerEnv } from './types.js';
 
@@ -96,6 +97,47 @@ export function createRouter(deps: AppDependencies = {}) {
         const parsed = rawBody ? (parseJsonBody(rawBody) as Partial<RebuildWebsiteRequest>) : {};
         const result = await rebuildWebsite(websiteId, parsed.website, env, store, storage);
         return jsonResp({ ok: true, rebuild: result }, 200);
+      }
+
+      // PUT /api/v1/websites/:id/config (sync per-website config + encrypted Bunny Storage AccessKey into D1)
+      const siteCfgPutMatch = method === 'PUT' ? pathname.match(/^\/api\/v1\/websites\/([^/]+)\/config$/) : null;
+      if (siteCfgPutMatch) {
+        const websiteId = decodeURIComponent(siteCfgPutMatch[1]);
+        const parsed = parseJsonBody(rawBody) as Record<string, string | undefined>;
+        const rawKey = (parsed.bunny_storage_key || '').trim();
+        const encryptedKey = rawKey ? await encryptSecret(rawKey, env.PUBLISHER_HMAC_SECRET) : '';
+        const now = new Date().toISOString();
+        await store.upsertWebsiteConfig({
+          website_id: websiteId,
+          site_name: (parsed.site_name || websiteId).trim(),
+          site_url: (parsed.site_url || '').trim().replace(/\/+$/, ''),
+          bunny_storage_zone: (parsed.bunny_storage_zone || '').trim(),
+          bunny_region: (parsed.bunny_region || 'sg').trim().toLowerCase(),
+          bunny_pull_zone_id: (parsed.bunny_pull_zone_id || '').trim(),
+          cdn_domain: (parsed.cdn_domain || '').trim().replace(/\/+$/, ''),
+          template_id: (parsed.template_id || 'NEWS01').trim(),
+          template_version: (parsed.template_version || '1.0.0').trim(),
+          bunny_storage_key_enc: encryptedKey,
+          updated_at: now
+        });
+        const saved = await store.getWebsiteConfig(websiteId);
+        return jsonResp(
+          {
+            ok: true,
+            website_id: websiteId,
+            has_bunny_storage_key: Boolean(saved?.bunny_storage_key_enc),
+            updated_at: now
+          },
+          200
+        );
+      }
+
+      // DELETE /api/v1/websites/:id/config
+      const siteCfgDelMatch = method === 'DELETE' ? pathname.match(/^\/api\/v1\/websites\/([^/]+)\/config$/) : null;
+      if (siteCfgDelMatch) {
+        const websiteId = decodeURIComponent(siteCfgDelMatch[1]);
+        await store.deleteWebsiteConfig(websiteId);
+        return jsonResp({ ok: true, website_id: websiteId, deleted: true }, 200);
       }
 
       return jsonResp({ ok: false, error: { code: 'NOT_FOUND', message: `Route ${method} ${pathname} not found` } }, 404);
