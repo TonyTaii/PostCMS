@@ -91,11 +91,12 @@ export async function checkWorkerHealth() {
   return resp.json();
 }
 
-function buildWorkerWebsitePayload(site: WebsiteRecord) {
+export function buildWorkerWebsitePayload(site: WebsiteRecord) {
   return {
     website_id: site.website_id,
     site_name: site.website_name || site.website_id,
     site_url: site.domain || '',
+    route_pattern: site.route_pattern || '/news/{slug}',
     template_id: site.template_id || 'NEWS01',
     template_version: site.template_version || '1.0.0',
     bunny_storage_zone: site.bunny_storage_zone || '',

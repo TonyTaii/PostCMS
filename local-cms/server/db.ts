@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS websites (
   website_config_json TEXT NOT NULL DEFAULT '',
   publishing_status TEXT NOT NULL DEFAULT 'active',
   template_id TEXT NOT NULL DEFAULT 'NEWS01',
-  template_version TEXT NOT NULL DEFAULT '1.0.0'
+  template_version TEXT NOT NULL DEFAULT '1.0.0',
+  route_pattern TEXT NOT NULL DEFAULT '/news/{slug}'
 );
 
 CREATE TABLE IF NOT EXISTS articles (
@@ -159,6 +160,13 @@ CREATE TABLE IF NOT EXISTS publish_logs (
 );
 `);
 
+// Safe schema upgrade for existing local cms.db
+try {
+  db.exec("ALTER TABLE websites ADD COLUMN route_pattern TEXT NOT NULL DEFAULT '/news/{slug}';");
+} catch {
+  // Column already exists
+}
+
 // Seed example websites if empty
 const siteCount = (db.prepare('SELECT COUNT(*) as c FROM websites').get() as { c: number }).c;
 if (siteCount === 0) {
@@ -262,8 +270,8 @@ export function upsertWebsite(site: WebsiteRecord): void {
       website_id, website_name, domain, framework, storage_type,
       github_repo, github_branch, bunny_storage_zone, bunny_region, bunny_pull_zone_id,
       json_destination, image_destination, image_public_base_url, preview_url,
-      cloudflare_pages_project, website_config_json, publishing_status, template_id, template_version
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      cloudflare_pages_project, website_config_json, publishing_status, template_id, template_version, route_pattern
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(website_id) DO UPDATE SET
       website_name = excluded.website_name,
       domain = excluded.domain,
@@ -282,7 +290,8 @@ export function upsertWebsite(site: WebsiteRecord): void {
       website_config_json = excluded.website_config_json,
       publishing_status = excluded.publishing_status,
       template_id = excluded.template_id,
-      template_version = excluded.template_version
+      template_version = excluded.template_version,
+      route_pattern = excluded.route_pattern
   `).run(
     site.website_id.trim(),
     site.website_name || site.website_id,
@@ -302,7 +311,8 @@ export function upsertWebsite(site: WebsiteRecord): void {
     site.website_config_json || '',
     site.publishing_status || 'active',
     site.template_id || 'NEWS01',
-    site.template_version || '1.0.0'
+    site.template_version || '1.0.0',
+    site.route_pattern || '/news/{slug}'
   );
 }
 

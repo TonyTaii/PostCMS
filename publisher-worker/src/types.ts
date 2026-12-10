@@ -277,6 +277,7 @@ export interface StoredWebsiteConfig {
   website_id: string;
   site_name: string;
   site_url: string;
+  route_pattern?: string;
   bunny_storage_zone: string;
   bunny_region: string;
   bunny_pull_zone_id: string;

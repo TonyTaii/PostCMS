@@ -1,13 +1,22 @@
 import { verifyHmacRequest } from './auth.js';
+import { resolveWebsiteConfigWithStore } from './config/websites.js';
 import { processPublishArticleJob } from './services/article.js';
 import { getBatchSummaryOrThrow, getJobOrThrow, prepareJobRetry } from './services/batch.js';
 import { finalizeWebsite, rebuildWebsite } from './services/finalizer.js';
+import { buildArticlePaths } from './services/renderer.js';
 import { BunnyStorageAdapter, type StorageAdapter } from './services/storage.js';
 import { D1PublisherStore, MemoryPublisherStore, type PublisherStore } from './services/store.js';
 import { PublisherError } from './utils/errors.js';
-import { encryptSecret } from './utils/hash.js';
-import { validatePublishRequest } from './utils/validation.js';
-import type { FinalizeBatchRequest, RebuildWebsiteRequest, WorkerEnv } from './types.js';
+import { encryptSecret, sha256Hex } from './utils/hash.js';
+import { validatePublishRequest, validateUniversalContentJson } from './utils/validation.js';
+import type {
+  FinalizeBatchRequest,
+  PublishedArticleIndexEntry,
+  PublishWebsitePayload,
+  RebuildWebsiteRequest,
+  UniversalContentJson,
+  WorkerEnv
+} from './types.js';
 
 export interface AppDependencies {
   store?: PublisherStore;
@@ -111,6 +120,7 @@ export function createRouter(deps: AppDependencies = {}) {
           website_id: websiteId,
           site_name: (parsed.site_name || websiteId).trim(),
           site_url: (parsed.site_url || '').trim().replace(/\/+$/, ''),
+          route_pattern: (parsed.route_pattern || '/news/{slug}').trim(),
           bunny_storage_zone: (parsed.bunny_storage_zone || '').trim(),
           bunny_region: (parsed.bunny_region || 'sg').trim().toLowerCase(),
           bunny_pull_zone_id: (parsed.bunny_pull_zone_id || '').trim(),
@@ -138,6 +148,77 @@ export function createRouter(deps: AppDependencies = {}) {
         const websiteId = decodeURIComponent(siteCfgDelMatch[1]);
         await store.deleteWebsiteConfig(websiteId);
         return jsonResp({ ok: true, website_id: websiteId, deleted: true }, 200);
+      }
+
+      // POST /api/v1/articles/adopt (Register an already-hosted static article on Bunny into D1 index WITHOUT overwriting HTML)
+      if (method === 'POST' && pathname === '/api/v1/articles/adopt') {
+        const parsed = parseJsonBody(rawBody) as {
+          website?: PublishWebsitePayload;
+          article_id?: string;
+          article_url?: string;
+          content_json?: UniversalContentJson;
+        };
+        if (!parsed.website?.website_id || !parsed.article_id || !parsed.content_json) {
+          throw new PublisherError('VALIDATION_ERROR', 'website.website_id, article_id, and content_json are required', 400, false);
+        }
+        const article = validateUniversalContentJson(parsed.content_json);
+        const website = await resolveWebsiteConfigWithStore(parsed.website.website_id, parsed.website, env, store);
+        const slugOwner = await store.getArticleBySlug(website.websiteId, article.content.slug);
+        const targetArticleId = slugOwner ? slugOwner.article_id : parsed.article_id;
+        const paths = buildArticlePaths(article, website);
+        const now = new Date().toISOString();
+        const entry: PublishedArticleIndexEntry = {
+          website_id: website.websiteId,
+          article_id: targetArticleId,
+          slug: article.content.slug,
+          title: article.content.title,
+          excerpt: article.content.excerpt,
+          category_name: article.content.category.name,
+          category_slug: article.content.category.slug,
+          author_name: article.content.author.name,
+          featured_image_url: article.media.featuredImage?.src || '',
+          featured_image_alt: article.media.featuredImage?.alt || article.content.title,
+          published_at: article.publication.publishedAt || article.createdAt || now,
+          modified_at: article.publication.modifiedAt || article.updatedAt || now,
+          article_url: parsed.article_url || paths.articleUrl,
+          content_hash: await sha256Hex(JSON.stringify(article)),
+          robots_index: article.seo.robots.index !== false,
+          template_id: website.templateId,
+          template_version: website.templateVersion,
+          content_json: article
+        };
+        await store.upsertPublishedArticle(entry);
+        return jsonResp(
+          {
+            ok: true,
+            adopted: true,
+            article_id: targetArticleId,
+            article_url: entry.article_url,
+            deduplicated: Boolean(slugOwner)
+          },
+          200
+        );
+      }
+
+      // POST /api/v1/websites/:id/bunny/list (List directory in website's Bunny Storage)
+      const bunnyListMatch = method === 'POST' ? pathname.match(/^\/api\/v1\/websites\/([^/]+)\/bunny\/list$/) : null;
+      if (bunnyListMatch) {
+        const websiteId = decodeURIComponent(bunnyListMatch[1]);
+        const parsed = rawBody ? (parseJsonBody(rawBody) as { path?: string; website?: PublishWebsitePayload }) : {};
+        const website = await resolveWebsiteConfigWithStore(websiteId, parsed.website, env, store);
+        const entries = storage.listDirectory ? await storage.listDirectory(website, parsed.path || '') : [];
+        return jsonResp({ ok: true, path: parsed.path || '', entries }, 200);
+      }
+
+      // POST /api/v1/websites/:id/bunny/read (Read text file from website's Bunny Storage)
+      const bunnyReadMatch = method === 'POST' ? pathname.match(/^\/api\/v1\/websites\/([^/]+)\/bunny\/read$/) : null;
+      if (bunnyReadMatch) {
+        const websiteId = decodeURIComponent(bunnyReadMatch[1]);
+        const parsed = parseJsonBody(rawBody) as { path?: string; website?: PublishWebsitePayload };
+        if (!parsed.path) throw new PublisherError('VALIDATION_ERROR', 'path is required', 400, false);
+        const website = await resolveWebsiteConfigWithStore(websiteId, parsed.website, env, store);
+        const content = await storage.getFileText(website, parsed.path);
+        return jsonResp({ ok: true, found: content !== null, path: parsed.path, content: content ?? '' }, 200);
       }
 
       return jsonResp({ ok: false, error: { code: 'NOT_FOUND', message: `Route ${method} ${pathname} not found` } }, 404);

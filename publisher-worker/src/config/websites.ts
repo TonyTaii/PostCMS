@@ -112,7 +112,7 @@ export function resolveWebsiteConfig(
     language: siteSecret.language || payloadWebsite?.language || 'vi-VN',
     templateId: stored?.template_id || payloadWebsite?.template_id || 'NEWS01',
     templateVersion: stored?.template_version || payloadWebsite?.template_version || '1.0.0',
-    routePattern: siteSecret.routePattern || payloadWebsite?.route_pattern || '/news/{slug}',
+    routePattern: stored?.route_pattern || siteSecret.routePattern || payloadWebsite?.route_pattern || '/news/{slug}',
     storagePrefix: (siteSecret.storagePrefix ?? payloadWebsite?.storage_prefix ?? '').replace(/^\/+|\/+$/g, ''),
     bunnyStorageZone,
     bunnyRegion,

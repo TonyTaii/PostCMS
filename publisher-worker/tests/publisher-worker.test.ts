@@ -926,3 +926,91 @@ test('Test 9: Saves encrypted per-website Bunny Storage AccessKey via API and pu
   assert.equal(pubRes.status, 200);
   assert.ok(storage.files.has('zone-dynamic/news/dynamic-site-post/index.html'));
 });
+
+// ============================================================================
+// TEST 10: WP Migration — Custom route_pattern (/{slug}) + Adopt Without Overwrite
+// ============================================================================
+test('Test 10: Supports custom route_pattern (/{slug}) and Adopt merges legacy posts into sitemap without overwriting HTML', async () => {
+  const store = new MemoryPublisherStore();
+  const storage = new MockBunnyStorage();
+  const router = createRouter({ store, storage, fetcher: createMockFetcher() });
+  const env: WorkerEnv = { PUBLISHER_HMAC_SECRET: TEST_HMAC_SECRET };
+
+  // Configure site with root /{slug} route pattern (WordPress default)
+  await router(
+    await signedRequest('PUT', '/api/v1/websites/WP_SITE/config', {
+      site_name: 'WP Converted Static',
+      site_url: 'https://wpconverted.example.com',
+      route_pattern: '/{slug}',
+      bunny_storage_zone: 'zone-wp',
+      bunny_region: 'sg',
+      cdn_domain: 'https://wpconverted.example.com',
+      bunny_storage_key: 'wp-secret-key'
+    }),
+    env
+  );
+
+  // Pre-existing legacy HTML on Bunny Storage
+  storage.files.set('zone-wp/bai-viet-wp-cu/index.html', {
+    zone: 'zone-wp',
+    body: '<html><body>LEGACY WP HTML UNTOUCHED</body></html>',
+    contentType: 'text/html',
+    url: 'https://wpconverted.example.com/bai-viet-wp-cu/index.html'
+  });
+  const putsBeforeAdopt = storage.putCount;
+
+  // Adopt legacy post into D1 index (must NOT overwrite HTML!)
+  const legacyArt = makeSampleArticle('ART-WP-001', 'bai-viet-wp-cu', 'Tin Tuc', 'tin-tuc', 'https://wpconverted.example.com');
+  const adoptRes = await router(
+    await signedRequest('POST', '/api/v1/articles/adopt', {
+      website: { website_id: 'WP_SITE', template_id: 'NEWS01', template_version: '1.0.0' },
+      article_id: 'ART-WP-001',
+      article_url: 'https://wpconverted.example.com/bai-viet-wp-cu/',
+      content_json: legacyArt
+    }),
+    env
+  );
+  assert.equal(adoptRes.status, 200);
+  assert.equal(storage.putCount, putsBeforeAdopt, 'Adopt must not upload or overwrite HTML');
+  assert.equal(
+    String(storage.files.get('zone-wp/bai-viet-wp-cu/index.html')?.body),
+    '<html><body>LEGACY WP HTML UNTOUCHED</body></html>'
+  );
+
+  // Publish a brand-new post -> lands at /bai-viet-moi/index.html (respecting /{slug} route_pattern!)
+  const newArt = makeSampleArticle('ART-WP-002', 'bai-viet-moi', 'Tin Tuc', 'tin-tuc', 'https://wpconverted.example.com');
+  const pubRes = await router(
+    await signedRequest('POST', '/api/v1/articles/publish', {
+      api_version: '1.0',
+      batch_id: 'BATCH-WP',
+      job_id: 'JOB-WP-2',
+      action: 'publish',
+      website: { website_id: 'WP_SITE', template_id: 'NEWS01', template_version: '1.0.0' },
+      article: {
+        article_id: 'ART-WP-002',
+        slug: 'bai-viet-moi',
+        content_hash: await sha256Hex(JSON.stringify(newArt)),
+        content_json: newArt,
+        images: []
+      }
+    }),
+    env
+  );
+  assert.equal(pubRes.status, 200);
+  assert.ok(storage.files.has('zone-wp/bai-viet-moi/index.html'), 'New post must follow /{slug} route_pattern');
+
+  // Finalize merges BOTH adopted legacy post AND new post into sitemap.xml!
+  const finRes = await router(
+    await signedRequest('POST', '/api/v1/batches/finalize', {
+      batch_id: 'BATCH-WP',
+      website_id: 'WP_SITE',
+      action: 'finalize',
+      website: { website_id: 'WP_SITE', template_id: 'NEWS01', template_version: '1.0.0' }
+    }),
+    env
+  );
+  assert.equal(finRes.status, 200);
+  const sitemap = String(storage.files.get('zone-wp/sitemap.xml')?.body || '');
+  assert.ok(sitemap.includes('https://wpconverted.example.com/bai-viet-wp-cu/'), 'Adopted legacy post in sitemap');
+  assert.ok(sitemap.includes('https://wpconverted.example.com/bai-viet-moi/'), 'New post in sitemap');
+});

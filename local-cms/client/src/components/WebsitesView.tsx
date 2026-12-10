@@ -27,7 +27,8 @@ const EMPTY_SITE: WebsiteRecord = {
   website_config_json: '',
   publishing_status: 'active',
   template_id: 'NEWS01',
-  template_version: '1.0.0'
+  template_version: '1.0.0',
+  route_pattern: '/news/{slug}'
 };
 
 export function WebsitesView({ websites, onChanged }: Props) {
@@ -110,6 +111,22 @@ export function WebsitesView({ websites, onChanged }: Props) {
               </select>
             </div>
             <Input label="Template ID" value={editing.template_id} onChange={(v) => setEditing({ ...editing, template_id: v })} />
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Route Pattern (Cấu trúc URL bài viết)</label>
+              <select
+                value={editing.route_pattern || '/news/{slug}'}
+                onChange={(e) => setEditing({ ...editing, route_pattern: e.target.value })}
+                className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm font-mono"
+              >
+                <option value="/{slug}">/{'{slug}'} — Chuẩn WordPress gốc (domain.com/bai-viet/)</option>
+                <option value="/tin-tuc/{slug}">/tin-tuc/{'{slug}'} — Thư mục tin tức tiếng Việt</option>
+                <option value="/news/{slug}">/news/{'{slug}'} — Mặc định PostCMS</option>
+                <option value="/{category}/{slug}">/{'{category}'}/{'{slug}'} — Theo chuyên mục</option>
+              </select>
+              <p className="mt-0.5 text-[10px] text-slate-400">
+                Chọn khớp 100% đường dẫn WP cũ để giữ nguyên thứ hạng Google khi chuyển bài.
+              </p>
+            </div>
             {editing.storage_type === 'bunny' ? (
               <>
                 <Input label="Bunny Storage Zone" value={editing.bunny_storage_zone} onChange={(v) => setEditing({ ...editing, bunny_storage_zone: v })} />

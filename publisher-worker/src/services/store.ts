@@ -313,13 +313,14 @@ export class D1PublisherStore implements PublisherStore {
     await this.db
       .prepare(
         `INSERT INTO website_configs (
-          website_id, site_name, site_url, bunny_storage_zone, bunny_region,
+          website_id, site_name, site_url, route_pattern, bunny_storage_zone, bunny_region,
           bunny_pull_zone_id, cdn_domain, template_id, template_version,
           bunny_storage_key_enc, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(website_id) DO UPDATE SET
           site_name = excluded.site_name,
           site_url = excluded.site_url,
+          route_pattern = excluded.route_pattern,
           bunny_storage_zone = excluded.bunny_storage_zone,
           bunny_region = excluded.bunny_region,
           bunny_pull_zone_id = excluded.bunny_pull_zone_id,
@@ -336,6 +337,7 @@ export class D1PublisherStore implements PublisherStore {
         cfg.website_id,
         cfg.site_name,
         cfg.site_url,
+        cfg.route_pattern || '/news/{slug}',
         cfg.bunny_storage_zone,
         cfg.bunny_region,
         cfg.bunny_pull_zone_id,

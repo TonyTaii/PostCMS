@@ -23,6 +23,7 @@ import {
 import { fetchAvailableModels } from './services/ai.js';
 import { generateArticle, generateSeo } from './services/editorial.js';
 import { assertSafeUrl, extractSourceForArticle } from './services/extractor.js';
+import { executeMigration, scanMigration, type ExecuteMigrationRequest, type ScanMigrationRequest } from './services/migration.js';
 import {
   cancelPendingJobs,
   checkWorkerHealth,
@@ -250,6 +251,19 @@ app.get('/api/publish/batches', (c) => {
 
 app.get('/api/publish/logs', (c) => {
   return c.json({ ok: true, logs: listPublishLogs(250) });
+});
+
+// --- WP & STATIC MIGRATION CENTER ---
+app.post('/api/migration/scan', async (c) => {
+  const body = (await c.req.json()) as ScanMigrationRequest;
+  const result = await scanMigration(body);
+  return c.json({ ok: true, ...result });
+});
+
+app.post('/api/migration/execute', async (c) => {
+  const body = (await c.req.json()) as ExecuteMigrationRequest;
+  const result = await executeMigration(body);
+  return c.json({ ok: true, result });
 });
 
 // Serve production Vite build when running `npm start`

@@ -6,6 +6,11 @@ import type {
   PublishQueueRecord,
   WebsiteRecord
 } from '../../server/types.js';
+import type {
+  ExecuteMigrationRequest,
+  ScanMigrationRequest,
+  ScannedMigrationItem
+} from '../../server/services/migration.js';
 
 export interface WebsiteWithStats extends WebsiteRecord {
   stats: { total: number; published: number; approved: number; errors: number };
@@ -101,5 +106,23 @@ export const api = {
   cancelPending: (batchId?: string) =>
     req<{ cancelled: number }>('/api/publish/cancel', { method: 'POST', body: JSON.stringify({ batchId }) }),
   listBatches: () => req<{ batches: PublishBatchRecord[]; queue: PublishQueueRecord[] }>('/api/publish/batches'),
-  listLogs: () => req<{ logs: PublishLogRecord[] }>('/api/publish/logs')
+  listLogs: () => req<{ logs: PublishLogRecord[] }>('/api/publish/logs'),
+
+  scanMigration: (payload: ScanMigrationRequest) =>
+    req<{ items: ScannedMigrationItem[]; warnings: string[] }>('/api/migration/scan', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  executeMigration: (payload: ExecuteMigrationRequest) =>
+    req<{
+      result: {
+        migratedCount: number;
+        articleIds: string[];
+        adoptedCount: number;
+        errors: string[];
+      };
+    }>('/api/migration/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
 };

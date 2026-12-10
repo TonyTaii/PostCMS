@@ -1,8 +1,16 @@
 import { PublisherError } from '../utils/errors.js';
 import type { WebsiteRuntimeConfig } from '../types.js';
 
+export interface BunnyListEntry {
+  ObjectName: string;
+  Path: string;
+  IsDirectory: boolean;
+  Length: number;
+}
+
 export interface StorageAdapter {
   getFileText(website: WebsiteRuntimeConfig, relativePath: string): Promise<string | null>;
+  listDirectory?(website: WebsiteRuntimeConfig, relativeDir: string): Promise<BunnyListEntry[]>;
   putFile(
     website: WebsiteRuntimeConfig,
     relativePath: string,
@@ -44,6 +52,19 @@ export class BunnyStorageAdapter implements StorageAdapter {
     } catch {
       return null;
     }
+  }
+
+  async listDirectory(website: WebsiteRuntimeConfig, relativeDir: string): Promise<BunnyListEntry[]> {
+    const cleanDir = relativeDir.replace(/^\/+|\/+$/g, '');
+    const pathWithSlash = cleanDir ? `${cleanDir}/` : '';
+    const url = buildBunnyStorageUrl(website, pathWithSlash);
+    const resp = await this.fetcher(url, {
+      method: 'GET',
+      headers: { AccessKey: website.bunnyStorageKey, Accept: 'application/json' }
+    });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as BunnyListEntry[];
+    return Array.isArray(data) ? data : [];
   }
 
   async putFile(

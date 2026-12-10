@@ -51,6 +51,7 @@ export interface WebsiteRecord {
   publishing_status: string;
   template_id: string;
   template_version: string;
+  route_pattern: string;
 }
 
 export interface ArticleRecord {

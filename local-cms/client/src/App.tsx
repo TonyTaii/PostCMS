@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRightLeft,
   CheckCircle2,
   ExternalLink,
   FileText,
@@ -24,10 +25,11 @@ import type { ArticleRecord, PublishBatchRecord, PublishLogRecord, PublishQueueR
 import { REWRITE_TONES } from '../../server/types.js';
 import { api, type WebsiteWithStats } from './api.js';
 import { ArticleModal } from './components/ArticleModal.js';
+import { MigrationView } from './components/MigrationView.js';
 import { SettingsView } from './components/SettingsView.js';
 import { WebsitesView } from './components/WebsitesView.js';
 
-type NavView = 'dashboard' | 'project' | 'websites' | 'batches' | 'logs' | 'settings';
+type NavView = 'dashboard' | 'project' | 'websites' | 'migration' | 'batches' | 'logs' | 'settings';
 type StatusFilter = 'all' | 'draft' | 'approved' | 'published' | 'error';
 
 export function App() {
@@ -231,6 +233,7 @@ export function App() {
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4 text-[13px] font-medium">
           <NavBtn active={view === 'dashboard'} onClick={() => setView('dashboard')} icon={<LayoutDashboard className="h-4 w-4" />} label="Tổng quan" />
           <NavBtn active={view === 'websites'} onClick={() => setView('websites')} icon={<Globe className="h-4 w-4" />} label="Quản lý Websites" />
+          <NavBtn active={view === 'migration'} onClick={() => setView('migration')} icon={<ArrowRightLeft className="h-4 w-4" />} label="WP / Static Migration" />
           <NavBtn active={view === 'batches'} onClick={() => setView('batches')} icon={<ListChecks className="h-4 w-4" />} label="Publish Queue" />
           <NavBtn active={view === 'logs'} onClick={() => setView('logs')} icon={<ScrollText className="h-4 w-4" />} label="Lịch sử Publish" />
           <NavBtn active={view === 'settings'} onClick={() => setView('settings')} icon={<Settings className="h-4 w-4" />} label="Cài đặt & Keys" />
@@ -744,6 +747,8 @@ export function App() {
           )}
 
           {view === 'websites' && <WebsitesView websites={websites} onChanged={() => void loadWebsites()} />}
+
+          {view === 'migration' && <MigrationView websites={websites} onDone={() => void loadWebsites()} />}
 
           {view === 'batches' && (
             <div className="mx-auto max-w-6xl space-y-5 p-8">
