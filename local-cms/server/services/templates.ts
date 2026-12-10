@@ -215,10 +215,11 @@ export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'
 
   const articles = listArticles(websiteId);
   const indexItems = articles.length > 0 ? articles.map((a) => articleToIndexItem(a, site)) : createSampleIndexItems();
-  const baseTag =
+  const staticPrefix =
     tpl.static_folder_path && fs.existsSync(tpl.static_folder_path)
-      ? `<base href="/api/templates/${encodeURIComponent(websiteId)}/static/" />`
+      ? `/api/templates/${encodeURIComponent(websiteId)}/static/`
       : '';
+  const baseTag = staticPrefix ? `<base href="${staticPrefix}" />` : '';
 
   if (target === 'home') {
     const cardsHtml = indexItems
@@ -228,7 +229,7 @@ export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'
     const html = homeTpl
       .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site?.website_name || websiteId))
       .replace(/\{\{NEWS_GRID_CARDS\}\}/g, cardsHtml);
-    return injectBaseTag(html, baseTag);
+    return rewritePreviewAssetUrls(injectBaseTag(html, baseTag), staticPrefix);
   }
 
   const firstArticle = articles[0];
@@ -255,7 +256,7 @@ export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'
     relatedHtml,
     siteName: site?.website_name || websiteId
   });
-  return injectBaseTag(html, baseTag);
+  return rewritePreviewAssetUrls(injectBaseTag(html, baseTag), staticPrefix);
 }
 
 /**
@@ -665,6 +666,31 @@ function injectBaseTag(html: string, baseTag: string): string {
     return html.replace(/(<head\b[^>]*>)/i, `$1\n  ${baseTag}`);
   }
   return `${baseTag}\n${html}`;
+}
+
+/**
+ * Rewrites root-relative (/wp-content/...) and parent-relative (../wp-content/...)
+ * asset URLs so Live Preview loads 100% of CSS, JS, fonts, and images from the local static folder.
+ */
+function rewritePreviewAssetUrls(html: string, staticPrefix: string): string {
+  if (!staticPrefix) return html;
+  let out = html;
+  // 1. Rewrite href="/..." and src="/..." (excluding //cdn... and /api/...)
+  out = out.replace(
+    /(\b(?:href|src)=["'])\/(?!\/|api\/)([^"']+["'])/gi,
+    `$1${staticPrefix}$2`
+  );
+  // 2. Rewrite href="../..." and src="../..." (common in converted subfolder post HTML)
+  out = out.replace(
+    /(\b(?:href|src)=["'])(?:\.\.\/)+([^"']+["'])/gi,
+    `$1${staticPrefix}$2`
+  );
+  // 3. Rewrite CSS url('/...') or url("../...")
+  out = out.replace(
+    /(url\(\s*["']?)(?:\/(?!\/|api\/)|(?:\.\.\/)+)([^"')]+["']?\s*\))/gi,
+    `$1${staticPrefix}$2`
+  );
+  return out;
 }
 
 function escapeHtml(str: string): string {
