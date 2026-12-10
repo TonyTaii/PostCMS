@@ -161,13 +161,43 @@ export async function scanMigration(req: ScanMigrationRequest): Promise<{ items:
     if (!folder || !fs.existsSync(folder)) {
       throw new Error(`Thư mục Local không tồn tại: "${folder}"`);
     }
-    const htmlFiles = collectLocalStaticPostFiles(folder, limit);
+    let htmlFiles: string[] = [];
+    let effectiveSeoPlugin: MigrationSeoPlugin = req.seoPlugin || 'auto';
+    const manifestPath = path.join(folder, 'staticpress.manifest.json');
+    if (fs.existsSync(manifestPath)) {
+      try {
+        const spManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+          postPaths?: string[];
+          seoPlugin?: string;
+          routePattern?: string;
+          builder?: string;
+        };
+        if (Array.isArray(spManifest.postPaths) && spManifest.postPaths.length > 0) {
+          htmlFiles = spManifest.postPaths
+            .filter((p) => fs.existsSync(path.join(folder, p)))
+            .slice(0, limit);
+          if (effectiveSeoPlugin === 'auto' && (spManifest.seoPlugin === 'yoast' || spManifest.seoPlugin === 'rankmath')) {
+            effectiveSeoPlugin = spManifest.seoPlugin;
+          }
+          if (spManifest.routePattern && spManifest.routePattern !== routePattern) {
+            warnings.push(
+              `StaticPress Manifest phát hiện URL gốc dạng "${spManifest.routePattern}" (khác với cấu hình hiện tại "${routePattern}"). Nên chỉnh Route Pattern về "${spManifest.routePattern}" để giữ top SEO!`
+            );
+          }
+        }
+      } catch {
+        // Fallback to directory crawl
+      }
+    }
+    if (htmlFiles.length === 0) {
+      htmlFiles = collectLocalStaticPostFiles(folder, limit);
+    }
     if (htmlFiles.length === 0) warnings.push('Không tìm thấy file bài viết index.html nào trong thư mục Local.');
     for (const relPath of htmlFiles) {
       const html = fs.readFileSync(path.join(folder, relPath), 'utf8');
       const oldPath = normalizePath(relPath.replace(/\\/g, '/'));
       const baseOrigin = site.domain ? site.domain.replace(/\/+$/, '') : 'https://local-static.invalid';
-      rawItems.push(parseStaticOrWpHtml(html, `${baseOrigin}${oldPath}`, oldPath, req.seoPlugin || 'auto'));
+      rawItems.push(parseStaticOrWpHtml(html, `${baseOrigin}${oldPath}`, oldPath, effectiveSeoPlugin));
     }
   } else if (req.sourceMode === 'bunny_static') {
     const paths = await discoverBunnyPostPaths(site, limit, warnings);

@@ -365,6 +365,29 @@ export async function extractTemplatesWithAi(
   return { ...result, aiDetectedMap: extra };
 }
 
+interface StaticPressManifest {
+  schemaVersion?: number;
+  generator?: string;
+  siteUrl?: string;
+  rootRelativeUrls?: boolean;
+  builder?: string;
+  seoPlugin?: string;
+  routePattern?: string;
+  samplePostPath?: string | null;
+  postCount?: number;
+  postPaths?: string[];
+}
+
+function readStaticPressManifest(folder: string): StaticPressManifest | null {
+  const manifestPath = path.join(folder, 'staticpress.manifest.json');
+  if (!fs.existsSync(manifestPath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as StaticPressManifest;
+  } catch {
+    return null;
+  }
+}
+
 export function extractTemplatesFromStaticFolder(
   websiteId: string,
   staticFolderPath: string,
@@ -377,6 +400,13 @@ export function extractTemplatesFromStaticFolder(
   }
 
   const report: string[] = [];
+  const manifest = readStaticPressManifest(folder);
+  if (manifest) {
+    report.push(
+      `⚡ StaticPress Manifest: Builder=${manifest.builder || 'auto'} · SEO=${manifest.seoPlugin || 'auto'} · Route=${manifest.routePattern || '/{slug}'} · ${manifest.postCount ?? manifest.postPaths?.length ?? 0} bài viết.`
+    );
+  }
+
   const homePath = path.join(folder, 'index.html');
   let homeTemplate = DEFAULT_HOME_TEMPLATE;
   let cardTemplate = DEFAULT_CARD_TEMPLATE;
@@ -397,8 +427,11 @@ export function extractTemplatesFromStaticFolder(
     report.push('Không thấy index.html ở gốc thư mục Static — dùng mẫu mặc định cho Trang chủ.');
   }
 
-  // 2. Find sample post HTML (user-specified or auto-detect first post folder)
+  // 2. Find sample post HTML (user-specified -> StaticPress manifest -> auto-detect first post folder)
   let postRel = (samplePostRelPath || '').trim().replace(/^\/+/, '');
+  if (!postRel && manifest?.samplePostPath) {
+    postRel = manifest.samplePostPath.replace(/^\/+/, '');
+  }
   if (!postRel) {
     postRel = findFirstSamplePostHtml(folder);
   }
@@ -1273,14 +1306,19 @@ function extractPostTemplateFromHtml(rawHtml: string, aiHint?: AiStructureMap) {
     html = html.replace(/<\/head>/i, '  {{SEO_HEAD}}\n</head>');
   }
 
-  // 2. Replace main <h1> inner text with {{POST_TITLE}}
-  if (/<h1\b[^>]*>[\s\S]*?<\/h1>/i.test(html)) {
+  // 2. Replace main <h1> inner text with {{POST_TITLE}} (StaticPress data-postcms-title first)
+  if (/<h1\b[^>]*data-postcms-title=["']1["'][^>]*>[\s\S]*?<\/h1>/i.test(html)) {
+    html = html.replace(/(<h1\b[^>]*data-postcms-title=["']1["'][^>]*>)[\s\S]*?(<\/h1>)/i, '$1{{POST_TITLE}}$2');
+    notes.push('data-postcms-title → {{POST_TITLE}}');
+  } else if (/<h1\b[^>]*>[\s\S]*?<\/h1>/i.test(html)) {
     html = html.replace(/(<h1\b[^>]*>)[\s\S]*?(<\/h1>)/i, '$1{{POST_TITLE}}$2');
     notes.push('H1 → {{POST_TITLE}}');
   }
 
-  // 3. Detect multi-builder post content container (AI-detected class first, then heuristics)
-  const contentSelectors: RegExp[] = [];
+  // 3. Detect multi-builder post content container (StaticPress data-postcms-content -> AI-detected class -> heuristics)
+  const contentSelectors: RegExp[] = [
+    /<(?:div|article|section|main)\b[^>]+data-postcms-content=["']1["'][^>]*>/i
+  ];
   if (aiHint?.postContentClass) {
     contentSelectors.push(
       new RegExp(`<(?:div|article|section|main)\\b[^>]+class=["'][^"']*\\b${escapeRegExp(aiHint.postContentClass)}\\b[^"']*["'][^>]*>`, 'i')
@@ -1323,8 +1361,10 @@ function extractGridFromHtml(
   placeholder: string,
   aiCardClass?: string
 ): { templateHtml: string; cardHtml: string; cardCount: number } {
-  // Strategy 1: Multi-builder <div> card items (AI-detected class first, then Elementor/Flatsome/Divi/WPBakery/Bricks)
-  const divCardRegexes: RegExp[] = [];
+  // Strategy 1: Multi-builder card items (StaticPress data-postcms-card -> AI-detected class -> Elementor/Flatsome/Divi/WPBakery/Bricks)
+  const divCardRegexes: RegExp[] = [
+    /<(?:div|article|li)\b[^>]*\bdata-postcms-card=["']1["'][^>]*>/gi
+  ];
   if (aiCardClass) {
     divCardRegexes.push(
       new RegExp(`<(?:div|article|li)\\b[^>]*\\bclass=["'][^"']*\\b${escapeRegExp(aiCardClass)}\\b[^"']*["'][^>]*>`, 'gi')
