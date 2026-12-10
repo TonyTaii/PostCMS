@@ -10,6 +10,7 @@ import {
   updateArticleFields
 } from '../db.js';
 import type { PublishQueueRecord, WebsiteRecord } from '../types.js';
+import { getWebsiteTemplate, renderWebsiteBundleForBunny } from './templates.js';
 import { buildUniversalJson, computeContentHash, validateArticle } from './universal.js';
 
 export function isWorkerStaticBunnySite(site: WebsiteRecord): boolean {
@@ -149,6 +150,71 @@ export async function purgeWebsiteCache(websiteId: string) {
     { pull_zone_id: pullZoneId, website: buildWorkerWebsitePayload(site) }
   );
   return { ...res, via: 'cloudflare_worker' };
+}
+
+/**
+ * Re-renders ALL approved/published articles + Homepage Grid + sitemap.xml using the website's
+ * active Template Studio template and uploads them straight to Bunny Storage + purges Bunny CDN!
+ */
+export async function publishWebsiteTemplateToBunny(websiteId: string, onlyArticleIds?: string[]) {
+  const site = getWebsite(websiteId);
+  if (!site || !isWorkerStaticBunnySite(site)) {
+    throw new Error('Chỉ áp dụng cho website Static + Bunny.');
+  }
+
+  const bundle = renderWebsiteBundleForBunny(websiteId, onlyArticleIds);
+  const chunkSize = 8;
+  let totalUploaded = 0;
+  let cdnPurged = false;
+
+  for (let i = 0; i < bundle.files.length; i += chunkSize) {
+    const chunk = bundle.files.slice(i, i + chunkSize);
+    const isLast = i + chunkSize >= bundle.files.length;
+    const res = await callPublisherWorker<{ ok: boolean; uploaded_count: number; cdn_purged: boolean }>(
+      'POST',
+      `/api/v1/websites/${encodeURIComponent(websiteId)}/bunny/upload`,
+      {
+        website: buildWorkerWebsitePayload(site),
+        files: chunk,
+        purgeCache: isLast
+      }
+    );
+    totalUploaded += res.uploaded_count || chunk.length;
+    if (isLast) cdnPurged = Boolean(res.cdn_purged);
+  }
+
+  // Also trigger direct Bunny purge if user stored BUNNY_ACCOUNT_KEY locally and Worker didn't purge
+  if (!cdnPurged && site.bunny_pull_zone_id && getSetting('BUNNY_ACCOUNT_KEY').trim()) {
+    try {
+      await purgeWebsiteCache(websiteId);
+      cdnPurged = true;
+    } catch {
+      // non-fatal warning
+    }
+  }
+
+  appendPublishLog({
+    article_id: 'TEMPLATE-SYNC',
+    website_id: websiteId,
+    storage_type: 'bunny_worker',
+    commit_sha: `TPL-${Date.now()}`,
+    published_files: `${totalUploaded} files (${bundle.articleCount} articles)`,
+    image_files: '',
+    publication_time: new Date().toISOString(),
+    deployment_result: 'PUBLISHED',
+    error_details: '',
+    batch_id: '',
+    job_id: 'TEMPLATE-SYNC',
+    action: 'template_publish',
+    article_url: site.domain
+  });
+
+  return {
+    websiteId,
+    articleCount: bundle.articleCount,
+    uploadedCount: totalUploaded,
+    cdnPurged
+  };
 }
 
 export async function syncWebsiteConfigToWorker(site: WebsiteRecord, bunnyStorageKey?: string) {
@@ -371,6 +437,12 @@ export async function processBatch(optionalBatchId?: string) {
             website: buildWorkerWebsitePayload(site)
           }
         );
+        // If website uses a Custom Template Studio template, overlay the exact Custom Template HTML + Home Grid onto Bunny!
+        const tpl = getWebsiteTemplate(websiteId);
+        if (tpl.template_mode === 'custom_wp' || tpl.active_template_id !== 'TPL-NEWS01') {
+          const publishedIds = siteJobs.filter((j) => j.status === 'PUBLISHED').map((j) => j.article_id);
+          await publishWebsiteTemplateToBunny(websiteId, publishedIds);
+        }
         finalizedWebsites.push(websiteId);
         appendPublishLog({
           article_id: 'BATCH-FINALIZE',

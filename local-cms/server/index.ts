@@ -30,6 +30,7 @@ import {
   createBatch,
   deleteWebsiteConfigOnWorker,
   processBatch,
+  publishWebsiteTemplateToBunny,
   purgeWebsiteCache,
   rebuildWebsite,
   retryFailedJobs,
@@ -379,6 +380,11 @@ app.get('/api/templates/:websiteId/static/*', (c) => {
 app.post('/api/templates/:websiteId/build-local', (c) => {
   const res = buildLocalStaticSite(c.req.param('websiteId'));
   return c.json({ ok: true, build: res });
+});
+
+app.post('/api/templates/:websiteId/publish-bunny', async (c) => {
+  const res = await publishWebsiteTemplateToBunny(c.req.param('websiteId'));
+  return c.json({ ok: true, result: res });
 });
 
 app.post('/api/templates/:websiteId/auto-fix', (c) => {

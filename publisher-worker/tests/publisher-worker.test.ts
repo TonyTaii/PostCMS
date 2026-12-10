@@ -934,4 +934,19 @@ test('Test 10: Supports custom route_pattern (/{slug}) and Adopt merges legacy p
   const sitemap = String(storage.files.get('zone-wp/sitemap.xml')?.body || '');
   assert.ok(sitemap.includes('https://wpconverted.example.com/bai-viet-wp-cu/'), 'Adopted legacy post in sitemap');
   assert.ok(sitemap.includes('https://wpconverted.example.com/bai-viet-moi/'), 'New post in sitemap');
+
+  // Upload custom Template Studio HTML bundle directly to Bunny Storage
+  const upRes = await router(
+    await signedRequest('POST', '/api/v1/websites/WP_SITE/bunny/upload', {
+      files: [
+        { path: 'bai-viet-moi/index.html', content: '<html><body>CUSTOM TEMPLATE STUDIO HTML</body></html>', contentType: 'text/html; charset=utf-8' },
+        { path: 'index.html', content: '<html><body>CUSTOM HOME GRID</body></html>', contentType: 'text/html; charset=utf-8' }
+      ],
+      purgeCache: false
+    }),
+    env
+  );
+  assert.equal(upRes.status, 200);
+  assert.equal(String(storage.files.get('zone-wp/bai-viet-moi/index.html')?.body), '<html><body>CUSTOM TEMPLATE STUDIO HTML</body></html>');
+  assert.equal(String(storage.files.get('zone-wp/index.html')?.body), '<html><body>CUSTOM HOME GRID</body></html>');
 });

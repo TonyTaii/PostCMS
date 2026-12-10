@@ -154,6 +154,11 @@ export const api = {
       `/api/templates/${encodeURIComponent(websiteId)}/build-local`,
       { method: 'POST' }
     ),
+  publishTemplateToBunny: (websiteId: string) =>
+    req<{ result: { websiteId: string; articleCount: number; uploadedCount: number; cdnPurged: boolean } }>(
+      `/api/templates/${encodeURIComponent(websiteId)}/publish-bunny`,
+      { method: 'POST' }
+    ),
   autoFixTemplateSlots: (websiteId: string) =>
     req<{ template: WebsiteTemplateRecord; added: string[]; summary: string }>(
       `/api/templates/${encodeURIComponent(websiteId)}/auto-fix`,

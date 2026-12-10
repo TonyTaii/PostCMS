@@ -241,6 +241,34 @@ export function createRouter(deps: AppDependencies = {}) {
         return jsonResp({ ok: true, found: content !== null, path: parsed.path, content: content ?? '' }, 200);
       }
 
+      // POST /api/v1/websites/:id/bunny/upload (Upload rendered Custom Template HTML / index / sitemap directly to Bunny)
+      const bunnyUploadMatch = method === 'POST' ? pathname.match(/^\/api\/v1\/websites\/([^/]+)\/bunny\/upload$/) : null;
+      if (bunnyUploadMatch) {
+        const websiteId = decodeURIComponent(bunnyUploadMatch[1]);
+        const parsed = parseJsonBody(rawBody) as {
+          website?: PublishWebsitePayload;
+          files?: Array<{ path: string; content: string; contentType?: string }>;
+          purgeCache?: boolean;
+        };
+        if (!Array.isArray(parsed.files) || parsed.files.length === 0) {
+          throw new PublisherError('VALIDATION_ERROR', 'files array is required', 400, false);
+        }
+        const website = await resolveWebsiteConfigWithStore(websiteId, parsed.website, env, store);
+        const uploadedUrls: string[] = [];
+        for (const f of parsed.files) {
+          if (!f.path || typeof f.content !== 'string') continue;
+          const cleanPath = f.path.replace(/^\/+/, '');
+          const url = await storage.putFile(website, cleanPath, f.content, f.contentType || 'text/html; charset=utf-8');
+          uploadedUrls.push(url);
+        }
+        let cdnPurged = false;
+        if (parsed.purgeCache && website.bunnyPullZoneId && env.BUNNY_ACCOUNT_API_KEY) {
+          const purgeRes = await storage.purgePullZone(website.bunnyPullZoneId, env.BUNNY_ACCOUNT_API_KEY);
+          cdnPurged = purgeRes.purged;
+        }
+        return jsonResp({ ok: true, website_id: websiteId, uploaded_count: uploadedUrls.length, uploaded_urls: uploadedUrls, cdn_purged: cdnPurged }, 200);
+      }
+
       return jsonResp({ ok: false, error: { code: 'NOT_FOUND', message: `Route ${method} ${pathname} not found` } }, 404);
     } catch (err) {
       if (err instanceof PublisherError) {

@@ -980,6 +980,98 @@ export function buildLocalStaticSite(websiteId: string) {
   return { outDir, articleCount: articles.length, writtenFiles };
 }
 
+/**
+ * Renders all approved/published articles + Homepage Grid Loop + posts-index.json + sitemap.xml + robots.txt
+ * in memory using the website's active Template Studio template, ready to upload straight to Bunny Storage!
+ */
+export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: string[]) {
+  const site = getWebsite(websiteId);
+  if (!site) throw new Error(`Không tìm thấy website "${websiteId}"`);
+  const tpl = getWebsiteTemplate(websiteId);
+  const isCustom = tpl.template_mode === 'custom_wp' || tpl.active_template_id !== 'TPL-NEWS01';
+  const postTpl = isCustom && tpl.post_template_html ? tpl.post_template_html : DEFAULT_POST_TEMPLATE;
+  const cardTpl = isCustom && tpl.card_template_html ? tpl.card_template_html : DEFAULT_CARD_TEMPLATE;
+  const homeTpl = isCustom && tpl.home_template_html ? tpl.home_template_html : DEFAULT_HOME_TEMPLATE;
+
+  const articles = listArticles(websiteId)
+    .filter((a) => a.editorial_status === 'approved' || a.editorial_status === 'published')
+    .sort((a, b) => (b.publication_date || b.date_added).localeCompare(a.publication_date || a.date_added));
+
+  const indexItems = articles.map((a) => articleToIndexItem(a, site));
+  const filterSet = onlyArticleIds && onlyArticleIds.length > 0 ? new Set(onlyArticleIds) : null;
+  const files: Array<{ path: string; content: string; contentType: string }> = [];
+
+  // 1. posts-index.json
+  files.push({
+    path: 'posts-index.json',
+    content: JSON.stringify(indexItems, null, 2),
+    contentType: 'application/json; charset=utf-8'
+  });
+
+  // 2. Article HTML files (with real Related Posts Grid Loop!)
+  for (let i = 0; i < articles.length; i++) {
+    const art = articles[i];
+    if (filterSet && !filterSet.has(art.article_id)) continue;
+    const item = indexItems[i];
+    const universal = buildUniversalJson(art, site);
+
+    const sameCat = indexItems.filter((x) => x.slug !== item.slug && x.category === item.category);
+    const others = indexItems.filter((x) => x.slug !== item.slug && x.category !== item.category);
+    const relatedList = [...sameCat, ...others].slice(0, tpl.related_limit || 4);
+    const relatedHtml = relatedList.map((r) => renderCard(cardTpl, r)).join('\n');
+
+    const bodyHtml = renderBlocksHtml(universal.content.content);
+    const seoHead = buildSeoHeadForLocalBuild(universal, site, item.url);
+    const html = renderPostHtml(postTpl, {
+      seoHead,
+      title: item.title,
+      excerpt: item.excerpt,
+      category: item.category,
+      author: item.author,
+      date: item.date,
+      image: item.image,
+      contentHtml: bodyHtml,
+      relatedHtml,
+      siteName: site.website_name || websiteId
+    });
+
+    const relDir = item.relPath.replace(/^\/+|\/+$/g, '');
+    files.push({ path: `${relDir}/index.html`, content: html, contentType: 'text/html; charset=utf-8' });
+  }
+
+  // 3. Homepage index.html with latest Grid Loop Cards
+  const homeCardsHtml = indexItems
+    .slice(0, tpl.home_grid_limit || 6)
+    .map((item) => renderCard(cardTpl, item))
+    .join('\n');
+  const homeHtml = homeTpl
+    .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site.website_name || websiteId))
+    .replace(/\{\{NEWS_GRID_CARDS\}\}/g, homeCardsHtml);
+  files.push({ path: 'index.html', content: homeHtml, contentType: 'text/html; charset=utf-8' });
+
+  // 4. sitemap.xml & robots.txt
+  const domain = (site.domain || '').replace(/\/+$/, '');
+  const sitemapItems = [
+    `  <url>\n    <loc>${escapeHtml(domain)}/</loc>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>`,
+    ...indexItems.map(
+      (it) =>
+        `  <url>\n    <loc>${escapeHtml(it.url)}</loc>\n    <lastmod>${escapeHtml(it.isoDate)}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`
+    )
+  ].join('\n');
+  files.push({
+    path: 'sitemap.xml',
+    content: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemapItems}\n</urlset>\n`,
+    contentType: 'application/xml; charset=utf-8'
+  });
+  files.push({
+    path: 'robots.txt',
+    content: `User-agent: *\nAllow: /\n\nSitemap: ${domain}/sitemap.xml\n`,
+    contentType: 'text/plain; charset=utf-8'
+  });
+
+  return { isCustom, articleCount: articles.length, files };
+}
+
 // ---------------- EXTRACTION & RENDERING HELPERS ----------------
 
 interface IndexItem {

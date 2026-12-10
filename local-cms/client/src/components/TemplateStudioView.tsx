@@ -9,6 +9,7 @@ import {
   LayoutTemplate,
   Library,
   Loader2,
+  Rocket,
   Save,
   Sparkles,
   Trash2,
@@ -235,6 +236,31 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
     }
   }
 
+  async function handlePublishToBunny() {
+    if (!tpl) return;
+    if (
+      !confirm(
+        `Cập nhật TOÀN BỘ bài viết đã duyệt/đã xuất bản + Trang chủ Grid + Sitemap của "${websiteId}" lên Bunny Storage Live theo Template hiện tại?`
+      )
+    ) {
+      return;
+    }
+    setBusy(`Đang render & đẩy toàn bộ site "${websiteId}" lên Bunny Storage Live + Purge Cache...`);
+    setMsg('');
+    try {
+      await api.saveTemplate(websiteId, tpl);
+      const res = await api.publishTemplateToBunny(websiteId);
+      setMsg(
+        `Đã cập nhật Bunny Live THÀNH CÔNG! Đã render ${res.result.articleCount} bài (${res.result.uploadedCount} file gồm bài viết + Related Posts + index.html + sitemap.xml)` +
+          (res.result.cdnPurged ? ' · Đã tự động Purge Cache CDN!' : '')
+      );
+    } catch (err) {
+      setMsg(`Lỗi đẩy lên Bunny Live: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function handleBuildLocal() {
     if (!tpl) return;
     if (!confirm(`Build toàn bộ bài viết, Grid trang chủ, posts-index.json & sitemap.xml vào:\n${tpl.static_folder_path}?`)) {
@@ -305,9 +331,17 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
           <button
             disabled={Boolean(busy)}
             onClick={handleBuildLocal}
-            className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
           >
             <Hammer className="h-3.5 w-3.5" /> Build Local Static
+          </button>
+          <button
+            disabled={Boolean(busy)}
+            onClick={handlePublishToBunny}
+            title="Render lại toàn bộ bài đã publish + Grid trang chủ + sitemap theo Template này và đẩy thẳng lên Bunny Storage + Purge Cache"
+            className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:from-rose-700 hover:to-pink-700 disabled:opacity-50"
+          >
+            <Rocket className="h-3.5 w-3.5" /> Đẩy lên Bunny Live
           </button>
         </div>
       </div>
