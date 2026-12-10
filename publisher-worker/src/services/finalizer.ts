@@ -2,6 +2,7 @@ import { resolveTemplate } from '../config/templates.js';
 import { resolveWebsiteConfig } from '../config/websites.js';
 import { PublisherError } from '../utils/errors.js';
 import { escapeHtml } from '../utils/validation.js';
+import { loadSitePartials } from './partials.js';
 import type { StorageAdapter } from './storage.js';
 import type { PublisherStore } from './store.js';
 import type {
@@ -114,6 +115,7 @@ async function generateAndUploadSiteAssets(
   storage: StorageAdapter
 ): Promise<FinalizeWebsiteResult> {
   const template = resolveTemplate(website.templateId, website.templateVersion);
+  const partials = await loadSitePartials(website, storage);
   const uploadedFiles: string[] = [];
 
   // 1. News listing page (news/index.html)
@@ -123,7 +125,8 @@ async function generateAndUploadSiteAssets(
     pageDescription: `Cập nhật tin tức mới nhất từ ${website.siteName}`,
     canonicalUrl: `${website.siteUrl}/news/`,
     heading: 'Tin tức mới nhất',
-    articles: allPublished.slice(0, 50)
+    articles: allPublished.slice(0, 50),
+    partials
   });
   await storage.putFile(website, 'news/index.html', newsHtml, 'text/html; charset=utf-8');
   uploadedFiles.push('news/index.html');
@@ -135,7 +138,8 @@ async function generateAndUploadSiteAssets(
     pageDescription: `Trang chủ ${website.siteName}`,
     canonicalUrl: `${website.siteUrl}/`,
     heading: website.siteName,
-    articles: allPublished.slice(0, 24)
+    articles: allPublished.slice(0, 24),
+    partials
   });
   await storage.putFile(website, 'index.html', homeHtml, 'text/html; charset=utf-8');
   uploadedFiles.push('index.html');
@@ -150,7 +154,8 @@ async function generateAndUploadSiteAssets(
       pageDescription: `Bài viết chuyên mục ${catName} trên ${website.siteName}`,
       canonicalUrl: `${website.siteUrl}/category/${encodeURIComponent(catSlug)}/`,
       heading: catName,
-      articles: catArticles
+      articles: catArticles,
+      partials
     });
     const catPath = `category/${catSlug}/index.html`;
     await storage.putFile(website, catPath, catHtml, 'text/html; charset=utf-8');

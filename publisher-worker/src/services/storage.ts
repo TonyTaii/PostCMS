@@ -2,6 +2,7 @@ import { PublisherError } from '../utils/errors.js';
 import type { WebsiteRuntimeConfig } from '../types.js';
 
 export interface StorageAdapter {
+  getFileText(website: WebsiteRuntimeConfig, relativePath: string): Promise<string | null>;
   putFile(
     website: WebsiteRuntimeConfig,
     relativePath: string,
@@ -30,6 +31,20 @@ export function buildPublicCdnUrl(website: WebsiteRuntimeConfig, relativePath: s
 
 export class BunnyStorageAdapter implements StorageAdapter {
   constructor(private readonly fetcher: typeof fetch = fetch) {}
+
+  async getFileText(website: WebsiteRuntimeConfig, relativePath: string): Promise<string | null> {
+    const url = buildBunnyStorageUrl(website, relativePath);
+    try {
+      const resp = await this.fetcher(url, {
+        method: 'GET',
+        headers: { AccessKey: website.bunnyStorageKey }
+      });
+      if (!resp.ok) return null;
+      return await resp.text();
+    } catch {
+      return null;
+    }
+  }
 
   async putFile(
     website: WebsiteRuntimeConfig,

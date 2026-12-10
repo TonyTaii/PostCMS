@@ -9,10 +9,10 @@ BUNNY_CDN_DOMAIN = "https://cdn.example.com"
 ALLOWED_TIMESTAMP_SKEW_SECONDS = "300"
 
 # Bind Cloudflare D1 for persistent Job State, Batch State, Published Article Index, and Nonces:
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "postcms-publisher-db"
-# database_id = "REPLACE_WITH_D1_DATABASE_ID"
+ [[d1_databases]]
+ binding = "DB"
+ database_name = "postcms-publisher-db"
+ database_id = "1bc7591a-50f1-4fa5-9bce-b87899754f1f"
 
 # Configure Secrets via `wrangler secret put`:
 # - PUBLISHER_HMAC_SECRET

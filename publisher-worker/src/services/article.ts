@@ -2,6 +2,7 @@ import { resolveWebsiteConfig } from '../config/websites.js';
 import { PublisherError } from '../utils/errors.js';
 import { sha256Hex } from '../utils/hash.js';
 import { processArticleImages } from './images.js';
+import { loadSitePartials } from './partials.js';
 import { buildArticlePaths, renderArticleHtml } from './renderer.js';
 import type { StorageAdapter } from './storage.js';
 import type { PublisherStore } from './store.js';
@@ -132,8 +133,9 @@ export async function processPublishArticleJob(
       fetcher
     );
 
-    // 2. Render static HTML using versioned website template
-    const rendered = renderArticleHtml(hydratedArticle, website);
+    // 2. Load per-website partials & render static HTML using versioned website template
+    const partials = await loadSitePartials(website, storage);
+    const rendered = renderArticleHtml(hydratedArticle, website, partials);
 
     // 3. Upload rendered HTML to Bunny Storage
     job.status = 'UPLOADING';

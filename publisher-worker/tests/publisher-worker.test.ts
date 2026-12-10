@@ -28,6 +28,13 @@ class MockBunnyStorage implements StorageAdapter {
   public purgeCount = 0;
   public failNextPutMatching: string | null = null;
 
+  async getFileText(website: WebsiteRuntimeConfig, relativePath: string): Promise<string | null> {
+    const cleanRel = relativePath.replace(/^\/+/, '');
+    const entry = this.files.get(`${website.bunnyStorageZone}/${cleanRel}`);
+    if (!entry) return null;
+    return typeof entry.body === 'string' ? entry.body : new TextDecoder().decode(entry.body);
+  }
+
   async putFile(
     website: WebsiteRuntimeConfig,
     relativePath: string,
@@ -781,4 +788,83 @@ test('Test 7: Enforces Finalize LOCK_CONFLICT, JOB_IN_PROGRESS TTL takeover, and
     origBody.job.uploaded_files.some((f) => f.startsWith('media/ART-ORIG/featured-')),
     'Must download and upload originalUrl to Bunny media/ART-ORIG/featured-*'
   );
+});
+
+// ============================================================================
+// TEST 8: Per-Website Bunny Partials (/partials/header.html, footer.html, site-brand.css/js)
+// ============================================================================
+test('Test 8: Injects per-website /partials/header.html, /partials/footer.html, /assets/site-brand.css & .js', async () => {
+  const store = new MemoryPublisherStore();
+  const storage = new MockBunnyStorage();
+  const router = createRouter({ store, storage, fetcher: createMockFetcher() });
+  const env = createTestEnv();
+
+  // Seed custom branding partials & assets on SITE001 Bunny Storage
+  storage.files.set('zone-site001/partials/header.html', {
+    zone: 'zone-site001',
+    body: '<header class="custom-animated-header"><nav>Custom Brand Menu</nav></header>',
+    contentType: 'text/html',
+    url: 'https://cdn1.example.com/partials/header.html'
+  });
+  storage.files.set('zone-site001/partials/footer.html', {
+    zone: 'zone-site001',
+    body: '<footer class="custom-footer"><form id="newsletter-form"><input type="email" /></form></footer>',
+    contentType: 'text/html',
+    url: 'https://cdn1.example.com/partials/footer.html'
+  });
+  storage.files.set('zone-site001/assets/site-brand.css', {
+    zone: 'zone-site001',
+    body: '.custom-animated-header { animation: fadeIn 0.3s ease; }',
+    contentType: 'text/css',
+    url: 'https://cdn1.example.com/assets/site-brand.css'
+  });
+  storage.files.set('zone-site001/assets/site-brand.js', {
+    zone: 'zone-site001',
+    body: 'console.log("newsletter ready");',
+    contentType: 'application/javascript',
+    url: 'https://cdn1.example.com/assets/site-brand.js'
+  });
+
+  const art = makeSampleArticle('ART-PARTIAL', 'custom-brand-post', 'Cong Nghe', 'cong-nghe', 'https://techdaily.example.com');
+  const pubRes = await router(
+    await signedRequest('POST', '/api/v1/articles/publish', {
+      api_version: '1.0',
+      batch_id: 'BATCH-PARTIAL',
+      job_id: 'JOB-PARTIAL-1',
+      action: 'publish',
+      website: { website_id: 'SITE001', template_id: 'NEWS01', template_version: '1.0.0' },
+      article: {
+        article_id: 'ART-PARTIAL',
+        slug: 'custom-brand-post',
+        content_hash: await sha256Hex(JSON.stringify(art)),
+        content_json: art,
+        images: []
+      }
+    }),
+    env
+  );
+  assert.equal(pubRes.status, 200);
+
+  const articleHtml = String(storage.files.get('zone-site001/news/custom-brand-post/index.html')?.body || '');
+  assert.ok(articleHtml.includes('<header class="custom-animated-header">'), 'Custom header injected into article');
+  assert.ok(!articleHtml.includes('<header class="masthead">'), 'Default masthead replaced');
+  assert.ok(articleHtml.includes('<form id="newsletter-form">'), 'Custom footer form injected into article');
+  assert.ok(articleHtml.includes('/assets/site-brand.css'), 'site-brand.css linked');
+  assert.ok(articleHtml.includes('/assets/site-brand.js'), 'site-brand.js linked');
+
+  // Finalize listing pages also receive the same custom partials
+  const finRes = await router(
+    await signedRequest('POST', '/api/v1/batches/finalize', {
+      batch_id: 'BATCH-PARTIAL',
+      website_id: 'SITE001',
+      action: 'finalize',
+      website: { website_id: 'SITE001', template_id: 'NEWS01', template_version: '1.0.0' }
+    }),
+    env
+  );
+  assert.equal(finRes.status, 200);
+
+  const homeHtml = String(storage.files.get('zone-site001/index.html')?.body || '');
+  assert.ok(homeHtml.includes('<header class="custom-animated-header">'), 'Custom header injected into homepage');
+  assert.ok(homeHtml.includes('<form id="newsletter-form">'), 'Custom footer injected into homepage');
 });

@@ -2,6 +2,7 @@ import { escapeHtml } from '../../../utils/validation.js';
 import type {
   ContentBlock,
   PublishedArticleIndexEntry,
+  SitePartials,
   UniversalContentJson,
   WebsiteRuntimeConfig
 } from '../../../types.js';
@@ -12,6 +13,7 @@ export interface ArticleRenderInput {
   articleUrl: string;
   seoHeadTags: string;
   bodyHtml: string;
+  partials?: SitePartials;
 }
 
 export interface ListingRenderInput {
@@ -21,6 +23,7 @@ export interface ListingRenderInput {
   canonicalUrl: string;
   heading: string;
   articles: PublishedArticleIndexEntry[];
+  partials?: SitePartials;
 }
 
 export interface VersionedTemplate {
@@ -36,10 +39,23 @@ export const NEWS01_V1_0_0: VersionedTemplate = {
   version: '1.0.0',
 
   renderArticlePage(input: ArticleRenderInput): string {
-    const { article, website, seoHeadTags, bodyHtml } = input;
+    const { article, website, seoHeadTags, bodyHtml, partials } = input;
     const featured = article.media.featuredImage;
     const publishedAt = article.publication.publishedAt || article.createdAt;
     const source = article.content.source;
+    const headerBlock =
+      partials?.headerHtml ||
+      `<header class="masthead">
+    <p class="masthead-title"><a href="/">${escapeHtml(website.siteName)}</a></p>
+    <p class="masthead-sub">${escapeHtml(website.organizationName)}</p>
+  </header>`;
+    const footerBlock = partials?.footerHtml ? `\n  ${partials.footerHtml}` : '';
+    const brandCssTag = partials?.brandCssUrl
+      ? `\n  <link rel="stylesheet" href="${escapeHtml(partials.brandCssUrl)}" />`
+      : '';
+    const brandJsTag = partials?.brandJsUrl
+      ? `\n  <script src="${escapeHtml(partials.brandJsUrl)}" defer></script>`
+      : '';
 
     return `<!DOCTYPE html>
 <html lang="${escapeHtml(website.language)}">
@@ -47,13 +63,10 @@ export const NEWS01_V1_0_0: VersionedTemplate = {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   ${seoHeadTags}
-  <link rel="stylesheet" href="/assets/styles.css" />
+  <link rel="stylesheet" href="/assets/styles.css" />${brandCssTag}
 </head>
 <body>
-  <header class="masthead">
-    <p class="masthead-title"><a href="/">${escapeHtml(website.siteName)}</a></p>
-    <p class="masthead-sub">${escapeHtml(website.organizationName)}</p>
-  </header>
+  ${headerBlock}
 
   <main class="article-wrap">
     <nav class="breadcrumb" aria-label="Breadcrumb">
@@ -93,14 +106,27 @@ export const NEWS01_V1_0_0: VersionedTemplate = {
           : ''
       }
     </article>
-  </main>
+  </main>${footerBlock}${brandJsTag}
 </body>
 </html>
 `;
   },
 
   renderListingPage(input: ListingRenderInput): string {
-    const { website, pageTitle, pageDescription, canonicalUrl, heading, articles } = input;
+    const { website, pageTitle, pageDescription, canonicalUrl, heading, articles, partials } = input;
+    const headerBlock =
+      partials?.headerHtml ||
+      `<header class="masthead">
+    <p class="masthead-title"><a href="/">${escapeHtml(website.siteName)}</a></p>
+    <p class="masthead-sub">${escapeHtml(website.organizationName)}</p>
+  </header>`;
+    const footerBlock = partials?.footerHtml ? `\n  ${partials.footerHtml}` : '';
+    const brandCssTag = partials?.brandCssUrl
+      ? `\n  <link rel="stylesheet" href="${escapeHtml(partials.brandCssUrl)}" />`
+      : '';
+    const brandJsTag = partials?.brandJsUrl
+      ? `\n  <script src="${escapeHtml(partials.brandJsUrl)}" defer></script>`
+      : '';
     const cards = articles
       .map(
         (a) => `    <article class="listing-card">
@@ -122,19 +148,16 @@ export const NEWS01_V1_0_0: VersionedTemplate = {
   <meta name="description" content="${escapeHtml(pageDescription)}" />
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
   <meta name="robots" content="index, follow" />
-  <link rel="stylesheet" href="/assets/styles.css" />
+  <link rel="stylesheet" href="/assets/styles.css" />${brandCssTag}
 </head>
 <body>
-  <header class="masthead">
-    <p class="masthead-title"><a href="/">${escapeHtml(website.siteName)}</a></p>
-    <p class="masthead-sub">${escapeHtml(website.organizationName)}</p>
-  </header>
+  ${headerBlock}
   <main class="listing-wrap">
     <h1>${escapeHtml(heading)}</h1>
     <section class="listing-grid">
 ${cards}
     </section>
-  </main>
+  </main>${footerBlock}${brandJsTag}
 </body>
 </html>
 `;
