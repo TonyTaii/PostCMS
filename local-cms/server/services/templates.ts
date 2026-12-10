@@ -466,9 +466,9 @@ export const LAYOUT_PRESETS: Record<
   <p style="font-size:17px;font-weight:600;line-height:1.6;margin-bottom:20px;">{{POST_EXCERPT}}</p>
   <figure style="margin:0 0 24px;"><img src="{{POST_IMAGE}}" alt="{{POST_TITLE}}" style="width:100%;border-radius:6px;display:block;" /></figure>
   <article class="pcms-article-body" style="font-size:16.5px;line-height:1.8;">{{POST_CONTENT}}</article>
-  <section style="margin-top:48px;padding-top:24px;border-top:2px solid rgba(0,0,0,.12);">
-    <h2 style="font-size:20px;font-weight:800;margin:0 0 12px;">Đọc tiếp</h2>
-    <div>{{RELATED_POSTS}}</div>
+  <section class="pcms-related-section" style="margin-top:48px;padding-top:24px;border-top:2px solid rgba(0,0,0,.12);">
+    <h2 style="font-size:20px;font-weight:800;margin:0 0 18px;">Bài viết liên quan</h2>
+    <div class="pcms-related-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:20px;">{{RELATED_POSTS}}</div>
   </section>
 </main>`,
     gridWrapperHtml: `<section class="pcms-grid-classic" style="max-width:960px;margin:44px auto;padding:0 20px;">
@@ -550,6 +550,30 @@ export function applyPresetWithStaticShell(
   }
 
   if (scope === 'both' || scope === 'post_only') {
+    const responsiveHeaderOffsetSnippet = `<style>
+  .pcms-post-shell, .pcms-post-lux, .pcms-post-classic, .pcms-post-compact {
+    padding-top: calc(var(--pcms-header-h, 0px) + 32px) !important;
+  }
+</style>
+<script>
+(function(){
+  function syncHeaderOffset(){
+    var hdr = document.querySelector('[data-elementor-type="header"], header');
+    if (!hdr) return;
+    var pos = window.getComputedStyle(hdr).position;
+    var h = (pos === 'fixed' || pos === 'absolute' || pos === 'sticky') ? Math.ceil(hdr.getBoundingClientRect().height) : 0;
+    document.documentElement.style.setProperty('--pcms-header-h', h + 'px');
+  }
+  syncHeaderOffset();
+  window.addEventListener('load', syncHeaderOffset);
+  window.addEventListener('resize', syncHeaderOffset);
+  if (typeof ResizeObserver !== 'undefined') {
+    var el = document.querySelector('[data-elementor-type="header"], header');
+    if (el) new ResizeObserver(syncHeaderOffset).observe(el);
+  }
+})();
+</script>`;
+
     if (shell.hasShell) {
       postHtml = `<!DOCTYPE html>
 <html lang="vi">
@@ -559,11 +583,12 @@ ${shell.headerHtml}
 ${preset.postMainHtml}
 ${shell.footerHtml}
 ${shell.trailingScripts}
+${responsiveHeaderOffsetSnippet}
 </body>
 </html>`;
-      notes.push('Đã ghép cấu trúc Bài viết từ Preset vào đúng <head> (CSS/màu sắc), <header> và <footer> gốc của thư mục Static!');
+      notes.push('Đã ghép cấu trúc Bài viết (+ Grid Related Posts + tự động căn padding-top theo chiều cao Header ở mọi màn hình) vào đúng khung Static gốc!');
     } else {
-      postHtml = `<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">{{SEO_HEAD}}</head><body>${preset.postMainHtml}</body></html>`;
+      postHtml = `<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">{{SEO_HEAD}}</head><body>${preset.postMainHtml}${responsiveHeaderOffsetSnippet}</body></html>`;
       notes.push('Chưa có thư mục Static để tách Header/Footer — dùng khung HTML chuẩn cho Preset.');
     }
   }
@@ -638,7 +663,13 @@ export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'
   const homeTpl = isCustom && tpl.home_template_html ? tpl.home_template_html : DEFAULT_HOME_TEMPLATE;
 
   const articles = listArticles(websiteId);
-  const indexItems = articles.length > 0 ? articles.map((a) => articleToIndexItem(a, site)) : createSampleIndexItems();
+  const realItems = articles.map((a) => articleToIndexItem(a, site));
+  const sampleItems = createSampleIndexItems();
+  const minPreviewCount = Math.max((tpl.home_grid_limit || 6), (tpl.related_limit || 4) + 1);
+  const indexItems =
+    realItems.length >= minPreviewCount
+      ? realItems
+      : [...realItems, ...sampleItems.slice(0, minPreviewCount - realItems.length)];
   const staticPrefix =
     tpl.static_folder_path && fs.existsSync(tpl.static_folder_path)
       ? `/api/templates/${encodeURIComponent(websiteId)}/static/`
