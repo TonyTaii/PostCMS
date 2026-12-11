@@ -168,11 +168,18 @@ pub fn detect_is_post(doc: &NodeRef, page_file: &str) -> bool {
             {
                 return true;
             }
-            if has_class(&node, "archive")
-                || has_class(&node, "paged")
-                || has_class(&node, "category")
-                || has_class(&node, "blog")
-            {
+            let body_cls = get_attr(&node, "class").unwrap_or_default().to_ascii_lowercase();
+            let is_wp_page = body_cls.split_whitespace().any(|c| {
+                c == "page"
+                    || c == "page-template"
+                    || c == "page-template-default"
+                    || c.starts_with("page-id-")
+                    || c == "archive"
+                    || c == "paged"
+                    || c == "category"
+                    || c == "blog"
+            });
+            if is_wp_page {
                 return false;
             }
         } else if name == "meta" {

@@ -124,9 +124,16 @@ function isArchiveOrNonPostHtml(html: string): boolean {
   const bodyM = html.match(/<body\b[^>]*\bclass=["']([^"']+)["']/i);
   if (bodyM) {
     const classes = bodyM[1].toLowerCase().split(/\s+/);
-    const hasSinglePost = classes.includes('single-post') || classes.includes('type-post');
+    const hasSinglePost =
+      classes.includes('single-post') ||
+      classes.includes('type-post') ||
+      classes.some((c) => c.startsWith('single-format-'));
     if (!hasSinglePost) {
       if (
+        classes.includes('page') ||
+        classes.includes('page-template') ||
+        classes.includes('page-template-default') ||
+        classes.some((c) => /^page-id-\d+$/.test(c)) ||
         classes.includes('archive') ||
         classes.includes('paged') ||
         classes.includes('blog') ||
@@ -139,10 +146,46 @@ function isArchiveOrNonPostHtml(html: string): boolean {
       }
     }
   }
-  const hasCollectionPage = /"@type"\s*:\s*"(?:CollectionPage|SearchResultsPage)"/i.test(html);
+  const hasNonPostSchema = /"@type"\s*:\s*"(?:CollectionPage|SearchResultsPage|ContactPage|AboutPage|FAQPage)"/i.test(html);
   const hasArticleSchema = /"@type"\s*:\s*"(?:Article|NewsArticle|BlogPosting)"/i.test(html);
-  if (hasCollectionPage && !hasArticleSchema) return true;
+  if (hasNonPostSchema && !hasArticleSchema) return true;
   return false;
+}
+
+function collectLocalPostSitemapPaths(folder: string, limit: number): string[] {
+  const results: string[] = [];
+  const seen = new Set<string>();
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const postSitemaps = entries
+    .filter((e) => e.isFile() && /^post-sitemap\d*\.xml$/i.test(e.name))
+    .map((e) => e.name)
+    .sort();
+
+  for (const smName of postSitemaps) {
+    try {
+      const xml = fs.readFileSync(path.join(folder, smName), 'utf8');
+      const locs = extractLocsFromSitemap(xml);
+      for (const loc of locs) {
+        if (results.length >= limit) break;
+        const p = normalizePath(loc);
+        if (isNonPostPath(p)) continue;
+        const relFile = `${p.replace(/^\/+|\/+$/g, '')}/index.html`;
+        if (seen.has(relFile)) continue;
+        if (fs.existsSync(path.join(folder, relFile))) {
+          seen.add(relFile);
+          results.push(relFile);
+        }
+      }
+    } catch {
+      // ignore malformed sitemap
+    }
+  }
+  return results;
 }
 
 function normalizePath(p: string): string {
@@ -220,32 +263,35 @@ export async function scanMigration(req: ScanMigrationRequest): Promise<{ items:
     let htmlFiles: string[] = [];
     let effectiveSeoPlugin: MigrationSeoPlugin = req.seoPlugin || 'auto';
     const manifestPath = path.join(folder, 'staticpress.manifest.json');
+    let spManifest: { postPaths?: string[]; seoPlugin?: string; routePattern?: string; builder?: string } | null = null;
     if (fs.existsSync(manifestPath)) {
       try {
-        const spManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
-          postPaths?: string[];
-          seoPlugin?: string;
-          routePattern?: string;
-          builder?: string;
-        };
-        if (Array.isArray(spManifest.postPaths) && spManifest.postPaths.length > 0) {
-          htmlFiles = spManifest.postPaths
-            .filter((p) => fs.existsSync(path.join(folder, p)))
-            .slice(0, limit);
-          if (effectiveSeoPlugin === 'auto' && (spManifest.seoPlugin === 'yoast' || spManifest.seoPlugin === 'rankmath')) {
-            effectiveSeoPlugin = spManifest.seoPlugin;
-          }
-          if (spManifest.routePattern && spManifest.routePattern !== routePattern) {
-            warnings.push(
-              `StaticPress Manifest phát hiện URL gốc dạng "${spManifest.routePattern}" (khác với cấu hình hiện tại "${routePattern}"). Nên chỉnh Route Pattern về "${spManifest.routePattern}" để giữ top SEO!`
-            );
-          }
+        spManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        if (spManifest && effectiveSeoPlugin === 'auto' && (spManifest.seoPlugin === 'yoast' || spManifest.seoPlugin === 'rankmath')) {
+          effectiveSeoPlugin = spManifest.seoPlugin;
+        }
+        if (spManifest?.routePattern && spManifest.routePattern !== routePattern) {
+          warnings.push(
+            `StaticPress Manifest phát hiện URL gốc dạng "${spManifest.routePattern}" (khác với cấu hình hiện tại "${routePattern}"). Nên chỉnh Route Pattern về "${spManifest.routePattern}" để giữ top SEO!`
+          );
         }
       } catch {
-        // Fallback to directory crawl
+        // ignore
       }
     }
+
+    // Tier 1 (Most accurate): Read post-sitemap*.xml if present (100% WordPress Posts, excludes all Pages!)
+    const sitemapPosts = collectLocalPostSitemapPaths(folder, limit);
+    if (sitemapPosts.length > 0) {
+      htmlFiles = sitemapPosts;
+    } else if (spManifest && Array.isArray(spManifest.postPaths) && spManifest.postPaths.length > 0) {
+      // Tier 2: StaticPress manifest postPaths
+      htmlFiles = spManifest.postPaths
+        .filter((p) => fs.existsSync(path.join(folder, p)))
+        .slice(0, limit);
+    }
     if (htmlFiles.length === 0) {
+      // Tier 3: Directory crawl with strict HTML Page vs Post filter
       htmlFiles = collectLocalStaticPostFiles(folder, limit);
     }
     if (htmlFiles.length === 0) warnings.push('Không tìm thấy file bài viết index.html nào trong thư mục Local.');
@@ -846,24 +892,27 @@ function collectLocalStaticPostFiles(rootDir: string, limit: number): string[] {
 }
 
 async function discoverBunnyPostPaths(site: WebsiteRecord, limit: number, warnings: string[]): Promise<string[]> {
-  // Strategy 1: Read sitemap.xml from Bunny Storage (fastest & most accurate!)
-  try {
-    const smRes = await callPublisherWorker<{ ok: boolean; found: boolean; content: string }>(
-      'POST',
-      `/api/v1/websites/${encodeURIComponent(site.website_id)}/bunny/read`,
-      { path: 'sitemap.xml', website: buildWorkerWebsitePayload(site) }
-    );
-    if (smRes.found && smRes.content) {
-      const locs = extractLocsFromSitemap(smRes.content)
-        .map((loc) => normalizePath(loc))
-        .filter((p) => !isNonPostPath(p) && !isIgnoredPath(p));
-      if (locs.length > 0) {
-        return locs.slice(0, limit).map((p) => `${p.replace(/^\/+|\/+$/g, '')}/index.html`);
+  // Strategy 1: Read post-sitemap.xml first (100% WP Posts), then fallback to sitemap.xml
+  for (const smFile of ['post-sitemap.xml', 'sitemap.xml']) {
+    try {
+      const smRes = await callPublisherWorker<{ ok: boolean; found: boolean; content: string }>(
+        'POST',
+        `/api/v1/websites/${encodeURIComponent(site.website_id)}/bunny/read`,
+        { path: smFile, website: buildWorkerWebsitePayload(site) }
+      );
+      if (smRes.found && smRes.content) {
+        const locs = extractLocsFromSitemap(smRes.content)
+          .map((loc) => normalizePath(loc))
+          .filter((p) => !isNonPostPath(p) && !isIgnoredPath(p));
+        if (locs.length > 0) {
+          return locs.slice(0, limit).map((p) => `${p.replace(/^\/+|\/+$/g, '')}/index.html`);
+        }
       }
+    } catch {
+      // try next
     }
-  } catch {
-    warnings.push('Không đọc được sitemap.xml trên Bunny, chuyển sang quét thư mục...');
   }
+  warnings.push('Không đọc được post-sitemap.xml / sitemap.xml trên Bunny, chuyển sang quét thư mục...');
 
   // Strategy 2: Directory listing via Worker Bunny List API
   const found: string[] = [];
