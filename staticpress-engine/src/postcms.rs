@@ -121,13 +121,40 @@ pub fn detect_seo_plugin(raw_html: &str) -> Option<String> {
 /// Detect whether the parsed document represents a WordPress single post/article.
 pub fn detect_is_post(doc: &NodeRef, page_file: &str) -> bool {
     let norm = page_file.replace('\\', "/");
-    if norm == "index.html"
+    let trimmed = norm.trim_end_matches("/index.html").trim_matches('/');
+    let segs: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.is_empty()
+        || norm == "index.html"
         || norm.starts_with("category/")
         || norm.starts_with("tag/")
         || norm.starts_with("author/")
         || norm.starts_with("page/")
     {
         return false;
+    }
+    // Reject pagination pages (e.g. tin-tuc/3/index.html, news/2/index.html)
+    if let Some(last) = segs.last() {
+        if last.chars().all(|c| c.is_ascii_digit()) {
+            return false;
+        }
+    }
+    // Reject top-level archive / utility pages (e.g. tin-tuc/index.html, news/index.html, lien-he/index.html)
+    if segs.len() == 1 {
+        let s = segs[0].to_ascii_lowercase();
+        if matches!(
+            s.as_str(),
+            "news"
+                | "tin-tuc"
+                | "blog"
+                | "bai-viet"
+                | "su-kien"
+                | "lien-he"
+                | "contact"
+                | "gioi-thieu"
+                | "about"
+        ) {
+            return false;
+        }
     }
 
     for node in doc.descendants() {
@@ -141,12 +168,12 @@ pub fn detect_is_post(doc: &NodeRef, page_file: &str) -> bool {
             {
                 return true;
             }
-            if has_class(&node, "home")
-                || has_class(&node, "archive")
+            if has_class(&node, "archive")
+                || has_class(&node, "paged")
                 || has_class(&node, "category")
-                || has_class(&node, "page-template-default")
+                || has_class(&node, "blog")
             {
-                // Still check og:type=article in case of custom post templates, so don't early-return false yet
+                return false;
             }
         } else if name == "meta" {
             let prop = get_attr(&node, "property")

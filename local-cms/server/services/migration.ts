@@ -89,6 +89,62 @@ const IGNORED_DIRS = new Set([
   '_next'
 ]);
 
+const NON_POST_ROOT_SLUGS = new Set([
+  'news',
+  'tin-tuc',
+  'blog',
+  'bai-viet',
+  'su-kien',
+  'events',
+  'lien-he',
+  'contact',
+  'gioi-thieu',
+  'about',
+  'about-us',
+  'chinh-sach-bao-mat',
+  'privacy-policy',
+  'dieu-khoan',
+  'terms'
+]);
+
+function isNonPostPath(rawPath: string): boolean {
+  const clean = normalizePath(rawPath).replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (!clean) return true;
+  const segs = clean.split('/').filter(Boolean);
+  if (segs.length === 0) return true;
+  if (IGNORED_DIRS.has(segs[0])) return true;
+  // Pagination pages: /tin-tuc/2/, /tin-tuc/3/, /news/4/, /page/2/, /2/
+  if (/^\d+$/.test(segs[segs.length - 1])) return true;
+  // Root archive / listing / utility pages (e.g. /tin-tuc/, /news/, /lien-he/)
+  if (segs.length === 1 && NON_POST_ROOT_SLUGS.has(segs[0])) return true;
+  return false;
+}
+
+function isArchiveOrNonPostHtml(html: string): boolean {
+  const bodyM = html.match(/<body\b[^>]*\bclass=["']([^"']+)["']/i);
+  if (bodyM) {
+    const classes = bodyM[1].toLowerCase().split(/\s+/);
+    const hasSinglePost = classes.includes('single-post') || classes.includes('type-post');
+    if (!hasSinglePost) {
+      if (
+        classes.includes('archive') ||
+        classes.includes('paged') ||
+        classes.includes('blog') ||
+        classes.includes('category') ||
+        classes.includes('tag') ||
+        classes.includes('search') ||
+        classes.includes('error404')
+      ) {
+        return true;
+      }
+    }
+  }
+  const hasCollectionPage = /"@type"\s*:\s*"(?:CollectionPage|SearchResultsPage)"/i.test(html);
+  const hasArticleSchema = /"@type"\s*:\s*"(?:Article|NewsArticle|BlogPosting)"/i.test(html);
+  if (hasCollectionPage && !hasArticleSchema) return true;
+  return false;
+}
+
 function normalizePath(p: string): string {
   const clean = p.replace(/^https?:\/\/[^/]+/i, '').replace(/index\.html$/i, '').replace(/^\/+|\/+$/g, '');
   return clean ? `/${clean}/` : '/';
@@ -193,15 +249,33 @@ export async function scanMigration(req: ScanMigrationRequest): Promise<{ items:
       htmlFiles = collectLocalStaticPostFiles(folder, limit);
     }
     if (htmlFiles.length === 0) warnings.push('Không tìm thấy file bài viết index.html nào trong thư mục Local.');
+    let skippedNonPosts = 0;
     for (const relPath of htmlFiles) {
-      const html = fs.readFileSync(path.join(folder, relPath), 'utf8');
       const oldPath = normalizePath(relPath.replace(/\\/g, '/'));
+      if (isNonPostPath(oldPath)) {
+        skippedNonPosts++;
+        continue;
+      }
+      const html = fs.readFileSync(path.join(folder, relPath), 'utf8');
+      if (isArchiveOrNonPostHtml(html)) {
+        skippedNonPosts++;
+        continue;
+      }
       const baseOrigin = site.domain ? site.domain.replace(/\/+$/, '') : 'https://local-static.invalid';
       rawItems.push(parseStaticOrWpHtml(html, `${baseOrigin}${oldPath}`, oldPath, effectiveSeoPlugin));
     }
+    if (skippedNonPosts > 0) {
+      warnings.push(`Đã tự động bỏ qua ${skippedNonPosts} trang danh mục / phân trang (không phải bài viết).`);
+    }
   } else if (req.sourceMode === 'bunny_static') {
     const paths = await discoverBunnyPostPaths(site, limit, warnings);
+    let skippedNonPosts = 0;
     for (const relHtmlPath of paths) {
+      const oldPath = normalizePath(relHtmlPath);
+      if (isNonPostPath(oldPath)) {
+        skippedNonPosts++;
+        continue;
+      }
       try {
         const fileRes = await callPublisherWorker<{ ok: boolean; found: boolean; content: string }>(
           'POST',
@@ -209,12 +283,18 @@ export async function scanMigration(req: ScanMigrationRequest): Promise<{ items:
           { path: relHtmlPath, website: buildWorkerWebsitePayload(site) }
         );
         if (!fileRes.found || !fileRes.content) continue;
-        const oldPath = normalizePath(relHtmlPath);
+        if (isArchiveOrNonPostHtml(fileRes.content)) {
+          skippedNonPosts++;
+          continue;
+        }
         const baseOrigin = site.domain ? site.domain.replace(/\/+$/, '') : `https://${site.bunny_storage_zone}.b-cdn.net`;
         rawItems.push(parseStaticOrWpHtml(fileRes.content, `${baseOrigin}${oldPath}`, oldPath, req.seoPlugin || 'auto'));
       } catch (err) {
         warnings.push(`Lỗi đọc ${relHtmlPath}: ${err instanceof Error ? err.message : String(err)}`);
       }
+    }
+    if (skippedNonPosts > 0) {
+      warnings.push(`Đã tự động bỏ qua ${skippedNonPosts} trang danh mục / phân trang (không phải bài viết).`);
     }
   }
 
@@ -756,9 +836,7 @@ function collectLocalStaticPostFiles(rootDir: string, limit: number): string[] {
         if (IGNORED_DIRS.has(e.name.toLowerCase())) continue;
         walk(relDir ? `${relDir}/${e.name}` : e.name);
       } else if (e.isFile() && e.name.toLowerCase() === 'index.html' && relDir) {
-        // Ignore top-level /news/index.html or /tin-tuc/index.html listing pages
-        const clean = relDir.toLowerCase().replace(/^\/+|\/+$/g, '');
-        if (clean === 'news' || clean === 'tin-tuc' || clean === 'blog') continue;
+        if (isNonPostPath(relDir)) continue;
         results.push(`${relDir}/index.html`);
       }
     }
@@ -778,7 +856,7 @@ async function discoverBunnyPostPaths(site: WebsiteRecord, limit: number, warnin
     if (smRes.found && smRes.content) {
       const locs = extractLocsFromSitemap(smRes.content)
         .map((loc) => normalizePath(loc))
-        .filter((p) => p !== '/' && p !== '/news/' && p !== '/tin-tuc/' && !isIgnoredPath(p));
+        .filter((p) => !isNonPostPath(p) && !isIgnoredPath(p));
       if (locs.length > 0) {
         return locs.slice(0, limit).map((p) => `${p.replace(/^\/+|\/+$/g, '')}/index.html`);
       }
@@ -805,8 +883,7 @@ async function discoverBunnyPostPaths(site: WebsiteRecord, limit: number, warnin
         if (IGNORED_DIRS.has(name.toLowerCase())) continue;
         await scanDir(dir ? `${dir}/${name}` : name, depth + 1);
       } else if (name.toLowerCase() === 'index.html' && dir) {
-        const clean = dir.toLowerCase();
-        if (clean === 'news' || clean === 'tin-tuc' || clean === 'blog') continue;
+        if (isNonPostPath(dir)) continue;
         found.push(`${dir}/index.html`);
       }
     }
