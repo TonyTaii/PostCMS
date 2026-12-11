@@ -6,6 +6,7 @@ import {
   db,
   deleteArticle,
   deleteWebsite,
+  emitDbMutation,
   generateNextArticleId,
   getArticle,
   getPublicSettings,
@@ -20,6 +21,13 @@ import {
   upsertWebsite
 } from './db.js';
 import { fetchAvailableModels } from './services/ai.js';
+import {
+  getD1SyncStatus,
+  pushAllLocalToD1,
+  startD1RealtimeSyncLoop,
+  stopD1RealtimeSyncLoop,
+  syncWithD1Now
+} from './services/d1sync.js';
 import { generateArticle, generateSeo, rewriteDraftInMemory, type RewriteDraftInput } from './services/editorial.js';
 import { assertSafeUrl, extractSourceForArticle } from './services/extractor.js';
 import { executeMigration, scanMigration, type ExecuteMigrationRequest, type ScanMigrationRequest } from './services/migration.js';
@@ -114,7 +122,24 @@ app.post('/api/settings', async (c) => {
     const val = body[k];
     if (typeof val === 'string' && val.trim()) setSetting(dbKey, val.trim());
   }
-  return c.json({ ok: true, settings: getPublicSettings() });
+  if (body.publisherWorkerUrl !== undefined || body.publisherHmacSecret !== undefined) {
+    void syncWithD1Now(false).catch(() => {});
+  }
+  return c.json({ ok: true, settings: getPublicSettings(), d1Sync: getD1SyncStatus() });
+});
+
+// --- REALTIME D1 SYNC ---
+app.get('/api/d1-sync/status', (c) => c.json({ ok: true, status: getD1SyncStatus() }));
+
+app.post('/api/d1-sync/sync', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { fullResync?: boolean };
+  const result = await syncWithD1Now(Boolean(body.fullResync));
+  return c.json({ ok: true, ...result });
+});
+
+app.post('/api/d1-sync/push-all', async (c) => {
+  const result = await pushAllLocalToD1();
+  return c.json({ ok: true, ...result });
 });
 
 app.get('/api/ai/models', async (c) => {
@@ -228,6 +253,7 @@ app.post('/api/websites/:websiteId/articles/import', async (c) => {
       settings.editorialStyle,
       settings.defaultAuthor
     );
+    emitDbMutation({ entityType: 'article', entityKey: `${websiteId}::${articleId}` });
     created.push(articleId);
   }
   return c.json({ ok: true, created });
@@ -264,6 +290,8 @@ app.post('/api/websites/:websiteId/articles/manual', async (c) => {
   const { article_id: _a, website_id: _w, id: _id, ...rest } = body;
   if (Object.keys(rest).length > 0) {
     updateArticleFields(websiteId, articleId, { ...rest, modified_date: now });
+  } else {
+    emitDbMutation({ entityType: 'article', entityKey: `${websiteId}::${articleId}` });
   }
   return c.json({ ok: true, article: getArticle(websiteId, articleId) });
 });
@@ -606,10 +634,12 @@ export async function startServer(preferredPort = Number(process.env.PORT || '30
     bound = await tryListen(0);
   }
 
+  startD1RealtimeSyncLoop();
   console.log(`PostCMS Local Newsroom running at http://127.0.0.1:${bound.port}`);
   return {
     port: bound.port,
     close: async () => {
+      stopD1RealtimeSyncLoop();
       stopAllStaticPressProcesses();
       await stopStaticPreviewServer();
       await new Promise<void>((resolve) => bound.server.close(() => resolve()));

@@ -10,6 +10,8 @@ import { PublisherError } from './utils/errors.js';
 import { encryptSecret, sha256Hex } from './utils/hash.js';
 import { validatePublishRequest, validateUniversalContentJson } from './utils/validation.js';
 import type {
+  CmsSyncEntityType,
+  CmsSyncRecord,
   FinalizeBatchRequest,
   PublishedArticleIndexEntry,
   PublishWebsitePayload,
@@ -281,6 +283,80 @@ export function createRouter(deps: AppDependencies = {}) {
           cdnPurged = purgeRes.purged;
         }
         return jsonResp({ ok: true, website_id: websiteId, uploaded_count: uploadedUrls.length, uploaded_urls: uploadedUrls, cdn_purged: cdnPurged }, 200);
+      }
+
+      // POST /api/v1/cms/sync/pull (Realtime multi-device D1 CMS pull — HMAC-signed body)
+      if (method === 'POST' && pathname === '/api/v1/cms/sync/pull') {
+        const parsed = rawBody ? (parseJsonBody(rawBody) as { since?: string; limit?: number }) : {};
+        const since = String(parsed.since || '').trim();
+        const limit = Number(parsed.limit || 200);
+        const result = await store.listCmsSyncRecords(since, limit);
+        return jsonResp(
+          {
+            ok: true,
+            records: result.records,
+            has_more: result.has_more,
+            server_time: new Date().toISOString()
+          },
+          200
+        );
+      }
+
+      // GET /api/v1/cms/sync?since=<iso>&limit=<n> (Alias)
+      if (method === 'GET' && pathname === '/api/v1/cms/sync') {
+        const since = (url.searchParams.get('since') || '').trim();
+        const limit = Number(url.searchParams.get('limit') || '200');
+        const result = await store.listCmsSyncRecords(since, limit);
+        return jsonResp(
+          {
+            ok: true,
+            records: result.records,
+            has_more: result.has_more,
+            server_time: new Date().toISOString()
+          },
+          200
+        );
+      }
+
+      // POST /api/v1/cms/sync/push (Realtime multi-device D1 CMS push)
+      if (method === 'POST' && pathname === '/api/v1/cms/sync/push') {
+        const parsed = parseJsonBody(rawBody) as {
+          client_id?: string;
+          records?: Array<{
+            entity_type?: string;
+            entity_key?: string;
+            payload_json?: string;
+            deleted?: boolean;
+          }>;
+        };
+        if (!Array.isArray(parsed.records)) {
+          throw new PublisherError('VALIDATION_ERROR', 'records array is required', 400, false);
+        }
+        const allowedTypes = new Set<CmsSyncEntityType>([
+          'website',
+          'article',
+          'website_template',
+          'saved_template',
+          'setting'
+        ]);
+        const clientId = String(parsed.client_id || '').slice(0, 80);
+        const now = new Date().toISOString();
+        const valid: CmsSyncRecord[] = [];
+        for (const r of parsed.records) {
+          if (!r || !r.entity_type || !allowedTypes.has(r.entity_type as CmsSyncEntityType)) continue;
+          const key = String(r.entity_key || '').trim();
+          if (!key) continue;
+          valid.push({
+            entity_type: r.entity_type as CmsSyncEntityType,
+            entity_key: key,
+            payload_json: typeof r.payload_json === 'string' ? r.payload_json : '{}',
+            deleted: Boolean(r.deleted),
+            updated_at: now,
+            updated_by: clientId
+          });
+        }
+        const result = await store.upsertCmsSyncRecords(valid);
+        return jsonResp({ ok: true, accepted: result.accepted, server_time: result.server_time }, 200);
       }
 
       return jsonResp({ ok: false, error: { code: 'NOT_FOUND', message: `Route ${method} ${pathname} not found` } }, 404);

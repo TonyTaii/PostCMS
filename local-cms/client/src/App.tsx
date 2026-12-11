@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRightLeft,
@@ -55,6 +55,8 @@ export function App() {
   const [logs, setLogs] = useState<PublishLogRecord[]>([]);
   const [busyState, setBusyState] = useState<{ text: string; progress?: number } | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [d1Sync, setD1Sync] = useState<Awaited<ReturnType<typeof api.getD1SyncStatus>>['status'] | null>(null);
+  const lastRemoteVersionRef = useRef<number>(0);
 
   const loadWebsites = useCallback(async () => {
     const res = await api.listWebsites();
@@ -81,6 +83,49 @@ export function App() {
   useEffect(() => {
     void loadWebsites();
   }, [loadWebsites]);
+
+  // Poll D1 Realtime Sync status every 10s (local memory read, 0 D1 cost); auto-refresh UI when remote changes arrive
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await api.getD1SyncStatus();
+        if (cancelled) return;
+        setD1Sync(res.status);
+        if (res.status.remoteChangeVersion > lastRemoteVersionRef.current) {
+          lastRemoteVersionRef.current = res.status.remoteChangeVersion;
+          await loadWebsites();
+          if (activeSiteId) {
+            await loadArticles(activeSiteId);
+          }
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 10_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [loadWebsites, loadArticles, activeSiteId]);
+
+  async function handleManualD1Sync() {
+    try {
+      const res = await api.syncD1Now(false);
+      setD1Sync(res.status);
+      lastRemoteVersionRef.current = res.status.remoteChangeVersion;
+      await loadWebsites();
+      if (activeSiteId) await loadArticles(activeSiteId);
+      notify(
+        'success',
+        `Đồng bộ D1 xong: đẩy ${res.pushed} thay đổi, nhận ${res.applied} cập nhật mới.`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : String(err));
+    }
+  }
 
   useEffect(() => {
     if (view === 'project' && activeSiteId) void loadArticles(activeSiteId);
@@ -417,10 +462,46 @@ export function App() {
 
         <div className="border-t border-slate-800/80 px-4 py-3 text-[11px] text-slate-500">
           <div className="flex items-center justify-between">
-            <span>SQLite Local Mode</span>
-            <span className="flex items-center gap-1 text-emerald-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Online
-            </span>
+            <button
+              onClick={() => void handleManualD1Sync()}
+              disabled={!d1Sync?.configured || d1Sync?.syncing}
+              title={
+                d1Sync?.configured
+                  ? `Cloudflare D1 Realtime Sync (máy: ${d1Sync.clientId}). Bấm để đồng bộ ngay.`
+                  : 'Nhập Worker URL & HMAC Secret trong Cài đặt để bật đồng bộ Realtime D1 giữa nhiều máy.'
+              }
+              className="flex w-full items-center justify-between text-left hover:text-white disabled:opacity-70"
+            >
+              <span>{d1Sync?.configured ? 'Cloudflare D1 Realtime' : 'SQLite Local Mode'}</span>
+              <span
+                className={`flex items-center gap-1 ${
+                  d1Sync?.lastError
+                    ? 'text-amber-400'
+                    : d1Sync?.configured
+                      ? 'text-emerald-400'
+                      : 'text-slate-400'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    d1Sync?.syncing
+                      ? 'animate-ping bg-sky-400'
+                      : d1Sync?.lastError
+                        ? 'bg-amber-400'
+                        : d1Sync?.configured
+                          ? 'bg-emerald-400'
+                          : 'bg-slate-500'
+                  }`}
+                />
+                {d1Sync?.syncing
+                  ? 'Syncing...'
+                  : d1Sync?.lastError
+                    ? 'Lỗi sync'
+                    : d1Sync?.configured
+                      ? 'Synced'
+                      : 'Local'}
+              </span>
+            </button>
           </div>
         </div>
       </aside>

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { DATA_ROOT, db, getSetting, getWebsite, setSetting, upsertWebsite } from '../db.js';
+import { DATA_ROOT, db, emitDbMutation, getSetting, getWebsite, setSetting, upsertWebsite } from '../db.js';
 import {
   extractTemplatesFromStaticFolder,
   getWebsiteTemplate,
@@ -524,6 +524,7 @@ export function startStaticPressExport(req: StartExportRequest): StaticPressJob 
               manifest.routePattern,
               effectiveWebsiteId
             );
+            emitDbMutation({ entityType: 'website', entityKey: effectiveWebsiteId });
             job.autoActions?.push(`Đã cập nhật Route Pattern → ${manifest.routePattern}`);
           }
           if (req.autoExtractTemplate) {

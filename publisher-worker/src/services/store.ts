@@ -1,5 +1,7 @@
 import type {
   BatchSummary,
+  CmsSyncEntityType,
+  CmsSyncRecord,
   JobRecord,
   PublishedArticleIndexEntry,
   StoredWebsiteConfig,
@@ -30,6 +32,9 @@ export interface PublisherStore {
   getWebsiteConfig(websiteId: string): Promise<StoredWebsiteConfig | null>;
   upsertWebsiteConfig(cfg: StoredWebsiteConfig): Promise<void>;
   deleteWebsiteConfig(websiteId: string): Promise<void>;
+
+  listCmsSyncRecords(since?: string, limit?: number): Promise<{ records: CmsSyncRecord[]; has_more: boolean }>;
+  upsertCmsSyncRecords(records: CmsSyncRecord[]): Promise<{ accepted: number; server_time: string }>;
 }
 
 interface RawJobRow {
@@ -105,7 +110,29 @@ export function buildBatchSummary(batchId: string, jobs: JobRecord[]): BatchSumm
 }
 
 export class D1PublisherStore implements PublisherStore {
+  private cmsSyncReady = false;
   constructor(private readonly db: D1Database) {}
+
+  private async ensureCmsSyncTable(): Promise<void> {
+    if (this.cmsSyncReady) return;
+    await this.db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS cms_sync_records (
+          entity_type TEXT NOT NULL,
+          entity_key TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          deleted INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL,
+          updated_by TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY (entity_type, entity_key)
+        )`
+      )
+      .run();
+    await this.db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_cms_sync_updated_at ON cms_sync_records(updated_at)')
+      .run();
+    this.cmsSyncReady = true;
+  }
 
   async consumeNonce(nonce: string, expiresAtSec: number): Promise<boolean> {
     const nowSec = Math.floor(Date.now() / 1000);
@@ -353,6 +380,77 @@ export class D1PublisherStore implements PublisherStore {
   async deleteWebsiteConfig(websiteId: string): Promise<void> {
     await this.db.prepare('DELETE FROM website_configs WHERE website_id = ?').bind(websiteId).run();
   }
+
+  async listCmsSyncRecords(since = '', limit = 200): Promise<{ records: CmsSyncRecord[]; has_more: boolean }> {
+    await this.ensureCmsSyncTable();
+    const safeLimit = Math.min(Math.max(limit || 200, 1), 500);
+    const query = since
+      ? this.db
+          .prepare(
+            `SELECT entity_type, entity_key, payload_json, deleted, updated_at, updated_by
+             FROM cms_sync_records
+             WHERE updated_at > ?
+             ORDER BY updated_at ASC, entity_type ASC, entity_key ASC
+             LIMIT ?`
+          )
+          .bind(since, safeLimit + 1)
+      : this.db
+          .prepare(
+            `SELECT entity_type, entity_key, payload_json, deleted, updated_at, updated_by
+             FROM cms_sync_records
+             ORDER BY updated_at ASC, entity_type ASC, entity_key ASC
+             LIMIT ?`
+          )
+          .bind(safeLimit + 1);
+
+    const rows = await query.all<{
+      entity_type: CmsSyncEntityType;
+      entity_key: string;
+      payload_json: string;
+      deleted: number;
+      updated_at: string;
+      updated_by: string;
+    }>();
+    const raw = rows.results || [];
+    const has_more = raw.length > safeLimit;
+    const sliced = has_more ? raw.slice(0, safeLimit) : raw;
+    return {
+      has_more,
+      records: sliced.map((r) => ({
+        entity_type: r.entity_type,
+        entity_key: r.entity_key,
+        payload_json: r.payload_json,
+        deleted: r.deleted !== 0,
+        updated_at: r.updated_at,
+        updated_by: r.updated_by || ''
+      }))
+    };
+  }
+
+  async upsertCmsSyncRecords(records: CmsSyncRecord[]): Promise<{ accepted: number; server_time: string }> {
+    await this.ensureCmsSyncTable();
+    const serverTime = new Date().toISOString();
+    if (records.length === 0) {
+      return { accepted: 0, server_time: serverTime };
+    }
+    const stmt = this.db.prepare(
+      `INSERT INTO cms_sync_records (entity_type, entity_key, payload_json, deleted, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(entity_type, entity_key) DO UPDATE SET
+         payload_json = excluded.payload_json,
+         deleted = excluded.deleted,
+         updated_at = excluded.updated_at,
+         updated_by = excluded.updated_by`
+    );
+    const batch = records.map((r) =>
+      stmt.bind(r.entity_type, r.entity_key, r.payload_json, r.deleted ? 1 : 0, serverTime, r.updated_by || '')
+    );
+    // D1 batch limit is generous, chunk at 50 statements for safety
+    for (let i = 0; i < batch.length; i += 50) {
+      await this.db.batch(batch.slice(i, i + 50));
+    }
+    return { accepted: records.length, server_time: serverTime };
+  }
 }
 
 export class MemoryPublisherStore implements PublisherStore {
@@ -361,6 +459,7 @@ export class MemoryPublisherStore implements PublisherStore {
   private readonly jobs = new Map<string, JobRecord>();
   private readonly articles = new Map<string, PublishedArticleIndexEntry>();
   private readonly websiteConfigs = new Map<string, StoredWebsiteConfig>();
+  private readonly cmsSync = new Map<string, CmsSyncRecord>();
 
   async consumeNonce(nonce: string, expiresAtSec: number): Promise<boolean> {
     const now = Math.floor(Date.now() / 1000);
@@ -454,6 +553,31 @@ export class MemoryPublisherStore implements PublisherStore {
 
   async deleteWebsiteConfig(websiteId: string): Promise<void> {
     this.websiteConfigs.delete(websiteId);
+  }
+
+  async listCmsSyncRecords(since = '', limit = 200): Promise<{ records: CmsSyncRecord[]; has_more: boolean }> {
+    const safeLimit = Math.min(Math.max(limit || 200, 1), 500);
+    const filtered = Array.from(this.cmsSync.values())
+      .filter((r) => !since || r.updated_at > since)
+      .sort((a, b) =>
+        a.updated_at.localeCompare(b.updated_at) ||
+        a.entity_type.localeCompare(b.entity_type) ||
+        a.entity_key.localeCompare(b.entity_key)
+      );
+    const has_more = filtered.length > safeLimit;
+    const records = (has_more ? filtered.slice(0, safeLimit) : filtered).map((r) => structuredClone(r));
+    return { records, has_more };
+  }
+
+  async upsertCmsSyncRecords(records: CmsSyncRecord[]): Promise<{ accepted: number; server_time: string }> {
+    const serverTime = new Date().toISOString();
+    for (const r of records) {
+      this.cmsSync.set(`${r.entity_type}::${r.entity_key}`, {
+        ...structuredClone(r),
+        updated_at: serverTime
+      });
+    }
+    return { accepted: records.length, server_time: serverTime };
   }
 }
 

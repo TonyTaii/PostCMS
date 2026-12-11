@@ -177,6 +177,20 @@ Vào menu trái → bấm vào **Tên dự án Website** bạn muốn đăng bà
 
 ## 6. Làm việc nhóm nhiều máy (Windows & macOS) & Bản cài đặt Desktop (Electron)
 
+### 6.0. Đồng bộ Realtime danh sách Website, Bài viết & Template qua Cloudflare D1
+Hệ thống tự động đồng bộ **toàn bộ Website, Bài viết, Template, Thư viện Template và Tác giả** qua **Cloudflare D1** giữa mọi máy Windows & macOS:
+1. **Deploy Worker (làm 1 lần duy nhất)** để kích hoạt bảng `cms_sync_records` trên D1:
+   ```powershell
+   cd d:\PostCMS\publisher-worker
+   npx wrangler deploy
+   ```
+   *(Bảng `cms_sync_records` tự động khởi tạo ở lần đồng bộ đầu tiên — không bắt buộc chạy migration thủ công).*
+2. **Trên máy chính (đang có sẵn dữ liệu cũ)**:
+   - Vào **Cài đặt & Keys → Mục 2** → bấm **⬆ Đẩy toàn bộ dữ liệu máy này lên D1 (Lần đầu)**.
+3. **Trên mọi máy Windows / macOS khác**:
+   - Cài **PostCMS Studio**, vào **Cài đặt & Keys** nhập đúng 2 dòng: **Static Publisher Worker URL** + **Publisher HMAC Secret** → bấm **Lưu**.
+   - Ngay lập tức toàn bộ danh sách Website, Bài viết, Template và Tác giả sẽ tự kéo về! Sau đó mọi thay đổi tự đồng bộ 2 chiều mỗi **15 giây** (chỉ đường dẫn thư mục Static Local được giữ riêng theo từng máy Windows/macOS).
+
 ### 6.1. Đồng bộ Static giữa nhiều máy bằng Bunny Storage (`⬇ Kéo Static từ Bunny về Local`)
 Bạn không cần nén hay copy thư mục Static nặng hàng trăm MB qua USB/Google Drive:
 1. **Trên máy 1 (Windows hoặc macOS)**: Sau khi Convert WP hoặc sửa xong, bấm **☁ Upload lên Bunny (Full)** trong tab **Convert WP → Static**.

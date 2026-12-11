@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, getWebsite, listArticles, updateArticleFields } from '../db.js';
+import { db, emitDbMutation, getWebsite, listArticles, updateArticleFields } from '../db.js';
 import { slugify, type ArticleRecord, type WebsiteRecord } from '../types.js';
 import { callAiJson } from './ai.js';
 import { buildUniversalJson } from './universal.js';
@@ -255,6 +255,8 @@ export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplate
   // Keep websites.template_id synced with Template Studio selection
   const meta = getWebsiteTemplateMeta(tpl.website_id);
   db.prepare('UPDATE websites SET template_id = ? WHERE website_id = ?').run(meta.active_template_name, tpl.website_id);
+  emitDbMutation({ entityType: 'website_template', entityKey: tpl.website_id });
+  emitDbMutation({ entityType: 'website', entityKey: tpl.website_id });
 
   return getWebsiteTemplate(tpl.website_id);
 }
@@ -352,6 +354,7 @@ export function saveTemplateToLibrary(input: {
     input.related_limit || 4,
     now
   );
+  emitDbMutation({ entityType: 'saved_template', entityKey: id });
 
   // If saved from a website, also link that website's active_template_id to this saved template
   if (input.source_website_id) {
@@ -379,6 +382,7 @@ export function deleteSavedTemplate(templateId: string): void {
     throw new Error('Không thể xóa template mặc định TPL-NEWS01.');
   }
   db.prepare('DELETE FROM saved_templates WHERE id = ?').run(templateId);
+  emitDbMutation({ entityType: 'saved_template', entityKey: templateId, deleted: true });
 }
 
 export function assignSavedTemplateToWebsite(websiteId: string, templateId: string): WebsiteTemplateRecord {

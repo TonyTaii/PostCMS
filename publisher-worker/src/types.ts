@@ -255,6 +255,22 @@ export interface BatchSummary {
   jobs: JobRecord[];
 }
 
+export type CmsSyncEntityType =
+  | 'website'
+  | 'article'
+  | 'website_template'
+  | 'saved_template'
+  | 'setting';
+
+export interface CmsSyncRecord {
+  entity_type: CmsSyncEntityType;
+  entity_key: string;
+  payload_json: string;
+  deleted: boolean;
+  updated_at: string;
+  updated_by: string;
+}
+
 export interface WebsiteRuntimeConfig {
   websiteId: string;
   siteName: string;

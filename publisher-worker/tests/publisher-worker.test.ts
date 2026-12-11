@@ -950,3 +950,54 @@ test('Test 10: Supports custom route_pattern (/{slug}) and Adopt merges legacy p
   assert.equal(String(storage.files.get('zone-wp/bai-viet-moi/index.html')?.body), '<html><body>CUSTOM TEMPLATE STUDIO HTML</body></html>');
   assert.equal(String(storage.files.get('zone-wp/index.html')?.body), '<html><body>CUSTOM HOME GRID</body></html>');
 });
+
+// ============================================================================
+// TEST 10: Realtime Multi-Device D1 CMS Sync (Push + Incremental Pull)
+// ============================================================================
+test('Test 10: CMS Sync push and incremental pull round-trip across devices', async () => {
+  const store = new MemoryPublisherStore();
+  const storage = new MockBunnyStorage();
+  const router = createRouter({ store, storage, fetcher: createMockFetcher() });
+  const env = createTestEnv();
+
+  // Machine A pushes website + article
+  const push1 = await router(
+    await signedRequest('POST', '/api/v1/cms/sync/push', {
+      client_id: 'win-machine-1',
+      records: [
+        {
+          entity_type: 'website',
+          entity_key: 'elysian-vn',
+          payload_json: JSON.stringify({ website_id: 'elysian-vn', website_name: 'Elysian VN' }),
+          deleted: false
+        },
+        {
+          entity_type: 'article',
+          entity_key: 'elysian-vn::ART-0001',
+          payload_json: JSON.stringify({ website_id: 'elysian-vn', article_id: 'ART-0001', title: 'Tin 1' }),
+          deleted: false
+        }
+      ]
+    }),
+    env
+  );
+  assert.equal(push1.status, 200);
+  const push1Body = (await push1.json()) as { accepted: number; server_time: string };
+  assert.equal(push1Body.accepted, 2);
+
+  // Machine B (macOS) does full initial pull (since empty)
+  const pull1 = await router(await signedRequest('POST', '/api/v1/cms/sync/pull', { since: '' }), env);
+  assert.equal(pull1.status, 200);
+  const pull1Body = (await pull1.json()) as { records: Array<{ entity_key: string }>; has_more: boolean };
+  assert.equal(pull1Body.records.length, 2);
+  assert.equal(pull1Body.has_more, false);
+
+  // Incremental pull with cursor returns 0 records until a new change arrives
+  const pullEmpty = await router(
+    await signedRequest('POST', '/api/v1/cms/sync/pull', { since: push1Body.server_time }),
+    env
+  );
+  assert.equal(pullEmpty.status, 200);
+  const pullEmptyBody = (await pullEmpty.json()) as { records: unknown[] };
+  assert.equal(pullEmptyBody.records.length, 0);
+});

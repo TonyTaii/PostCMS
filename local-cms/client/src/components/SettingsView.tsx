@@ -203,6 +203,53 @@ export function SettingsView() {
             />
           </div>
         </div>
+
+        {/* Realtime D1 Sync Controls */}
+        <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-indigo-950">
+                Đồng bộ Realtime danh sách Website, Bài viết &amp; Template qua Cloudflare D1 (Windows ⇄ macOS)
+              </div>
+              <p className="text-[11px] text-indigo-800/80">
+                Mọi thay đổi tự động đẩy lên D1 và đồng bộ giữa các máy mỗi 15 giây. Đường dẫn thư mục Static local giữ riêng cho từng máy.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    setStatus('Đang đồng bộ toàn bộ từ Cloudflare D1...');
+                    const res = await api.syncD1Now(true);
+                    setStatus(`✅ Đồng bộ D1 xong: đẩy ${res.pushed}, nhận ${res.applied} bản ghi.`);
+                  } catch (e) {
+                    setStatus(`❌ Lỗi đồng bộ D1: ${e instanceof Error ? e.message : String(e)}`);
+                  }
+                }}
+                className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                🔄 Đồng bộ D1 ngay
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    setStatus('Đang đẩy toàn bộ websites, bài viết và templates lên Cloudflare D1...');
+                    const res = await api.pushAllToD1();
+                    setStatus(`✅ Đã đẩy toàn bộ ${res.pushed} bản ghi lên Cloudflare D1!`);
+                  } catch (e) {
+                    setStatus(`❌ Lỗi đẩy D1: ${e instanceof Error ? e.message : String(e)}`);
+                  }
+                }}
+                title="Chạy 1 lần trên máy chính đang có sẵn dữ liệu để đưa toàn bộ website, bài viết và template cũ lên Cloudflare D1"
+                className="rounded-md border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+              >
+                ⬆ Đẩy toàn bộ dữ liệu máy này lên D1 (Lần đầu)
+              </button>
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* GitHub & Bunny Account API Key */}

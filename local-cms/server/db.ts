@@ -276,6 +276,58 @@ if (siteCount === 0) {
   );
 }
 
+export type DbMutationEntityType = 'website' | 'article' | 'website_template' | 'saved_template' | 'setting';
+
+export interface DbMutationEvent {
+  entityType: DbMutationEntityType;
+  entityKey: string;
+  deleted?: boolean;
+}
+
+const SHARED_SYNC_SETTINGS = new Set([
+  'AUTHORS_JSON',
+  'EDITORIAL_PROMPT',
+  'SEO_PROMPT',
+  'DEFAULT_LANGUAGE',
+  'EDITORIAL_STYLE',
+  'DEFAULT_REWRITE_MODE',
+  'AI_PROVIDER',
+  'AI_MODEL',
+  'AI_TEMPERATURE'
+]);
+
+const mutationListeners = new Set<(evt: DbMutationEvent) => void>();
+let suppressMutationsDepth = 0;
+
+export function onDbMutation(listener: (evt: DbMutationEvent) => void): () => void {
+  mutationListeners.add(listener);
+  return () => mutationListeners.delete(listener);
+}
+
+export function withMutationSuppressed<T>(fn: () => T): T {
+  suppressMutationsDepth++;
+  try {
+    return fn();
+  } finally {
+    suppressMutationsDepth = Math.max(0, suppressMutationsDepth - 1);
+  }
+}
+
+export function emitDbMutation(evt: DbMutationEvent): void {
+  if (suppressMutationsDepth > 0) return;
+  for (const listener of mutationListeners) {
+    try {
+      listener(evt);
+    } catch {
+      // keep DB writes resilient
+    }
+  }
+}
+
+export function isSharedSyncSetting(key: string): boolean {
+  return SHARED_SYNC_SETTINGS.has(key);
+}
+
 export function getSetting(key: string): string {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
   return row ? row.value : '';
@@ -286,6 +338,9 @@ export function setSetting(key: string, value: string): void {
     key,
     value
   );
+  if (SHARED_SYNC_SETTINGS.has(key)) {
+    emitDbMutation({ entityType: 'setting', entityKey: key });
+  }
 }
 
 export function getPublicSettings(): PublicSettings {
@@ -386,10 +441,12 @@ export function upsertWebsite(site: WebsiteRecord): void {
     site.template_version || '1.0.0',
     site.route_pattern || '/news/{slug}'
   );
+  emitDbMutation({ entityType: 'website', entityKey: site.website_id.trim() });
 }
 
 export function deleteWebsite(websiteId: string): void {
   db.prepare('DELETE FROM websites WHERE website_id = ?').run(websiteId);
+  emitDbMutation({ entityType: 'website', entityKey: websiteId, deleted: true });
 }
 
 export function generateNextArticleId(websiteId: string): string {
@@ -427,10 +484,87 @@ export function updateArticleFields(websiteId: string, articleId: string, fields
     websiteId,
     articleId
   );
+  emitDbMutation({ entityType: 'article', entityKey: `${websiteId}::${articleId}` });
+}
+
+export function upsertArticleFull(article: ArticleRecord): void {
+  const cols = [
+    'article_id',
+    'website_id',
+    'source_url',
+    'source_name',
+    'source_type',
+    'date_added',
+    'processing_status',
+    'rewrite_mode',
+    'rewrite_tone',
+    'rewrite_count',
+    'extracted_text',
+    'error_message',
+    'title',
+    'slug',
+    'excerpt',
+    'blocks_json',
+    'category',
+    'tags',
+    'author',
+    'source_attribution_json',
+    'editorial_status',
+    'modified_date',
+    'seo_title',
+    'meta_description',
+    'focus_keyphrase',
+    'keyphrase_synonyms',
+    'canonical',
+    'robots_json',
+    'og_json',
+    'twitter_json',
+    'schema_type',
+    'breadcrumb_title',
+    'featured_image_path',
+    'original_image_url',
+    'image_filename',
+    'image_alt',
+    'image_caption',
+    'image_credit',
+    'image_width',
+    'image_height',
+    'image_mime_type',
+    'candidate_images_json',
+    'validation_status',
+    'validation_report',
+    'publication_date',
+    'last_commit_id',
+    'deployment_status',
+    'publish_status',
+    'published_url',
+    'content_hash',
+    'last_publish_error',
+    'last_job_id'
+  ] as const;
+
+  const placeholders = cols.map(() => '?').join(', ');
+  const updates = cols
+    .filter((c) => c !== 'article_id' && c !== 'website_id')
+    .map((c) => `${c} = excluded.${c}`)
+    .join(', ');
+  const rec = article as unknown as Record<string, string | number | undefined>;
+  const values = cols.map((c) => {
+    const v = rec[c];
+    if (typeof v === 'number') return v;
+    if (typeof v === 'string') return v;
+    return c === 'rewrite_count' || c === 'image_width' || c === 'image_height' ? 0 : '';
+  });
+
+  db.prepare(
+    `INSERT INTO articles (${cols.join(', ')}) VALUES (${placeholders})
+     ON CONFLICT(website_id, article_id) DO UPDATE SET ${updates}`
+  ).run(...values);
 }
 
 export function deleteArticle(websiteId: string, articleId: string): void {
   db.prepare('DELETE FROM articles WHERE website_id = ? AND article_id = ?').run(websiteId, articleId);
+  emitDbMutation({ entityType: 'article', entityKey: `${websiteId}::${articleId}`, deleted: true });
 }
 
 export function appendPublishLog(entry: Omit<PublishLogRecord, 'id' | 'timestamp'>): void {

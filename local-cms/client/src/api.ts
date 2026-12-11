@@ -385,5 +385,59 @@ export const api = {
   stopStaticPreview: () =>
     req<{ preview: { running: boolean; url: string; folder: string; port: number } }>('/api/staticpress/preview/stop', {
       method: 'POST'
-    })
+    }),
+
+  // Realtime Cloudflare D1 Sync
+  getD1SyncStatus: () =>
+    req<{
+      status: {
+        configured: boolean;
+        syncing: boolean;
+        clientId: string;
+        cursor: string;
+        lastSyncAt: string;
+        lastPushAt: string;
+        lastPullCount: number;
+        pendingPushCount: number;
+        lastError: string;
+        remoteChangeVersion: number;
+      };
+    }>('/api/d1-sync/status'),
+  syncD1Now: (fullResync = false) =>
+    req<{
+      pushed: number;
+      pulled: number;
+      applied: number;
+      status: {
+        configured: boolean;
+        syncing: boolean;
+        clientId: string;
+        cursor: string;
+        lastSyncAt: string;
+        lastPushAt: string;
+        lastPullCount: number;
+        pendingPushCount: number;
+        lastError: string;
+        remoteChangeVersion: number;
+      };
+    }>('/api/d1-sync/sync', {
+      method: 'POST',
+      body: JSON.stringify({ fullResync })
+    }),
+  pushAllToD1: () =>
+    req<{
+      pushed: number;
+      status: {
+        configured: boolean;
+        syncing: boolean;
+        clientId: string;
+        cursor: string;
+        lastSyncAt: string;
+        lastPushAt: string;
+        lastPullCount: number;
+        pendingPushCount: number;
+        lastError: string;
+        remoteChangeVersion: number;
+      };
+    }>('/api/d1-sync/push-all', { method: 'POST' })
 };
