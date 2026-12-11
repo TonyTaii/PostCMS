@@ -64,10 +64,46 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ urls })
     }),
-  createManualArticle: (websiteId: string, title?: string) =>
+  createManualArticle: (websiteId: string, fields?: Partial<ArticleRecord>) =>
     req<{ article: ArticleRecord }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/manual`, {
       method: 'POST',
-      body: JSON.stringify({ title: title || '' })
+      body: JSON.stringify(fields || {})
+    }),
+  rewriteDraft: (payload: {
+    title?: string;
+    extractedText?: string;
+    blocks?: Array<Record<string, unknown>>;
+    candidateImages?: Array<{ url: string; alt?: string; caption?: string }>;
+    rewriteMode?: 'rewrite' | 'keep_source';
+    tone?: string;
+    isReRewrite?: boolean;
+    sourceUrl?: string;
+    category?: string;
+    tags?: string;
+  }) =>
+    req<{
+      draft: {
+        title: string;
+        slug: string;
+        excerpt: string;
+        category: string;
+        tags: string;
+        blocks: Array<Record<string, unknown>>;
+        seo_title: string;
+        meta_description: string;
+        focus_keyphrase: string;
+        keyphrase_synonyms: string;
+        breadcrumb_title: string;
+        schema_type: string;
+        image_filename: string;
+        image_alt: string;
+        image_caption: string;
+        original_image_url: string;
+        candidate_images: Array<{ url: string; alt?: string; caption?: string; filename?: string }>;
+      };
+    }>('/api/ai/rewrite-draft', {
+      method: 'POST',
+      body: JSON.stringify(payload)
     }),
   updateArticle: (websiteId: string, articleId: string, fields: Partial<ArticleRecord>) =>
     req<{ article: ArticleRecord }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}`, {

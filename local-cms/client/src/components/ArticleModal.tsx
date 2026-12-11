@@ -18,10 +18,125 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [universalJson, setUniversalJson] = useState<string>('');
+  const [hasUnsaved, setHasUnsaved] = useState(!article.article_id);
+
+  const isUnsavedNew = !form.article_id;
 
   useEffect(() => {
     setForm(article);
+    setHasUnsaved(!article.article_id);
   }, [article]);
+
+  function updateForm(patch: Partial<ArticleRecord>) {
+    setForm((prev) => ({ ...prev, ...patch }));
+    setHasUnsaved(true);
+  }
+
+  function buildPersistPayload(target: ArticleRecord): Partial<ArticleRecord> {
+    return {
+      title: target.title,
+      slug: target.slug,
+      excerpt: target.excerpt,
+      category: target.category,
+      tags: target.tags,
+      author: target.author,
+      editorial_status: target.editorial_status,
+      rewrite_mode: target.rewrite_mode,
+      rewrite_tone: target.rewrite_tone,
+      rewrite_count: target.rewrite_count,
+      blocks_json: target.blocks_json,
+      seo_title: target.seo_title,
+      meta_description: target.meta_description,
+      focus_keyphrase: target.focus_keyphrase,
+      keyphrase_synonyms: target.keyphrase_synonyms,
+      canonical: target.canonical,
+      schema_type: target.schema_type,
+      breadcrumb_title: target.breadcrumb_title,
+      original_image_url: target.original_image_url,
+      featured_image_path: target.featured_image_path,
+      image_filename: target.image_filename,
+      image_alt: target.image_alt,
+      image_caption: target.image_caption,
+      candidate_images_json: target.candidate_images_json,
+      extracted_text: target.extracted_text
+    };
+  }
+
+  async function saveChanges(overrideStatus?: ArticleRecord['editorial_status']) {
+    const target = overrideStatus ? { ...form, editorial_status: overrideStatus } : form;
+    await runAction(overrideStatus === 'approved' ? 'Lưu & Duyệt bài (Approved)' : 'Lưu bài viết vào Database', async () => {
+      const payload = buildPersistPayload(target);
+      let saved: ArticleRecord;
+      if (!target.article_id) {
+        const created = await api.createManualArticle(target.website_id, payload);
+        saved = created.article;
+      } else {
+        const updated = await api.updateArticle(target.website_id, target.article_id, payload);
+        saved = updated.article;
+      }
+      // Run validation right after save so status pill is always accurate
+      try {
+        const val = await api.validateArticle(saved.website_id, saved.article_id);
+        saved = val.article;
+      } catch {
+        // non-fatal
+      }
+      setHasUnsaved(false);
+      return saved;
+    });
+  }
+
+  async function runInMemoryRewrite(mode: 'rewrite' | 'keep_source', isReRewrite: boolean) {
+    setBusy(mode === 'rewrite' ? 'Đang Rewrite & tạo SEO (chưa lưu DB)...' : 'Đang chuẩn hóa nội dung & SEO (chưa lưu DB)...');
+    setMsg('');
+    try {
+      const currentBlocks = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
+      const currentCandidates = safeParse<Array<{ url: string; alt?: string; caption?: string }>>(form.candidate_images_json, []);
+      const res = await api.rewriteDraft({
+        title: form.title,
+        extractedText: form.extracted_text,
+        blocks: currentBlocks,
+        candidateImages: currentCandidates,
+        rewriteMode: mode,
+        tone: form.rewrite_tone,
+        isReRewrite,
+        sourceUrl: form.source_url,
+        category: form.category,
+        tags: form.tags
+      });
+      const d = res.draft;
+      setForm((prev) => ({
+        ...prev,
+        title: d.title,
+        slug: d.slug,
+        excerpt: d.excerpt,
+        category: d.category,
+        tags: d.tags,
+        blocks_json: JSON.stringify(d.blocks, null, 2),
+        seo_title: d.seo_title,
+        meta_description: d.meta_description,
+        focus_keyphrase: d.focus_keyphrase,
+        keyphrase_synonyms: d.keyphrase_synonyms,
+        breadcrumb_title: d.breadcrumb_title,
+        schema_type: d.schema_type,
+        image_filename: d.image_filename || prev.image_filename,
+        image_alt: d.image_alt || prev.image_alt,
+        image_caption: d.image_caption || prev.image_caption,
+        original_image_url: prev.original_image_url || d.original_image_url,
+        candidate_images_json: JSON.stringify(d.candidate_images),
+        rewrite_mode: mode,
+        rewrite_count: mode === 'rewrite' ? (prev.rewrite_count || 0) + 1 : prev.rewrite_count || 0
+      }));
+      setHasUnsaved(true);
+      setMsg(
+        '✨ Đã Rewrite & cập nhật nội dung trực tiếp vào khung bên dưới (CHƯA lưu vào Database). Kiểm tra xong hãy bấm nút "Lưu"!'
+      );
+    } catch (err) {
+      setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy('');
+    }
+  }
 
   async function runAction(label: string, fn: () => Promise<ArticleRecord | void>) {
     setBusy(label);
@@ -40,40 +155,12 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
     }
   }
 
-  async function saveChanges() {
-    await runAction('Lưu bài viết', async () => {
-      const res = await api.updateArticle(form.website_id, form.article_id, {
-        title: form.title,
-        slug: form.slug,
-        excerpt: form.excerpt,
-        category: form.category,
-        tags: form.tags,
-        author: form.author,
-        editorial_status: form.editorial_status,
-        rewrite_mode: form.rewrite_mode,
-        rewrite_tone: form.rewrite_tone,
-        blocks_json: form.blocks_json,
-        seo_title: form.seo_title,
-        meta_description: form.meta_description,
-        focus_keyphrase: form.focus_keyphrase,
-        keyphrase_synonyms: form.keyphrase_synonyms,
-        canonical: form.canonical,
-        schema_type: form.schema_type,
-        breadcrumb_title: form.breadcrumb_title,
-        original_image_url: form.original_image_url,
-        featured_image_path: form.featured_image_path,
-        image_filename: form.image_filename,
-        image_alt: form.image_alt,
-        image_caption: form.image_caption,
-        candidate_images_json: form.candidate_images_json,
-        extracted_text: form.extracted_text
-      });
-      return res.article;
-    });
-  }
-
   async function loadJsonTab() {
     setTab('json');
+    if (!form.article_id) {
+      setUniversalJson('Hãy bấm "Lưu" trước để sinh Universal JSON & Validation report cho bài viết mới.');
+      return;
+    }
     try {
       const res = await api.getUniversalJson(form.website_id, form.article_id);
       setUniversalJson(JSON.stringify(res.json, null, 2));
@@ -102,24 +189,29 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
       }
     }
 
-    const nextTitle = form.title || parsed.detectedTitle;
-    const nextSlug = form.slug || (nextTitle ? slugify(nextTitle) : '');
-    const nextExcerpt = form.excerpt || parsed.detectedExcerpt;
+    const nextTitle = parsed.detectedTitle || form.title;
+    const nextSlug = nextTitle ? slugify(nextTitle) : form.slug;
+    const nextExcerpt = parsed.detectedExcerpt || form.excerpt;
     const firstImg = parsed.images[0];
 
-    setForm({
-      ...form,
+    setForm((prev) => ({
+      ...prev,
       title: nextTitle,
       slug: nextSlug,
       excerpt: nextExcerpt,
+      seo_title: nextTitle || prev.seo_title,
+      meta_description: nextExcerpt || prev.meta_description,
+      breadcrumb_title: nextTitle || prev.breadcrumb_title,
       blocks_json: JSON.stringify(parsed.blocks, null, 2),
       extracted_text: parsed.plainDigest,
       candidate_images_json: JSON.stringify(mergedCandidates),
-      original_image_url: form.original_image_url || (firstImg ? firstImg.url : ''),
-      image_alt: form.image_alt || (firstImg ? firstImg.alt : nextTitle)
-    });
+      original_image_url: firstImg ? firstImg.url : prev.original_image_url,
+      image_alt: (firstImg ? firstImg.alt : nextTitle) || prev.image_alt,
+      image_filename: nextSlug ? `${nextSlug}.webp` : prev.image_filename
+    }));
+    setHasUnsaved(true);
     setMsg(
-      `Đã nhận diện ${parsed.blocks.length} blocks & ${parsed.images.length} hình ảnh từ Clipboard → tự tạo JSON Blocks! Hãy bấm "Lưu" hoặc mở tab "Review bài viết" để kiểm tra.`
+      `Đã dán ${parsed.blocks.length} blocks & ${parsed.images.length} ảnh → tự điền Tiêu đề, Slug, Excerpt, SEO! Bạn có thể bấm "Rewrite" để viết lại hoặc bấm "Lưu" để ghi vào Database.`
     );
   }
 
@@ -133,11 +225,18 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
         <div className="flex items-center justify-between border-b bg-slate-900 px-5 py-3 text-white">
           <div>
             <div className="flex items-center gap-2">
-              <span className="rounded bg-blue-600 px-2 py-0.5 text-xs font-bold">{form.article_id}</span>
+              <span className="rounded bg-blue-600 px-2 py-0.5 text-xs font-bold">
+                {form.article_id || 'BÀI THỦ CÔNG MỚI'}
+              </span>
               <span className="text-xs text-slate-300">{form.website_id}</span>
               <span className="rounded bg-slate-700 px-2 py-0.5 text-xs uppercase">{form.editorial_status}</span>
+              {(isUnsavedNew || hasUnsaved) && (
+                <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                  ● Chưa lưu vào DB
+                </span>
+              )}
             </div>
-            <h2 className="mt-1 line-clamp-1 text-sm font-semibold">{form.title || form.source_url}</h2>
+            <h2 className="mt-1 line-clamp-1 text-sm font-semibold">{form.title || form.source_url || 'Dán bài viết vào khung bên dưới...'}</h2>
           </div>
           <button onClick={onClose} className="rounded p-1 hover:bg-slate-700">
             <X className="h-5 w-5" />
@@ -146,61 +245,65 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
 
         {/* Quick AI Action Bar */}
         <div className="flex flex-wrap items-center gap-2 border-b bg-slate-50 px-5 py-2.5 text-xs">
+          {!isUnsavedNew && form.source_url ? (
+            <button
+              disabled={Boolean(busy)}
+              onClick={() =>
+                runAction('Chạy AI trọn gói (Extract → Viết → SEO → Validate)', async () => {
+                  setBusy('1/4 Extract Source...');
+                  await api.extractArticle(form.website_id, form.article_id);
+                  setBusy('2/4 Generate Article...');
+                  await api.generateArticle(form.website_id, form.article_id, {
+                    rewriteMode: form.rewrite_mode,
+                    tone: form.rewrite_tone
+                  });
+                  setBusy('3/4 Generate SEO...');
+                  await api.generateSeo(form.website_id, form.article_id);
+                  setBusy('4/4 Validate...');
+                  setHasUnsaved(false);
+                  return (await api.validateArticle(form.website_id, form.article_id)).article;
+                })
+              }
+              className="flex items-center gap-1 rounded bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói
+            </button>
+          ) : null}
           <button
             disabled={Boolean(busy)}
-            onClick={() =>
-              runAction('Chạy AI trọn gói (Extract → Viết → SEO → Validate)', async () => {
-                setBusy('1/4 Extract Source...');
-                await api.extractArticle(form.website_id, form.article_id);
-                setBusy('2/4 Generate Article...');
-                await api.generateArticle(form.website_id, form.article_id, {
-                  rewriteMode: form.rewrite_mode,
-                  tone: form.rewrite_tone
+            onClick={() => {
+              if (isUnsavedNew || form.source_type === 'manual' || hasUnsaved) {
+                void runInMemoryRewrite('rewrite', (form.rewrite_count || 0) > 0);
+              } else {
+                void runAction('Rewrite lại + SEO + Validate', async () => {
+                  setBusy('Đang Rewrite lại...');
+                  await api.generateArticle(form.website_id, form.article_id, {
+                    rewriteMode: 'rewrite',
+                    tone: form.rewrite_tone,
+                    isReRewrite: true
+                  });
+                  setBusy('Cập nhật SEO & Validate...');
+                  await api.generateSeo(form.website_id, form.article_id);
+                  setHasUnsaved(false);
+                  return (await api.validateArticle(form.website_id, form.article_id)).article;
                 });
-                setBusy('3/4 Generate SEO...');
-                await api.generateSeo(form.website_id, form.article_id);
-                setBusy('4/4 Validate...');
-                return (await api.validateArticle(form.website_id, form.article_id)).article;
-              })
-            }
-            className="flex items-center gap-1 rounded bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-          >
-            <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói
-          </button>
-          <button
-            disabled={Boolean(busy)}
-            onClick={() =>
-              runAction('Rewrite lại + SEO + Validate', async () => {
-                setBusy('Đang Rewrite lại...');
-                await api.generateArticle(form.website_id, form.article_id, {
-                  rewriteMode: 'rewrite',
-                  tone: form.rewrite_tone,
-                  isReRewrite: true
-                });
-                setBusy('Cập nhật SEO & Validate...');
-                await api.generateSeo(form.website_id, form.article_id);
-                return (await api.validateArticle(form.website_id, form.article_id)).article;
-              })
-            }
+              }
+            }}
             className="flex items-center gap-1 rounded bg-amber-600 px-2.5 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Rewrite lại ({form.rewrite_count})
+            <RefreshCw className="h-3.5 w-3.5" /> Rewrite ({form.rewrite_count})
           </button>
           <button
             disabled={Boolean(busy)}
-            onClick={() =>
-              runAction('Duyệt bài (Approved)', async () =>
-                (await api.updateArticle(form.website_id, form.article_id, { editorial_status: 'approved' })).article
-              )
-            }
+            onClick={() => void saveChanges('approved')}
             className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
           >
-            <CheckCircle2 className="h-3.5 w-3.5" /> Duyệt ({form.validation_status || '—'})
+            <CheckCircle2 className="h-3.5 w-3.5" /> Lưu &amp; Duyệt ({form.validation_status || '—'})
           </button>
           <div className="ml-auto flex items-center gap-2">
             <select
               value={form.editorial_status}
-              onChange={(e) => setForm({ ...form, editorial_status: e.target.value as ArticleRecord['editorial_status'] })}
+              onChange={(e) => updateForm({ editorial_status: e.target.value as ArticleRecord['editorial_status'] })}
               className="rounded border bg-white px-2 py-1 text-xs font-semibold"
             >
               <option value="draft">draft</option>
@@ -211,10 +314,12 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
             </select>
             <button
               disabled={Boolean(busy)}
-              onClick={saveChanges}
-              className="flex items-center gap-1 rounded bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              onClick={() => void saveChanges()}
+              className={`flex items-center gap-1 rounded px-3.5 py-1.5 font-semibold text-white disabled:opacity-50 ${
+                isUnsavedNew || hasUnsaved ? 'bg-blue-600 hover:bg-blue-700 shadow-sm' : 'bg-slate-900 hover:bg-slate-800'
+              }`}
             >
-              <Save className="h-3.5 w-3.5" /> Lưu
+              <Save className="h-3.5 w-3.5" /> {isUnsavedNew ? 'Lưu vào Database' : 'Lưu'}
             </button>
           </div>
         </div>
@@ -324,19 +429,90 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                   className="mt-1 w-full rounded border px-3 py-2 text-sm"
                 />
               </div>
-              {/* Smart Rich Paste Box: Copy Text + Images from any external page -> Auto JSON Blocks */}
+              {/* Smart Rich Paste & Live Content Box: displays pasted AND rewritten content visually */}
               <div className="rounded-xl border-2 border-dashed border-indigo-300 bg-indigo-50/40 p-3.5">
-                <div className="flex items-center gap-2 text-xs font-bold text-indigo-900">
-                  <ClipboardPaste className="h-4 w-4 text-indigo-600" />
-                  Dán nhanh Chữ + Ảnh từ Web ngoài / Word / Google Docs (Tự nhận diện ảnh &amp; tạo JSON Blocks)
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-indigo-900">
+                    <ClipboardPaste className="h-4 w-4 text-indigo-600" />
+                    Khung Dán &amp; Hiển thị Nội dung (Ctrl + V chữ + ảnh → tự điền các mục &amp; tự cập nhật sau khi Rewrite)
+                  </div>
+                  {blocks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForm((prev) => ({
+                          ...prev,
+                          blocks_json: '[]',
+                          extracted_text: ''
+                        }));
+                        setHasUnsaved(true);
+                      }}
+                      className="rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700"
+                    >
+                      Xóa trắng để dán lại
+                    </button>
+                  )}
                 </div>
                 <div
                   contentEditable
                   suppressContentEditableWarning
                   onPaste={handleRichPaste}
-                  className="mt-2 min-h-[56px] cursor-text rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs text-slate-500 focus:border-indigo-500 focus:outline-none"
+                  className="mt-2 max-h-[340px] min-h-[120px] cursor-text overflow-y-auto rounded-lg border border-indigo-200 bg-white p-4 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none"
                 >
-                  Click vào đây và bấm Ctrl + V để dán bài viết (gồm cả chữ, tiêu đề phụ và ảnh)...
+                  {blocks.length === 0 ? (
+                    <span className="text-xs text-slate-400">
+                      Click vào đây và bấm Ctrl + V để dán bài viết (gồm cả tiêu đề, nội dung chữ và hình ảnh)...
+                    </span>
+                  ) : (
+                    <div className="space-y-3" contentEditable={false}>
+                      {blocks.map((b, idx) => {
+                        const type = String(b.type || 'paragraph');
+                        const text = String(b.text ?? b.content ?? '');
+                        if (type === 'heading') {
+                          return (
+                            <h3 key={idx} className="text-base font-bold text-slate-900">
+                              {text}
+                            </h3>
+                          );
+                        }
+                        if (type === 'image') {
+                          return (
+                            <figure key={idx} className="my-2">
+                              <img
+                                src={String(b.src || '')}
+                                alt={String(b.alt || '')}
+                                className="max-h-64 rounded-lg border border-slate-200 object-contain"
+                              />
+                              {b.caption ? (
+                                <figcaption className="mt-1 text-xs italic text-slate-500">{String(b.caption)}</figcaption>
+                              ) : null}
+                            </figure>
+                          );
+                        }
+                        if (type === 'list' && Array.isArray(b.items)) {
+                          return (
+                            <ul key={idx} className="list-disc space-y-1 pl-5 text-sm text-slate-700">
+                              {b.items.map((it, j) => (
+                                <li key={j}>{String(it)}</li>
+                              ))}
+                            </ul>
+                          );
+                        }
+                        if (type === 'quote') {
+                          return (
+                            <blockquote key={idx} className="border-l-4 border-indigo-400 pl-3 text-sm italic text-slate-600">
+                              {text}
+                            </blockquote>
+                          );
+                        }
+                        return (
+                          <p key={idx} className="leading-relaxed text-slate-700">
+                            {text}
+                          </p>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 

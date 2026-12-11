@@ -21,7 +21,7 @@ import {
   upsertWebsite
 } from './db.js';
 import { fetchAvailableModels } from './services/ai.js';
-import { generateArticle, generateSeo } from './services/editorial.js';
+import { generateArticle, generateSeo, rewriteDraftInMemory, type RewriteDraftInput } from './services/editorial.js';
 import { assertSafeUrl, extractSourceForArticle } from './services/extractor.js';
 import { executeMigration, scanMigration, type ExecuteMigrationRequest, type ScanMigrationRequest } from './services/migration.js';
 import {
@@ -215,9 +215,15 @@ app.post('/api/websites/:websiteId/articles/import', async (c) => {
   return c.json({ ok: true, created });
 });
 
+app.post('/api/ai/rewrite-draft', async (c) => {
+  const body = (await c.req.json()) as RewriteDraftInput;
+  const draft = await rewriteDraftInMemory(body);
+  return c.json({ ok: true, draft });
+});
+
 app.post('/api/websites/:websiteId/articles/manual', async (c) => {
   const websiteId = c.req.param('websiteId');
-  const body = (await c.req.json().catch(() => ({}))) as { title?: string };
+  const body = (await c.req.json().catch(() => ({}))) as Partial<ArticleRecord>;
   const settings = getPublicSettings();
   const articleId = generateNextArticleId(websiteId);
   const now = new Date().toISOString();
@@ -230,11 +236,15 @@ app.post('/api/websites/:websiteId/articles/manual', async (c) => {
     articleId,
     websiteId,
     now,
-    settings.defaultRewriteMode,
-    settings.editorialStyle,
+    body.rewrite_mode || settings.defaultRewriteMode,
+    body.rewrite_tone || settings.editorialStyle,
     (body.title || '').trim(),
     now
   );
+  const { article_id: _a, website_id: _w, id: _id, ...rest } = body;
+  if (Object.keys(rest).length > 0) {
+    updateArticleFields(websiteId, articleId, { ...rest, modified_date: now });
+  }
   return c.json({ ok: true, article: getArticle(websiteId, articleId) });
 });
 

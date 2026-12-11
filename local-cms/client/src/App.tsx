@@ -201,17 +201,65 @@ export function App() {
     }
   }
 
-  async function handleCreateManualArticle() {
+  function handleCreateManualArticle() {
     if (!activeSiteId) return;
-    try {
-      const res = await api.createManualArticle(activeSiteId);
-      await loadArticles(activeSiteId);
-      await loadWebsites();
-      setEditingArticle(res.article);
-      notify('success', `Đã tạo bài viết thủ công ${res.article.article_id} — bạn có thể dán trực tiếp chữ + ảnh vào khung nội dung!`);
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : String(err));
-    }
+    const now = new Date().toISOString();
+    const unsavedDraft: ArticleRecord = {
+      id: 0,
+      article_id: '',
+      website_id: activeSiteId,
+      source_url: '',
+      source_name: 'Manual',
+      source_type: 'manual',
+      date_added: now,
+      processing_status: 'new',
+      rewrite_mode: bulkRewriteMode,
+      rewrite_tone: bulkTone,
+      rewrite_count: 0,
+      extracted_text: '',
+      error_message: '',
+      title: '',
+      slug: '',
+      excerpt: '',
+      blocks_json: '[]',
+      category: 'Tin tức',
+      tags: '',
+      author: 'Ban Biên Tập',
+      source_attribution_json: '{}',
+      editorial_status: 'draft',
+      modified_date: now,
+      seo_title: '',
+      meta_description: '',
+      focus_keyphrase: '',
+      keyphrase_synonyms: '',
+      canonical: '',
+      robots_json: '{"index":true,"follow":true,"maxImagePreview":"large"}',
+      og_json: '{}',
+      twitter_json: '{}',
+      schema_type: 'NewsArticle',
+      breadcrumb_title: '',
+      featured_image_path: '',
+      original_image_url: '',
+      image_filename: '',
+      image_alt: '',
+      image_caption: '',
+      image_credit: '',
+      image_width: 0,
+      image_height: 0,
+      image_mime_type: 'image/webp',
+      candidate_images_json: '[]',
+      validation_status: '',
+      validation_report: '',
+      publication_date: '',
+      last_commit_id: '',
+      deployment_status: '',
+      publish_status: '',
+      published_url: '',
+      content_hash: '',
+      last_publish_error: '',
+      last_job_id: ''
+    };
+    setEditingArticle(unsavedDraft);
   }
 
   async function handleRebuild() {
@@ -1051,7 +1099,11 @@ export function App() {
           onClose={() => setEditingArticle(null)}
           onUpdated={(updated) => {
             setEditingArticle(updated);
-            setArticles((prev) => prev.map((a) => (a.article_id === updated.article_id ? updated : a)));
+            setArticles((prev) =>
+              prev.some((a) => a.article_id === updated.article_id)
+                ? prev.map((a) => (a.article_id === updated.article_id ? updated : a))
+                : [updated, ...prev]
+            );
             void loadWebsites();
           }}
         />

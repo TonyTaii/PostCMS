@@ -196,6 +196,161 @@ export async function generateSeo(websiteId: string, articleId: string) {
   return { title: seoTitle, description: metaDesc, focusKeyphrase, slug: newSlug };
 }
 
+export interface RewriteDraftInput {
+  title?: string;
+  extractedText?: string;
+  blocks?: Array<Record<string, unknown>>;
+  candidateImages?: ExtractedImage[];
+  rewriteMode?: 'rewrite' | 'keep_source';
+  tone?: string;
+  isReRewrite?: boolean;
+  sourceUrl?: string;
+  category?: string;
+  tags?: string;
+}
+
+/**
+ * Pure in-memory AI Rewrite + SEO for manual/unsaved drafts.
+ * Does NOT write anything to SQLite — caller persists only when user clicks Save.
+ */
+export async function rewriteDraftInMemory(input: RewriteDraftInput) {
+  const settings = getPublicSettings();
+  const mode = input.rewriteMode || settings.defaultRewriteMode || 'rewrite';
+  const tone = input.tone || settings.editorialStyle;
+  const isReRewrite = Boolean(input.isReRewrite);
+  const candidates = Array.isArray(input.candidateImages) ? input.candidateImages : [];
+
+  let sourceText = (input.extractedText || '').trim();
+  if (!sourceText && Array.isArray(input.blocks)) {
+    sourceText = input.blocks
+      .map((b) => {
+        const t = String(b.text ?? b.content ?? '').trim();
+        if (t) return t;
+        if (Array.isArray(b.items)) return b.items.map(String).join('\n');
+        return '';
+      })
+      .filter(Boolean)
+      .join('\n\n');
+  }
+  if (!sourceText) {
+    throw new Error('Chưa có nội dung trong ô dán để AI xử lý. Hãy dán bài viết vào trước.');
+  }
+
+  const systemPrompt = mode === 'keep_source' ? DEFAULT_STRUCTURE_ONLY_PROMPT : settings.editorialPrompt;
+  const userPrompt = [
+    `Language: ${settings.defaultLanguage}`,
+    `Rewrite Mode: ${mode}`,
+    mode === 'rewrite'
+      ? [
+          `Editorial Tone / Style: ${tone}`,
+          'STRICT REWRITE REQUIREMENTS:',
+          '- You MUST write a genuinely NEW, compelling headline (DO NOT copy or lightly tweak the original headline verbatim).',
+          '- Create a matching NEW SEO slug from the new headline.',
+          '- Completely rewrite the lead paragraph, subheadings, and body sentences with fresh structure, transitions, and phrasing in the requested editorial tone.',
+          '- Preserve 100% of factual numbers, dates, project names, locations, and quotes accurately — never fabricate facts.'
+        ].join('\n')
+      : 'Preserve source wording faithfully (no rewrite).',
+    isReRewrite
+      ? 'This is a RE-REWRITE: choose a distinctly different angle, brand-new headline, and freshly restructured paragraphs.'
+      : '',
+    'BLOCK SCHEMA REQUIREMENT: Every paragraph, heading, and quote block MUST use the key `"text"` (NOT `"content"`), e.g. `{"type":"paragraph","text":"..."}`, `{"type":"heading","level":2,"text":"..."}`.',
+    input.sourceUrl ? `Source URL: ${input.sourceUrl}` : '',
+    candidates.length > 0
+      ? `Main Article Images (in order, rewrite filename/alt/caption and place them naturally in blocks):\n${JSON.stringify(candidates.slice(0, 12))}`
+      : 'No extracted images.',
+    '',
+    'SOURCE ARTICLE TEXT:',
+    sourceText.slice(0, 22000)
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const out = await callAiJson<AiArticleOutput>(systemPrompt, userPrompt);
+  const title = (out.title || input.title || 'Untitled Article').trim();
+  const slug = slugify(out.slug || title);
+  const excerpt = (out.excerpt || '').trim();
+  const category = (out.category || input.category || 'Tin tức').trim();
+  const tags = Array.isArray(out.tags) ? out.tags.join(', ') : input.tags || '';
+  const blocks = (Array.isArray(out.blocks) ? out.blocks : []).map((raw) => {
+    const b = { ...raw };
+    if (!b.text && typeof b.content === 'string') {
+      b.text = b.content;
+      delete b.content;
+    }
+    return b;
+  });
+
+  const rewrittenMap = new Map<string, { filename?: string; alt?: string; caption?: string }>();
+  for (const ri of out.rewrittenImages || []) {
+    if (ri.url) rewrittenMap.set(ri.url, ri);
+  }
+  const updatedCandidates = candidates.map((c) => {
+    const rw = rewrittenMap.get(c.url);
+    return rw ? { ...c, alt: rw.alt || c.alt, caption: rw.caption || c.caption, filename: rw.filename || '' } : c;
+  });
+  const featMeta = out.featuredImage || {};
+  const firstCandidate = updatedCandidates[0];
+
+  const digest = blocks
+    .map((b) => (b.text ? String(b.text) : Array.isArray(b.items) ? b.items.map(String).join('; ') : ''))
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 3500);
+
+  let seoTitle = title;
+  let metaDescription = excerpt;
+  let focusKeyphrase = '';
+  let keyphraseSynonyms = '';
+  let breadcrumbTitle = title;
+  let schemaType = 'NewsArticle';
+  let finalSlug = slug;
+
+  try {
+    const seo = await callAiJson<AiSeoOutput>(
+      settings.seoPrompt,
+      [
+        `Language: ${settings.defaultLanguage}`,
+        `Title: ${title}`,
+        `Slug: ${slug}`,
+        `Category: ${category}`,
+        `Excerpt: ${excerpt}`,
+        '',
+        'Article Digest:',
+        digest
+      ].join('\n')
+    );
+    seoTitle = (seo.title || title).trim();
+    metaDescription = (seo.description || excerpt).trim();
+    focusKeyphrase = (seo.focusKeyphrase || '').trim();
+    keyphraseSynonyms = Array.isArray(seo.keyphraseSynonyms) ? seo.keyphraseSynonyms.join(', ') : '';
+    breadcrumbTitle = (seo.breadcrumbsTitle || title).trim();
+    schemaType = seo.articleType || 'NewsArticle';
+    finalSlug = slugify(seo.slug || slug || title);
+  } catch {
+    // Non-fatal: keep defaults if SEO generation fails
+  }
+
+  return {
+    title,
+    slug: finalSlug,
+    excerpt,
+    category,
+    tags,
+    blocks,
+    seo_title: seoTitle,
+    meta_description: metaDescription,
+    focus_keyphrase: focusKeyphrase,
+    keyphrase_synonyms: keyphraseSynonyms,
+    breadcrumb_title: breadcrumbTitle,
+    schema_type: schemaType,
+    image_filename: featMeta.filename || (finalSlug ? `${finalSlug}.webp` : ''),
+    image_alt: featMeta.alt || title,
+    image_caption: featMeta.caption || '',
+    original_image_url: firstCandidate ? firstCandidate.url : '',
+    candidate_images: updatedCandidates
+  };
+}
+
 function safeParse<T>(raw: string, fallback: T): T {
   try {
     return JSON.parse(raw) as T;
