@@ -555,22 +555,69 @@ function extractHeadSeo(html: string) {
     try {
       const parsed = JSON.parse(m[1]) as { '@graph'?: Array<Record<string, unknown>>; '@type'?: string; datePublished?: string; dateModified?: string };
       const nodes = Array.isArray(parsed['@graph']) ? parsed['@graph'] : [parsed as Record<string, unknown>];
+      // Index Person nodes by @id for Yoast/RankMath `@graph` references (e.g. author: { "@id": "...#person" })
+      const personById = new Map<string, string>();
+      let firstPersonName = '';
       for (const n of nodes) {
-        const t = String(n['@type'] || '');
-        if (/Article|BlogPosting|NewsArticle/i.test(t)) {
-          schemaType = /NewsArticle/i.test(t) ? 'NewsArticle' : /BlogPosting/i.test(t) ? 'BlogPosting' : 'Article';
-          if (typeof n.datePublished === 'string') datePublished = n.datePublished;
-          if (typeof n.dateModified === 'string') dateModified = n.dateModified;
-          if (typeof n.articleSection === 'string') category = n.articleSection;
-          else if (Array.isArray(n.articleSection) && n.articleSection[0]) category = String(n.articleSection[0]);
-          if (n.author && typeof n.author === 'object' && 'name' in n.author) {
-            author = String((n.author as { name?: string }).name || '');
+        const t = Array.isArray(n['@type']) ? n['@type'].join(' ') : String(n['@type'] || '');
+        if (/\bPerson\b/i.test(t) && typeof n.name === 'string' && n.name.trim()) {
+          const cleanName = n.name.trim();
+          if (!firstPersonName) firstPersonName = cleanName;
+          if (typeof n['@id'] === 'string') personById.set(n['@id'], cleanName);
+        }
+      }
+      for (const n of nodes) {
+        const t = Array.isArray(n['@type']) ? n['@type'].join(' ') : String(n['@type'] || '');
+        if (/Article|BlogPosting|NewsArticle|WebPage/i.test(t)) {
+          if (/Article|BlogPosting|NewsArticle/i.test(t)) {
+            schemaType = /NewsArticle/i.test(t) ? 'NewsArticle' : /BlogPosting/i.test(t) ? 'BlogPosting' : 'Article';
+          }
+          if (!datePublished && typeof n.datePublished === 'string') datePublished = n.datePublished;
+          if (!dateModified && typeof n.dateModified === 'string') dateModified = n.dateModified;
+          if (!category) {
+            if (typeof n.articleSection === 'string') category = n.articleSection;
+            else if (Array.isArray(n.articleSection) && n.articleSection[0]) category = String(n.articleSection[0]);
+          }
+          if (!author && n.author) {
+            const authObj = Array.isArray(n.author) ? n.author[0] : n.author;
+            if (typeof authObj === 'string' && authObj.trim()) {
+              author = authObj.trim();
+            } else if (authObj && typeof authObj === 'object') {
+              const rec = authObj as { name?: string; '@id'?: string };
+              if (rec.name && String(rec.name).trim()) {
+                author = String(rec.name).trim();
+              } else if (rec['@id'] && personById.has(rec['@id'])) {
+                author = personById.get(rec['@id']) || '';
+              }
+            }
           }
         }
       }
+      if (!author && firstPersonName) author = firstPersonName;
     } catch {
       // ignore malformed json-ld
     }
+  }
+
+  // Fallback to OpenGraph / HTML meta tags & <time datetime="..."> when JSON-LD omits them
+  if (!datePublished) {
+    const pubM =
+      html.match(/<meta[^>]+property=["']article:published_time["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']article:published_time["']/i) ||
+      html.match(/<time[^>]+datetime=["'](\d{4}-\d{2}-\d{2}[^"']*)["']/i);
+    if (pubM) datePublished = pubM[1].trim();
+  }
+  if (!dateModified) {
+    const modM =
+      html.match(/<meta[^>]+property=["']article:modified_time["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']article:modified_time["']/i);
+    if (modM) dateModified = modM[1].trim();
+  }
+  if (!author) {
+    const authM =
+      html.match(/<meta[^>]+name=["']author["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']author["']/i);
+    if (authM) author = decodeEntities(authM[1].trim());
   }
 
   return {
