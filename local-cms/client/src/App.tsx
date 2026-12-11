@@ -241,6 +241,37 @@ export function App() {
     }
   }
 
+  function computeArticleRelPath(a: ArticleRecord): string {
+    const slug = (a.slug || '').trim().replace(/^\/+|\/+$/g, '');
+    if (!slug) return '';
+    const pattern = (activeSite?.route_pattern || '/news/{slug}').trim();
+    const cat = (a.category || 'tin-tuc')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'tin-tuc';
+    const raw = pattern.replace('{slug}', slug).replace('{category}', cat).replace(/^\/+|\/+$/g, '');
+    return `/${raw}/`;
+  }
+
+  async function handleOpenArticleLocal(a: ArticleRecord) {
+    if (!activeSite?.static_folder_path) return;
+    const relPath = computeArticleRelPath(a);
+    if (!relPath) {
+      notify('error', 'Bài viết chưa có slug để mở link Local.');
+      return;
+    }
+    try {
+      const prev = await api.startStaticPreview(activeSite.static_folder_path);
+      const base = prev.preview.url.replace(/\/+$/, '');
+      const fullUrl = `${base}${relPath}`;
+      window.open(fullUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function handleBuildLocalAndPreview() {
     if (!activeSiteId || !activeSite?.static_folder_path) return;
     setBusyState({ text: `Đang xuất bài đã duyệt (Approved) vào Local Static (${activeSite.static_folder_path})...`, progress: 45 });
@@ -757,6 +788,15 @@ export function App() {
                                   {a.title || '(Chưa có tiêu đề — bấm để xem)'}
                                 </button>
                                 <div className="truncate text-[11px] text-slate-400">{a.source_name || a.source_url}</div>
+                                {activeSite.static_folder_path && a.slug && (a.editorial_status === 'approved' || a.editorial_status === 'published') && (
+                                  <button
+                                    onClick={() => void handleOpenArticleLocal(a)}
+                                    title="Mở link bài viết này trực tiếp trên Local Live Server"
+                                    className="mt-1 inline-flex items-center gap-1 rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-700 hover:bg-sky-100"
+                                  >
+                                    <ExternalLink className="h-2.5 w-2.5" /> Local: {computeArticleRelPath(a)}
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </td>

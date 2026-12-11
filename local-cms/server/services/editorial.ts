@@ -61,8 +61,20 @@ export async function generateArticle(
   const userPrompt = [
     `Language: ${settings.defaultLanguage}`,
     `Rewrite Mode: ${mode}`,
-    mode === 'rewrite' ? `Editorial Tone / Style: ${tone}` : 'Preserve source wording faithfully (no rewrite).',
-    isReRewrite ? 'This is a RE-REWRITE: create a fresh angle, new headline, and refreshed phrasing in the requested tone.' : '',
+    mode === 'rewrite'
+      ? [
+          `Editorial Tone / Style: ${tone}`,
+          'STRICT REWRITE REQUIREMENTS:',
+          '- You MUST write a genuinely NEW, compelling headline (DO NOT copy or lightly tweak the original headline verbatim).',
+          '- Create a matching NEW SEO slug from the new headline.',
+          '- Completely rewrite the lead paragraph, subheadings, and body sentences with fresh structure, transitions, and phrasing in the requested editorial tone.',
+          '- Preserve 100% of factual numbers, dates, project names, locations, and quotes accurately — never fabricate facts.'
+        ].join('\n')
+      : 'Preserve source wording faithfully (no rewrite).',
+    isReRewrite
+      ? 'This is a RE-REWRITE: choose a distinctly different angle, brand-new headline, and freshly restructured paragraphs.'
+      : '',
+    'BLOCK SCHEMA REQUIREMENT: Every paragraph, heading, and quote block MUST use the key `"text"` (NOT `"content"`), e.g. `{"type":"paragraph","text":"..."}`, `{"type":"heading","level":2,"text":"..."}`.',
     `Source URL: ${row.source_url}`,
     candidates.length > 0
       ? `Main Article Images (in order, rewrite filename/alt/caption and place them naturally in blocks):\n${JSON.stringify(candidates.slice(0, 12))}`
@@ -77,7 +89,14 @@ export async function generateArticle(
   const out = await callAiJson<AiArticleOutput>(systemPrompt, userPrompt);
   const title = (out.title || row.title || 'Untitled Article').trim();
   const slug = slugify(out.slug || title);
-  const blocks = Array.isArray(out.blocks) ? out.blocks : [];
+  const blocks = (Array.isArray(out.blocks) ? out.blocks : []).map((raw) => {
+    const b = { ...raw };
+    if (!b.text && typeof b.content === 'string') {
+      b.text = b.content;
+      delete b.content;
+    }
+    return b;
+  });
 
   const firstCandidate = candidates[0];
   const featMeta = out.featuredImage || {};

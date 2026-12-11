@@ -964,6 +964,12 @@ export function buildLocalStaticSite(websiteId: string) {
     .filter((a) => a.editorial_status === 'approved' || a.editorial_status === 'published')
     .sort((a, b) => (b.publication_date || b.date_added).localeCompare(a.publication_date || a.date_added));
 
+  if (articles.length === 0) {
+    throw new Error(
+      `Chưa có bài viết nào ở trạng thái "Approved" hoặc "Published" cho website "${websiteId}". Hãy tích chọn bài viết và bấm "Duyệt (Approved)" trước khi đưa vào Local Static!`
+    );
+  }
+
   const indexItems = articles.map((a) => articleToIndexItem(a, site));
   const writtenFiles: string[] = [];
 
@@ -1033,7 +1039,14 @@ export function buildLocalStaticSite(websiteId: string) {
   fs.writeFileSync(path.join(outDir, 'robots.txt'), robotsTxt, 'utf8');
   writtenFiles.push('robots.txt');
 
-  return { outDir, articleCount: articles.length, writtenFiles };
+  const articleUrls = indexItems.map((it, idx) => ({
+    articleId: articles[idx].article_id,
+    title: it.title,
+    slug: it.slug,
+    relPath: it.relPath
+  }));
+
+  return { outDir, articleCount: articles.length, writtenFiles, articleUrls };
 }
 
 /**
@@ -1052,6 +1065,12 @@ export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: 
   const articles = listArticles(websiteId)
     .filter((a) => a.editorial_status === 'approved' || a.editorial_status === 'published')
     .sort((a, b) => (b.publication_date || b.date_added).localeCompare(a.publication_date || a.date_added));
+
+  if (articles.length === 0) {
+    throw new Error(
+      `Chưa có bài viết nào ở trạng thái "Approved" hoặc "Published" cho website "${websiteId}". Hãy tích chọn bài viết và bấm "Duyệt (Approved)" trước khi đưa vào Local Static!`
+    );
+  }
 
   const indexItems = articles.map((a) => articleToIndexItem(a, site));
   const filterSet = onlyArticleIds && onlyArticleIds.length > 0 ? new Set(onlyArticleIds) : null;
@@ -1228,9 +1247,10 @@ function renderBlocksHtml(blocks: Array<Record<string, unknown>>): string {
   return blocks
     .map((b) => {
       const type = String(b.type || 'paragraph');
+      const bodyText = String(b.text ?? b.content ?? '');
       if (type === 'heading') {
         const lvl = Math.min(6, Math.max(2, Number(b.level) || 2));
-        return `<h${lvl}>${escapeHtml(String(b.text || ''))}</h${lvl}>`;
+        return `<h${lvl}>${escapeHtml(bodyText)}</h${lvl}>`;
       }
       if (type === 'image') {
         const cap = b.caption ? `<figcaption>${escapeHtml(String(b.caption))}</figcaption>` : '';
@@ -1241,10 +1261,10 @@ function renderBlocksHtml(blocks: Array<Record<string, unknown>>): string {
         return `<${tag}>${b.items.map((x) => `<li>${escapeHtml(String(x))}</li>`).join('')}</${tag}>`;
       }
       if (type === 'quote') {
-        return `<blockquote><p>${escapeHtml(String(b.text || ''))}</p></blockquote>`;
+        return `<blockquote><p>${escapeHtml(bodyText)}</p></blockquote>`;
       }
       if (type === 'separator') return '<hr />';
-      return `<p>${escapeHtml(String(b.text || ''))}</p>`;
+      return `<p>${escapeHtml(bodyText)}</p>`;
     })
     .join('\n');
 }
