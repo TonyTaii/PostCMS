@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   CheckCircle2,
+  CloudDownload,
   CloudUpload,
   ExternalLink,
   FolderOutput,
@@ -248,6 +249,27 @@ export function StaticPressView({
       const full = await api.getStaticPressJob(res.job.jobId);
       setActiveJob(full.job);
       onNotify('info', 'Đang upload toàn bộ thư mục Static lên Bunny Storage...');
+    } catch (e) {
+      onNotify('error', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleStartBunnyDownload() {
+    if (!websiteId || websiteId === '__NEW__') {
+      onNotify('error', 'Hãy chọn một Website đã có trong PostCMS để kéo Static từ Bunny về máy này.');
+      return;
+    }
+    try {
+      const res = await api.startStaticPressBunnyDownload({
+        websiteId,
+        folderPath: outputDir.trim() || undefined,
+        workers: Math.max(bunnyWorkers, 8),
+        bunnyAccessKey: bunnyAccessKey.trim() || undefined
+      });
+      const full = await api.getStaticPressJob(res.job.jobId);
+      setActiveJob(full.job);
+      if (res.job.outputDir) setOutputDir(res.job.outputDir);
+      onNotify('info', 'Đang kéo toàn bộ thư mục Static từ Bunny Storage về máy Local...');
     } catch (e) {
       onNotify('error', e instanceof Error ? e.message : String(e));
     }
@@ -625,7 +647,7 @@ export function StaticPressView({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <CloudUpload className="w-4 h-4 text-emerald-600" />
-                2. Đẩy toàn bộ Static (`/wp-content/` + trang tĩnh) lên Bunny
+                2. Đồng bộ 2 chiều Static Local ⇄ Bunny Storage
               </div>
               {selectedSite?.bunny_storage_zone && (
                 <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-mono">
@@ -634,22 +656,22 @@ export function StaticPressView({
               )}
             </div>
             <p className="text-xs text-slate-500">
-              Tự dùng <strong>Bunny Storage Zone</strong> đã lưu trong tab <em>Quản lý Websites</em>. Chạy 1 lần sau khi Convert để toàn bộ CSS/JS/Font/Ảnh gốc có mặt trên Bunny CDN.
+              Dùng <strong>Bunny Storage Zone</strong> làm kho lưu trữ dùng chung (Windows &amp; macOS): <strong>Upload (Full)</strong> sau khi Convert, hoặc <strong>Kéo về Local</strong> trên máy khác (tự bỏ qua file không đổi qua SHA-256).
             </p>
             <div>
               <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                Bunny Storage AccessKey / Password (để trống sẽ dùng key chung trong Cài đặt)
+                Bunny Storage AccessKey / Password (để trống sẽ tự lấy theo Website hoặc tự tra bằng Bunny Account Key)
               </label>
               <input
                 type="password"
                 value={bunnyAccessKey}
                 onChange={(e) => setBunnyAccessKey(e.target.value)}
-                placeholder="Dán Password của Storage Zone này (nếu khác key mặc định)..."
+                placeholder="Dán Password của Storage Zone này (không bắt buộc nếu đã có Account Key)..."
                 className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
               />
             </div>
-            <div className="flex items-center gap-2">
-              <div className="w-28">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="w-24">
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">Workers</label>
                 <input
                   type="number"
@@ -664,14 +686,27 @@ export function StaticPressView({
                 onClick={() => void handleStartBunnyUpload()}
                 disabled={isRunning || !engineReady || !websiteId || websiteId === '__NEW__'}
                 title="Đẩy 100% toàn bộ thư mục Static Local (gồm /wp-content/, trang tĩnh gốc, /category/, /media/ và bài viết) lên Bunny Storage — dùng cho lần đầu khởi tạo site"
-                className="flex-1 mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50"
+                className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50"
               >
                 {isRunning && activeJob?.type === 'bunny_upload' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <CloudUpload className="w-4 h-4" />
                 )}
-                Upload toàn bộ thư mục Static lên Bunny (Full)
+                Upload lên Bunny (Full)
+              </button>
+              <button
+                onClick={() => void handleStartBunnyDownload()}
+                disabled={isRunning || !engineReady || !websiteId || websiteId === '__NEW__'}
+                title="Kéo toàn bộ thư mục Static từ Bunny Storage về máy Local này (Windows/macOS) để xem thử, sửa Template hoặc viết bài — tự động bỏ qua file đã trùng SHA-256"
+                className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 disabled:opacity-50"
+              >
+                {isRunning && activeJob?.type === 'bunny_download' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CloudDownload className="w-4 h-4" />
+                )}
+                Kéo Static từ Bunny về Local
               </button>
             </div>
           </div>
@@ -683,7 +718,15 @@ export function StaticPressView({
             <div className="px-4 py-2.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
                 <Terminal className="w-4 h-4 text-emerald-400" />
-                {activeJob ? `${activeJob.jobId} (${activeJob.type === 'export' ? 'Convert WP' : 'Bunny Upload'})` : 'Console Tiến độ'}
+                {activeJob
+                  ? `${activeJob.jobId} (${
+                      activeJob.type === 'export'
+                        ? 'Convert WP'
+                        : activeJob.type === 'bunny_download'
+                          ? 'Bunny Pull'
+                          : 'Bunny Upload'
+                    })`
+                  : 'Console Tiến độ'}
               </div>
               {activeJob && (
                 <span

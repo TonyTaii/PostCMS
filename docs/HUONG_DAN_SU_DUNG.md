@@ -172,3 +172,39 @@ Vào menu trái → bấm vào **Tên dự án Website** bạn muốn đăng bà
 | 1–2 bài cũ sau Migration bị ảnh vỡ (404) | Ảnh gốc năm cũ trên web WordPress vốn đã bị mất file (404) → mở **Biên tập** bài đó, thay bằng ảnh có sẵn trong `/wp-content/` hoặc xóa block ảnh lỗi rồi bấm Lưu. |
 | Header trang bài viết con bị trong suốt | Vào **Template Studio** → bấm lại **Áp dụng Preset** (hệ thống tự lấy Header từ trang con thay vì trang chủ) → **Lưu**. |
 | Báo *"Chưa có bài Approved"* khi bấm Đưa vào Local Static | Tích chọn ít nhất 1 bài viết và bấm **Duyệt (Approved)** trước khi xuất vào Local Static. |
+
+---
+
+## 6. Làm việc nhóm nhiều máy (Windows & macOS) & Bản cài đặt Desktop (Electron)
+
+### 6.1. Đồng bộ Static giữa nhiều máy bằng Bunny Storage (`⬇ Kéo Static từ Bunny về Local`)
+Bạn không cần nén hay copy thư mục Static nặng hàng trăm MB qua USB/Google Drive:
+1. **Trên máy 1 (Windows hoặc macOS)**: Sau khi Convert WP hoặc sửa xong, bấm **☁ Upload lên Bunny (Full)** trong tab **Convert WP → Static**.
+2. **Trên máy 2 (Windows hoặc macOS — khác mạng LAN)**:
+   - Mở **PostCMS Studio**, nhập `Bunny Account API Key` trong tab **Cài đặt & Keys** (hoặc nhập mật khẩu Storage Zone trực tiếp).
+   - Chọn Website trong tab **Convert WP → Static** → bấm **⬇ Kéo Static từ Bunny về Local**.
+   - App tự động quét Bunny Storage, tải đa luồng về thư mục Local chuẩn của hệ điều hành, **tự bỏ qua các file đã có và trùng SHA-256** (đồng bộ tăng dần siêu nhanh), rồi tự gắn lại đường dẫn `Thư mục Static Local` cho máy đó.
+
+### 6.2. Tải & Cài đặt App Desktop (Windows & macOS) từ GitHub Releases
+Người dùng máy khác không cần cài Node.js hay Rust:
+1. Vào trang **Releases** trên GitHub: `https://github.com/TonyTaii/PostCMS/releases`
+2. Tải đúng bản cài đặt cho hệ điều hành:
+   - **Windows (x64)**: `PostCMS-Studio-<version>-win-x64-nsis.exe` (bộ cài đặt) hoặc `PostCMS-Studio-<version>-win-x64-portable.exe` (chạy ngay không cần cài).
+   - **macOS (Apple Silicon M1/M2/M3/M4)**: `PostCMS-Studio-<version>-mac-arm64.dmg` → kéo **PostCMS Studio.app** vào thư mục **Applications**.
+3. **Lưu ý lần đầu mở trên macOS (app chưa ký Apple Developer Certificate)**:
+   - Nếu macOS báo *"Apple could not verify..."* hoặc *"damaged"*, mở Terminal và chạy 1 lần:
+     ```bash
+     xattr -cr "/Applications/PostCMS Studio.app"
+     ```
+   - Sau đó mở **PostCMS Studio** bình thường.
+4. **Nơi lưu dữ liệu của bản Desktop (để sao lưu `cms.db`)**:
+   - **Windows**: `%APPDATA%\postcms-local-cms\data\cms.db` (thư mục Static nằm ở `%APPDATA%\postcms-local-cms\dist-sites\`).
+   - **macOS**: `~/Library/Application Support/postcms-local-cms/data/cms.db` (thư mục Static nằm ở `~/Library/Application Support/postcms-local-cms/dist-sites/`).
+
+### 6.3. Cách tự động đóng gói & phát hành bản mới trên GitHub
+Workflow `.github/workflows/release-desktop.yml` sẽ tự biên dịch `StaticPress` (Rust) + đóng gói Electron cho **cả Windows và macOS** rồi đăng lên GitHub Releases mỗi khi bạn đẩy tag `v*`:
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+Hoặc vào tab **Actions → Release PostCMS Desktop (Windows & macOS) → Run workflow** trên GitHub để build thử và tải file cài đặt từ Artifacts.

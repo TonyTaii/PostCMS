@@ -1,15 +1,81 @@
 {
   "name": "postcms-local-cms",
   "version": "1.0.0",
+  "description": "PostCMS Studio — Local Newsroom & StaticPress Engine (Windows + macOS)",
+  "author": "PostCMS",
   "private": true,
   "type": "module",
+  "main": "electron/main.mjs",
   "scripts": {
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite",
     "build": "vite build",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-server/server.mjs --external:electron",
+    "build:all": "npm run build && npm run build:server",
     "start": "tsx server/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "electron:dev": "npm run build:all && electron .",
+    "electron:pack": "npm run build:all && electron-builder --dir",
+    "electron:build:win": "npm run build:all && electron-builder --win --x64",
+    "electron:build:mac": "npm run build:all && electron-builder --mac"
+  },
+  "build": {
+    "appId": "com.postcms.studio",
+    "productName": "PostCMS Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-server/**/*",
+      "electron/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "../staticpress-engine/assets/icon.ico",
+      "artifactName": "PostCMS-Studio-${version}-win-${arch}-${target}.${ext}",
+      "extraResources": [
+        {
+          "from": "../staticpress-engine/target/release/StaticPress.exe",
+          "to": "bin/StaticPress.exe"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "../staticpress-engine/assets/icon.icns",
+      "identity": null,
+      "artifactName": "PostCMS-Studio-${version}-mac-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "../staticpress-engine/target/release/StaticPress",
+          "to": "bin/StaticPress"
+        }
+      ]
+    }
   },
   "dependencies": {
     "@hono/node-server": "^1.14.0",
@@ -25,6 +91,9 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "tailwindcss": "^4.0.9",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2",

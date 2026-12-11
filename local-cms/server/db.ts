@@ -13,12 +13,15 @@ import {
   type WebsiteRecord
 } from './types.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+export const DATA_ROOT = process.env.POSTCMS_DATA_DIR
+  ? path.resolve(process.env.POSTCMS_DATA_DIR)
+  : process.cwd();
+export const DATA_DIR = path.join(DATA_ROOT, 'data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
-const DB_PATH = path.join(DATA_DIR, 'cms.db');
+export const DB_PATH = path.join(DATA_DIR, 'cms.db');
 export const db = new DatabaseSync(DB_PATH);
 
 db.exec('PRAGMA journal_mode = WAL;');

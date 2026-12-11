@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { db, getSetting, getWebsite, upsertWebsite } from '../db.js';
+import { DATA_ROOT, db, getSetting, getWebsite, setSetting, upsertWebsite } from '../db.js';
 import {
   extractTemplatesFromStaticFolder,
   getWebsiteTemplate,
@@ -27,7 +27,7 @@ export interface StaticPressManifestSummary {
 
 export interface StaticPressJob {
   jobId: string;
-  type: 'export' | 'bunny_upload';
+  type: 'export' | 'bunny_upload' | 'bunny_download';
   websiteId: string;
   siteUrl?: string;
   outputDir: string;
@@ -191,22 +191,57 @@ export async function stopStaticPreviewServer(): Promise<StaticPreviewStatus> {
 }
 
 export function getDefaultDistRoot(): string {
-  return path.resolve(process.cwd(), 'dist-sites');
+  const dir = path.join(DATA_ROOT, 'dist-sites');
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+export function isForeignOsPath(p: string): boolean {
+  const s = (p || '').trim();
+  if (!s) return false;
+  if (process.platform === 'win32') {
+    return s.startsWith('/') && !s.startsWith('//');
+  }
+  return /^[A-Za-z]:[\\/]/.test(s);
 }
 
 export function resolveStaticPressBinary(): string | null {
   const exeName = process.platform === 'win32' ? 'StaticPress.exe' : 'StaticPress';
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath || '';
   const candidates = [
     process.env.STATICPRESS_BIN || '',
+    resourcesPath ? path.join(resourcesPath, 'bin', exeName) : '',
     path.resolve(process.cwd(), '..', 'staticpress-engine', 'target', 'release', exeName),
     path.resolve(process.cwd(), '..', 'staticpress-engine', 'target', 'debug', exeName),
     path.resolve(process.cwd(), 'bin', exeName)
   ].filter(Boolean);
 
   for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
+    if (fs.existsSync(p)) {
+      if (process.platform !== 'win32') {
+        try {
+          fs.chmodSync(p, 0o755);
+        } catch {
+          // ignore if inside read-only macOS app bundle (already +x)
+        }
+      }
+      return p;
+    }
   }
   return null;
+}
+
+export function stopAllStaticPressProcesses(): void {
+  for (const [jobId, proc] of activeProcesses.entries()) {
+    try {
+      proc.kill();
+    } catch {
+      // ignore
+    }
+    activeProcesses.delete(jobId);
+  }
 }
 
 export function getStaticPressStatus() {
@@ -519,10 +554,53 @@ export interface StartBunnyUploadRequest {
   bunnyAccessKey?: string;
 }
 
-export function startStaticPressBunnyUpload(req: StartBunnyUploadRequest): StaticPressJob {
+export interface StartBunnyDownloadRequest {
+  websiteId: string;
+  folderPath?: string;
+  workers?: number;
+  bunnyAccessKey?: string;
+}
+
+async function resolveBunnyStorageAccessKey(
+  websiteId: string,
+  zone: string,
+  explicitKey?: string
+): Promise<string> {
+  const direct = (
+    explicitKey?.trim() ||
+    getSetting(`BUNNY_STORAGE_KEY_${websiteId}`) ||
+    getSetting('BUNNY_STORAGE_KEY') ||
+    ''
+  ).trim();
+  if (direct) return direct;
+
+  // Fallback: auto-fetch zone Password from Bunny Management API using BUNNY_ACCOUNT_KEY
+  const accountKey = getSetting('BUNNY_ACCOUNT_KEY').trim();
+  if (accountKey) {
+    try {
+      const resp = await fetch('https://api.bunny.net/storagezone', {
+        headers: { AccessKey: accountKey, Accept: 'application/json' }
+      });
+      if (resp.ok) {
+        const zones = (await resp.json()) as Array<{ Name?: string; Password?: string }>;
+        const match = zones.find((z) => (z.Name || '').toLowerCase() === zone.toLowerCase());
+        if (match?.Password) {
+          setSetting(`BUNNY_STORAGE_KEY_${websiteId}`, match.Password);
+          return match.Password;
+        }
+      }
+    } catch {
+      // fall through to user-facing error
+    }
+  }
+  return '';
+}
+
+export async function startStaticPressBunnyUpload(req: StartBunnyUploadRequest): Promise<StaticPressJob> {
   const bin = resolveStaticPressBinary();
   if (!bin) {
-    throw new Error('Chưa tìm thấy StaticPress engine (staticpress-engine/target/release/StaticPress.exe).');
+    const exeName = process.platform === 'win32' ? 'StaticPress.exe' : 'StaticPress';
+    throw new Error(`Chưa tìm thấy StaticPress engine (${exeName}).`);
   }
   const site = getWebsite(req.websiteId);
   if (!site) {
@@ -531,7 +609,7 @@ export function startStaticPressBunnyUpload(req: StartBunnyUploadRequest): Stati
   const tpl = getWebsiteTemplate(req.websiteId);
   const folder = (req.folderPath?.trim() || tpl.static_folder_path || '').trim();
   if (!folder || !fs.existsSync(folder)) {
-    throw new Error(`Thư mục Static không tồn tại: "${folder || '(trống)'}". Hãy Convert WP hoặc chọn thư mục trước.`);
+    throw new Error(`Thư mục Static không tồn tại: "${folder || '(trống)'}". Hãy Convert WP hoặc kéo từ Bunny về trước.`);
   }
   const zone = (site.bunny_storage_zone || '').trim();
   if (!zone) {
@@ -541,15 +619,10 @@ export function startStaticPressBunnyUpload(req: StartBunnyUploadRequest): Stati
   const host = !region || region === 'de' ? 'storage.bunnycdn.com' : `${region}.storage.bunnycdn.com`;
   const endpoint = `https://${host}/${zone}`;
 
-  const accessKey = (
-    req.bunnyAccessKey?.trim() ||
-    getSetting(`BUNNY_STORAGE_KEY_${req.websiteId}`) ||
-    getSetting('BUNNY_STORAGE_KEY') ||
-    ''
-  ).trim();
+  const accessKey = await resolveBunnyStorageAccessKey(req.websiteId, zone, req.bunnyAccessKey);
   if (!accessKey) {
     throw new Error(
-      `Thiếu Bunny Storage AccessKey (Password) cho "${req.websiteId}". Hãy nhập vào ô AccessKey bên dưới hoặc lưu trong Cài đặt.`
+      `Thiếu Bunny Storage AccessKey (Password) cho "${req.websiteId}". Hãy nhập vào ô AccessKey bên dưới hoặc lưu Bunny Account API Key trong Cài đặt.`
     );
   }
 
@@ -609,6 +682,115 @@ export function startStaticPressBunnyUpload(req: StartBunnyUploadRequest): Stati
     job.status = code === 0 ? 'completed' : 'failed';
     const lastSummary = [...job.logs].reverse().find((l) => l.startsWith('SUMMARY'));
     job.summary = lastSummary || (code === 0 ? 'Upload Bunny hoàn tất.' : `Upload thất bại (mã ${code}).`);
+  });
+
+  return job;
+}
+
+export async function startStaticPressBunnyDownload(req: StartBunnyDownloadRequest): Promise<StaticPressJob> {
+  const bin = resolveStaticPressBinary();
+  if (!bin) {
+    const exeName = process.platform === 'win32' ? 'StaticPress.exe' : 'StaticPress';
+    throw new Error(`Chưa tìm thấy StaticPress engine (${exeName}).`);
+  }
+  const site = getWebsite(req.websiteId);
+  if (!site) {
+    throw new Error(`Không tìm thấy website "${req.websiteId}".`);
+  }
+  const zone = (site.bunny_storage_zone || '').trim();
+  if (!zone) {
+    throw new Error(`Website "${req.websiteId}" chưa cấu hình Bunny Storage Zone trong tab Quản lý Websites.`);
+  }
+  const region = (site.bunny_region || 'sg').trim().toLowerCase();
+  const host = !region || region === 'de' ? 'storage.bunnycdn.com' : `${region}.storage.bunnycdn.com`;
+  const endpoint = `https://${host}/${zone}`;
+
+  const accessKey = await resolveBunnyStorageAccessKey(req.websiteId, zone, req.bunnyAccessKey);
+  if (!accessKey) {
+    throw new Error(
+      `Thiếu Bunny Storage AccessKey (Password) cho "${req.websiteId}". Hãy nhập vào ô AccessKey bên dưới hoặc lưu Bunny Account API Key trong Cài đặt.`
+    );
+  }
+
+  const tpl = getWebsiteTemplate(req.websiteId);
+  const rawCandidate = (req.folderPath?.trim() || tpl.static_folder_path || '').trim();
+  const safeFolder =
+    rawCandidate && !isForeignOsPath(rawCandidate)
+      ? path.resolve(rawCandidate)
+      : path.join(getDefaultDistRoot(), site.website_id);
+  if (!fs.existsSync(safeFolder)) {
+    fs.mkdirSync(safeFolder, { recursive: true });
+  }
+
+  const workers = Math.min(Math.max(Number(req.workers) || 8, 1), 16);
+  const jobId = `SP-PULL-${Date.now()}`;
+  const job: StaticPressJob = {
+    jobId,
+    type: 'bunny_download',
+    websiteId: req.websiteId,
+    outputDir: safeFolder,
+    status: 'running',
+    startedAt: new Date().toISOString(),
+    logs: [`⬇ Bắt đầu kéo toàn bộ Static từ ${endpoint} → ${safeFolder} (workers=${workers})`],
+    autoActions: []
+  };
+  jobs.set(jobId, job);
+
+  const child = spawn(bin, ['bunny-download', safeFolder, '--endpoint', endpoint, '-w', String(workers)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: {
+      ...process.env,
+      BUNNY_ACCESS_KEY: accessKey
+    }
+  });
+  activeProcesses.set(jobId, child);
+
+  let outBuf = '';
+  let errBuf = '';
+  child.stdout.on('data', (chunk: Buffer) => {
+    outBuf += chunk.toString('utf8');
+    const lines = outBuf.split('\n');
+    outBuf = lines.pop() || '';
+    for (const line of lines) appendJobLog(job, line);
+  });
+  child.stderr.on('data', (chunk: Buffer) => {
+    errBuf += chunk.toString('utf8');
+    const lines = errBuf.split('\n');
+    errBuf = lines.pop() || '';
+    for (const line of lines) appendJobLog(job, `[ERR] ${line}`);
+  });
+
+  child.on('error', (err) => {
+    activeProcesses.delete(jobId);
+    job.status = 'failed';
+    job.finishedAt = new Date().toISOString();
+    appendJobLog(job, `❌ Lỗi khởi chạy kéo Static từ Bunny: ${err.message}`);
+  });
+
+  child.on('close', (code) => {
+    if (outBuf.trim()) appendJobLog(job, outBuf);
+    if (errBuf.trim()) appendJobLog(job, `[ERR] ${errBuf}`);
+    activeProcesses.delete(jobId);
+    if (job.status === 'cancelled') return;
+
+    job.exitCode = code;
+    job.finishedAt = new Date().toISOString();
+    if (code === 0) {
+      job.status = 'completed';
+      const currentTpl = getWebsiteTemplate(req.websiteId);
+      saveWebsiteTemplate({ ...currentTpl, static_folder_path: safeFolder });
+      job.autoActions?.push(`Đã gắn Thư mục Static Local (${safeFolder}) cho "${req.websiteId}"`);
+      const manifest = readManifestFromDir(safeFolder);
+      if (manifest) {
+        job.manifest = manifest;
+      }
+      const lastSummary = [...job.logs].reverse().find((l) => l.startsWith('SUMMARY'));
+      job.summary = lastSummary || 'Kéo Static từ Bunny hoàn tất.';
+    } else {
+      job.status = 'failed';
+      job.summary = `Kéo Static từ Bunny thất bại (mã ${code}).`;
+    }
   });
 
   return job;

@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { serve } from '@hono/node-server';
-import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import {
   db,
@@ -42,10 +41,13 @@ import {
   discoverWpUrls,
   getStaticPressJob,
   getStaticPressStatus,
+  startStaticPressBunnyDownload,
   startStaticPressBunnyUpload,
   startStaticPressExport,
   startStaticPreviewServer,
+  stopAllStaticPressProcesses,
   stopStaticPreviewServer,
+  type StartBunnyDownloadRequest,
   type StartBunnyUploadRequest,
   type StartExportRequest
 } from './services/staticpress.js';
@@ -514,7 +516,13 @@ app.post('/api/staticpress/export', async (c) => {
 
 app.post('/api/staticpress/bunny-upload', async (c) => {
   const body = (await c.req.json()) as StartBunnyUploadRequest;
-  const job = startStaticPressBunnyUpload(body);
+  const job = await startStaticPressBunnyUpload(body);
+  return c.json({ ok: true, job });
+});
+
+app.post('/api/staticpress/bunny-download', async (c) => {
+  const body = (await c.req.json()) as StartBunnyDownloadRequest;
+  const job = await startStaticPressBunnyDownload(body);
   return c.json({ ok: true, job });
 });
 
@@ -540,17 +548,75 @@ app.post('/api/staticpress/preview/stop', async (c) => {
   return c.json({ ok: true, preview });
 });
 
-// Serve production Vite build when running `npm start`
-const distDir = path.resolve(process.cwd(), 'dist');
+// Serve production Vite build when running `npm start` or inside Electron
+const CLIENT_MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf'
+};
+
+const distDir = path.resolve(process.env.POSTCMS_CLIENT_DIST || path.join(process.cwd(), 'dist'));
 if (fs.existsSync(distDir)) {
-  app.use('/*', serveStatic({ root: './dist' }));
   app.get('*', (c) => {
-    const html = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
-    return c.html(html);
+    const reqPath = c.req.path || '/';
+    const rel = reqPath.replace(/^\/+/, '');
+    const candidate = path.resolve(distDir, rel);
+    if (rel && candidate.startsWith(distDir) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      const ext = path.extname(candidate).toLowerCase();
+      const body = fs.readFileSync(candidate);
+      return c.body(body, 200, {
+        'Content-Type': CLIENT_MIME[ext] || 'application/octet-stream'
+      });
+    }
+    const indexPath = path.join(distDir, 'index.html');
+    if (fs.existsSync(indexPath)) {
+      return c.html(fs.readFileSync(indexPath, 'utf8'));
+    }
+    return c.text('PostCMS frontend build not found.', 404);
   });
 }
 
-const PORT = Number(process.env.PORT || '3000');
-serve({ fetch: app.fetch, port: PORT }, () => {
-  console.log(`PostCMS Local Newsroom running at http://localhost:${PORT}`);
-});
+export async function startServer(preferredPort = Number(process.env.PORT || '3000')): Promise<{
+  port: number;
+  close: () => Promise<void>;
+}> {
+  const tryListen = (port: number) =>
+    new Promise<{ server: ReturnType<typeof serve>; port: number }>((resolve, reject) => {
+      const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, (info) => {
+        resolve({ server, port: info.port });
+      });
+      server.once('error', reject);
+    });
+
+  let bound: { server: ReturnType<typeof serve>; port: number };
+  try {
+    bound = await tryListen(preferredPort);
+  } catch {
+    bound = await tryListen(0);
+  }
+
+  console.log(`PostCMS Local Newsroom running at http://127.0.0.1:${bound.port}`);
+  return {
+    port: bound.port,
+    close: async () => {
+      stopAllStaticPressProcesses();
+      await stopStaticPreviewServer();
+      await new Promise<void>((resolve) => bound.server.close(() => resolve()));
+    }
+  };
+}
+
+if (process.env.POSTCMS_NO_AUTOSTART !== '1') {
+  void startServer();
+}

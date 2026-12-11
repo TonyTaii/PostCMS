@@ -179,6 +179,55 @@ fn main() {
                     })
                 }
             }
+            "bunny-download" if args.len() >= 3 => {
+                let folder = PathBuf::from(&args[2]);
+                let mut endpoint = String::new();
+                let mut access_key = std::env::var("BUNNY_ACCESS_KEY").unwrap_or_default();
+                let mut workers = 8usize;
+                let mut i = 3;
+                while i < args.len() {
+                    match args[i].as_str() {
+                        "--endpoint" if i + 1 < args.len() => {
+                            endpoint = args[i + 1].clone();
+                            i += 2;
+                        }
+                        "--key" if i + 1 < args.len() => {
+                            access_key = args[i + 1].clone();
+                            i += 2;
+                        }
+                        "-w" | "--workers" if i + 1 < args.len() => {
+                            workers = args[i + 1].parse().unwrap_or(8).max(1);
+                            i += 2;
+                        }
+                        _ => i += 1,
+                    }
+                }
+                if endpoint.is_empty() || access_key.is_empty() {
+                    eprintln!("Error: --endpoint and BUNNY_ACCESS_KEY (or --key) are required.");
+                    1
+                } else {
+                    rt.block_on(async {
+                        let target = bunny::BunnyTarget {
+                            access_key,
+                            storage_endpoint: endpoint,
+                        };
+                        match bunny::download_directory(&folder, target, workers, |m| emit_log(&m))
+                            .await
+                        {
+                            Ok((downloaded, skipped, fail)) => {
+                                emit_log(&format!(
+                                    "SUMMARY downloaded={downloaded} skipped={skipped} failed={fail}"
+                                ));
+                                if fail == 0 { 0 } else { 1 }
+                            }
+                            Err(e) => {
+                                eprintln!("Error: {e}");
+                                1
+                            }
+                        }
+                    })
+                }
+            }
             _ => 0,
         };
         std::process::exit(code);

@@ -280,7 +280,7 @@ export const api = {
       };
       jobs: Array<{
         jobId: string;
-        type: 'export' | 'bunny_upload';
+        type: 'export' | 'bunny_upload' | 'bunny_download';
         websiteId: string;
         siteUrl?: string;
         outputDir: string;
@@ -341,11 +341,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
+  startStaticPressBunnyDownload: (payload: {
+    websiteId: string;
+    folderPath?: string;
+    workers?: number;
+    bunnyAccessKey?: string;
+  }) =>
+    req<{ job: { jobId: string; status: string; outputDir: string; logs: string[] } }>('/api/staticpress/bunny-download', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
   getStaticPressJob: (jobId: string) =>
     req<{
       job: {
         jobId: string;
-        type: 'export' | 'bunny_upload';
+        type: 'export' | 'bunny_upload' | 'bunny_download';
         websiteId: string;
         siteUrl?: string;
         outputDir: string;

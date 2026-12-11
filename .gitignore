@@ -14,6 +14,8 @@ apps-script/.clasp.json
 .wrangler/
 local-cms/data/
 local-cms/dist-sites/
+local-cms/dist-server/
+local-cms/release/
 staticpress-engine/target/
 
 # OS & editor files
