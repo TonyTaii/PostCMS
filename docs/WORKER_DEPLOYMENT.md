@@ -83,10 +83,10 @@ npx wrangler deploy
 
 Note the deployed Worker URL, e.g. `https://postcms-publisher-worker.<your-subdomain>.workers.dev`.
 
-## Step 5: Connect Google Sheets CMS
+## Step 5: Connect PostCMS Studio (Windows & macOS)
 
-1. Open your Google Spreadsheet -> **AI NEWSROOM -> Settings**.
+1. Open **PostCMS Studio** → **Cài đặt & Keys → Mục 2**.
 2. Set **Static Publisher Worker URL** to the deployed Worker URL.
 3. Set **Publisher HMAC Secret** to the exact same `PUBLISHER_HMAC_SECRET` value.
-4. Click **Save Settings**.
-5. Run **AI NEWSROOM -> WEBSITE MANAGEMENT -> Check Worker Connection** to verify `200 OK`.
+4. Click **Lưu Cài Đặt** and **Check Worker Connection** to verify `200 OK`.
+5. On your primary machine (with existing local data), click **⬆ Đẩy toàn bộ dữ liệu máy này lên D1 (Lần đầu)** so all other Windows/macOS machines sync automatically.

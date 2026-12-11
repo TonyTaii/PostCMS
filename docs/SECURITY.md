@@ -2,9 +2,9 @@
 
 ## 1. Secret Management
 
-- **Zero Secrets in Sheets, Git, JSON, HTML, or Logs**:
-  - Google Apps Script stores `PUBLISHER_HMAC_SECRET`, AI API keys, GitHub PAT, Bunny keys, and Cloudflare tokens exclusively in `PropertiesService.getScriptProperties()`.
-  - Cloudflare Publisher Worker stores `PUBLISHER_HMAC_SECRET`, `WEBSITE_SECRETS_JSON` (per-website Bunny Storage AccessKeys), and `BUNNY_ACCOUNT_API_KEY` exclusively in Cloudflare Worker Secrets (`wrangler secret put`).
+- **Zero Secrets in Git, JSON, HTML, or Logs**:
+  - PostCMS Studio (`local-cms`) stores `PUBLISHER_HMAC_SECRET`, AI API keys, GitHub PAT, Bunny keys, and Cloudflare tokens exclusively in the local SQLite database (`cms.db`, gitignored) and **never syncs secret keys** to Cloudflare D1 `cms_sync_records`.
+  - Cloudflare Publisher Worker stores `PUBLISHER_HMAC_SECRET`, `BUNNY_ACCOUNT_API_KEY`, and encrypted per-website Bunny Storage AccessKeys exclusively in Cloudflare Worker Secrets (`wrangler secret put`) and encrypted D1 columns.
   - `GET /api/v1/health` returns only service metadata and never leaks credentials or environment variables.
 
 ## 2. Request Authentication & Replay Protection

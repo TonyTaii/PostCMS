@@ -1,45 +1,47 @@
-# Batch Static Publishing Architecture
+# Batch Static Publishing & Realtime D1 Sync Architecture
 
 ## 1. Overview
 
-PostCMS supports **dual publishing backends** from a single Google Sheets CMS + AI Newsroom workspace without breaking any existing workflow:
+PostCMS Studio (`local-cms` — Windows & macOS Electron Desktop App) supports **dual publishing backends** plus **Realtime Cloudflare D1 Sync**:
 
-1. **GitHub Publishing (Preserved Intact)** — Used when `Storage Type = github` (e.g., Next.js, Astro, or Git-backed static sites). Apps Script validates Universal Content JSON v1.0.0 and creates an atomic GitHub commit (JSON + images) via `GitHubPublisher.gs`, then tracks Cloudflare Pages deployment via `CloudflareTracker.gs`.
-2. **Batch Static Publishing Engine (New)** — Used when `Framework = static` and `Storage Type = bunny`. Designed to publish batches of 10–50+ articles across multiple static HTML/CSS/JS websites reliably without hitting Apps Script's 6-minute execution limit.
+1. **Static + Bunny Publishing Engine** (`Framework = static`, `Storage Type = bunny`):
+   - **Local StaticPress Workflow**: Convert WordPress → Static Local (`staticpress-engine` Rust), build/preview locally (`http://127.0.0.1:4173`), customize layouts in **Template Studio** (Post / Card / Home Grid / News Archive), and push directly to Bunny Storage + CDN.
+   - **Batch Worker Publishing**: Publish batches of approved articles via `publisher-worker` (HMAC-SHA256 + D1 index + serialized Finalize) and automatically overlay Custom Template Studio HTML.
+2. **GitHub Publishing** (`Storage Type = github`): For Next.js, Astro, or Git-backed static sites via atomic GitHub commits.
+3. **Cloudflare D1 Realtime Sync**: Keeps Websites, Articles, Website Templates, Saved Templates, and Shared Settings (Authors, Prompts) synchronized across Windows & macOS devices in realtime while keeping OS-specific `static_folder_path` and API secrets strictly local.
 
 ```mermaid
 flowchart LR
-  GS["Google Sheets\n(SITE: <id>, PUBLISH QUEUE, PUBLISH BATCHES, PUBLISH LOG)"]
-  GAS["Google Apps Script\n(BatchManager, QueueManager, LockManager, WorkerClient)"]
-  CW["Cloudflare Publisher Worker\n(TypeScript strict + D1 State/Index)"]
+  APP["PostCMS Studio\n(Windows / macOS Electron + SQLite)"]
+  SP["StaticPress Engine\n(Rust + Chrome CDP)"]
+  CW["Cloudflare Publisher Worker\n(TypeScript strict + D1)"]
   BS["Bunny Storage\n(Isolated Zone per Website)"]
   CDN["Bunny CDN\n(Pull Zone)"]
 
-  GS --> GAS
-  GAS -- "HMAC-SHA256 + Nonce\nMax 5 jobs/run" --> CW
-  CW -- "PUT HTML + media/<id>/*" --> BS
-  CW -- "Serialized Finalize\n(index, category, sitemap, robots)" --> BS
+  APP <--> SP
+  APP -- "HMAC-SHA256\nPublish + D1 Realtime Sync" --> CW
+  SP -- "Full Upload / Incremental Pull" --> BS
+  CW -- "PUT HTML + /media/<id>/* + Finalize" --> BS
   BS --> CDN
-  CW -- "Optional Purge" --> CDN
+  CW -- "Purge Cache" --> CDN
 ```
 
 ## 2. Core Components
 
-### Google Apps Script (`apps-script/`)
-- `LockManager.gs`: Document lock (`LockService`) + safe execution time budget (4m00s / `240000` ms) + time-driven trigger continuation (`ScriptApp.newTrigger`) to prevent overlapping runs and 6-minute timeouts.
-- `QueueManager.gs`: Enforces the Publishing State Machine (`QUEUED -> SENDING -> PROCESSING -> UPLOADING -> PUBLISHED`, plus `FAILED`, `RETRYING`, `CANCELLED`), computes SHA-256 `Content Hash`, and aggregates `PUBLISH BATCHES` counters.
-- `WorkerClient.gs`: Signs every request with HMAC-SHA256 (`timestamp.nonce.METHOD.pathname.rawBody`) using `PUBLISHER_HMAC_SECRET` stored exclusively in Script Properties.
-- `BatchManager.gs`: Validates selected `APPROVED` articles, rejects duplicate slugs in the same batch, skips unchanged published articles, processes up to `MAX_JOBS_PER_RUN = 5` jobs per execution, and calls Worker `Finalize` **once per website** after all jobs for that website in the batch complete.
-- `ResultHandler.gs` & `RetryManager.gs`: Synchronizes job results back to `PUBLISH QUEUE`, `SITE: <websiteId>`, `PUBLISH BATCHES`, and `PUBLISH LOG`, and manages controlled retries (max 3 attempts, never retrying `VALIDATION_ERROR` or `DUPLICATE_SLUG`).
+### PostCMS Studio (`local-cms/`)
+- **Local SQLite (`server/db.ts`)**: Instant 0ms local reads/writes using Node 24 built-in `node:sqlite`, stored in OS `userData` (`%APPDATA%\postcms-local-cms` on Windows, `~/Library/Application Support/postcms-local-cms` on macOS).
+- **Realtime D1 Sync (`server/services/d1sync.ts`)**: Debounced write-through push (400ms) + 15-second incremental pull from Cloudflare D1 `cms_sync_records`.
+- **Template Studio (`server/services/templates.ts`)**: Extracts or applies presets for Post, Card, Home Grid, and News Archive pages, localizes images to `/media/<article_id>/`, and previews with automatic Bunny CDN CSS fallback on machines without a local static folder.
+- **Publisher Client (`server/services/publisher.ts`)**: Signs every Worker request with HMAC-SHA256 (`timestamp.nonce.METHOD.pathname.rawBody`), supports 1-Click Bunny Auto-Provisioning, Batch Publishing, Custom Template overlay, and CDN Cache Purge.
 
 ### Cloudflare Publisher Worker (`publisher-worker/`)
 - **Auth (`src/auth.ts`)**: Verifies HMAC-SHA256 signature (constant-time compare), timestamp skew window (±300s), and D1 replay nonce uniqueness.
-- **Image Pipeline (`src/services/images.ts`, `src/utils/ssrf.ts`)**: Enforces SSRF host/IP blocking, step-by-step redirect checks (max 3 hops), 8 MB / 15-image limits, and binary magic-byte verification (JPEG/PNG/GIF/WebP/AVIF). Uploads to `media/{article-id}/...` and rewrites URLs to the website's CDN domain.
-- **Template Renderer (`src/services/renderer.ts`, `src/templates/NEWS01/1.0.0/`)**: Renders versioned, self-contained responsive HTML with full SEO metadata (title, description, canonical, robots, Open Graph, Twitter Card, Schema.org `@graph` JSON-LD).
-- **Serialized Website Finalizer (`src/services/finalizer.ts`)**: Acquires a per-website D1 lock (`website_locks`) and regenerates `news/index.html`, `index.html`, affected `category/<slug>/index.html`, `sitemap.xml`, and `robots.txt` strictly from the persistent `published_articles` index.
+- **D1 CMS Sync (`POST /api/v1/cms/sync/push` & `/pull`)**: Multi-device incremental sync using server-stamped timestamps.
+- **Image Pipeline (`src/services/images.ts`, `src/utils/ssrf.ts`)**: Enforces SSRF host/IP blocking, redirect checks (max 3 hops), 8 MB / 15-image limits, and binary magic-byte verification.
+- **Serialized Website Finalizer (`src/services/finalizer.ts`)**: Acquires a per-website D1 lock (`website_locks`) and regenerates listing pages, `sitemap.xml`, and `robots.txt` strictly from the persistent `published_articles` index.
 
-## 3. Data Flow & Multi-Site Isolation
+## 3. Multi-Site Isolation
 
-- Each website in `WEBSITES` defines its own `Website ID`, `Domain`, `Bunny Storage Zone`, `Bunny Region`, `Bunny Pull Zone ID`, `Template ID`, and `Template Version`.
-- Worker secrets (`WEBSITE_SECRETS_JSON`) map each `Website ID` to its dedicated Bunny Storage AccessKey.
-- Articles, media, index pages, sitemaps, and Finalize locks are strictly partitioned by `website_id`, preventing cross-site leakage even when a single batch targets 3+ websites simultaneously.
+- Each website defines its own `Website ID`, `Domain`, `Route Pattern`, `Bunny Storage Zone`, `Bunny Region`, and `Bunny Pull Zone ID`.
+- Per-website Bunny Storage AccessKeys are stored encrypted in Worker D1 `website_configs` (and locally in `cms.db`), never committed to Git.
+- Articles, media, templates, sitemaps, and Finalize locks are strictly partitioned by `website_id`.

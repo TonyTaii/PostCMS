@@ -1,6 +1,6 @@
 # Validation Rules Specification
 
-Hệ thống Validation chạy ở cả Google Sheets CMS (`apps-script/Validator.gs`) và Node Core (`packages/core/src/content-validator.js`), phân loại mọi phát hiện thành 3 mức:
+Hệ thống Validation chạy ở cả PostCMS Studio (`local-cms/server/services/universal.ts`) và Node Core (`packages/core/src/content-validator.js`), phân loại mọi phát hiện thành 3 mức:
 
 - **ERROR**: Chặn hoàn toàn thao tác Publish.
 - **WARNING**: Cho phép tiếp tục nhưng bắt buộc biên tập viên xác nhận rõ ràng.

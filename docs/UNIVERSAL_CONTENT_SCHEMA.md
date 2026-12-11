@@ -3,7 +3,7 @@
 Nguồn chuẩn máy đọc (Single Source of Truth): [CONTENT_SCHEMA.json](../schemas/CONTENT_SCHEMA.json).
 
 ## 1. Mục tiêu
-Chuẩn hóa hợp đồng dữ liệu bài viết và SEO giữa **Google Sheets CMS + AI Newsroom** và mọi **Website nhận nội dung** (Next.js, Static HTML/CSS/JS, React, Astro, Hugo...) mà không phụ thuộc vào framework frontend hay giao diện cụ thể.
+Chuẩn hóa hợp đồng dữ liệu bài viết và SEO giữa **PostCMS Studio (AI Newsroom)** và mọi **Website nhận nội dung** (Static HTML/CSS/JS, Next.js, React, Astro, Hugo...) mà không phụ thuộc vào framework frontend hay giao diện cụ thể.
 
 ## 2. Cấu trúc tổng thể
 

@@ -8,7 +8,7 @@ Tham khảo ví dụ chạy thực tế tại `examples/nextjs-site/`.
 
 ## 2. Các bước tích hợp vào một website Next.js có sẵn
 1. **Tạo `website.config.json`** ở thư mục gốc của website: khai báo `siteId`, `siteUrl`, `integration.contentSource` (ví dụ `content/posts`), `postTemplate.routePattern` (ví dụ `/bai-viet/{slug}`), `fieldMapping`, `seo` (Organization, logo) và `preview`.
-2. **Khai báo Website trong Google Sheets (sheet `WEBSITES`)**: điền `Website ID`, `GitHub repository`, `Branch`, `JSON destination` (`content/posts`), `Image destination` (`public/images/posts`), `Preview URL`.
+2. **Khai báo Website trong PostCMS Studio (tab `Quản lý Websites`)**: điền `Website ID`, `GitHub repository`, `Branch`, `JSON destination` (`content/posts`), `Image destination` (`public/images/posts`), `Preview URL`.
 3. **Thêm Adapter (`lib/cms-adapter.ts`)**:
    - Đọc danh sách bài viết JSON từ `content/posts/*.json` tại build-time.
    - Gọi `applyWebsiteOverrides(article, siteId)` và `mapArticleFields(article, config.fieldMapping)`.

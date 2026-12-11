@@ -1,20 +1,27 @@
-# PostCMS Local Web App (Vite + React + Node.js + SQLite)
+# PostCMS Studio (`local-cms` — Electron + Vite + React + Hono + SQLite)
 
-Phiên bản chạy cục bộ (không cần server 24/24, nhanh hơn Google Sheets 10–20 lần) sử dụng **SQLite tích hợp sẵn trong Node 24 (`node:sqlite`)**, **Hono**, **React + Tailwind CSS**, và kết nối trực tiếp tới **`publisher-worker/` (Cloudflare + Bunny)** hoặc **GitHub**.
+Ứng dụng trung tâm của **PostCMS Studio** chạy trên **Windows & macOS** (Desktop Electron hoặc Local Web App), sử dụng **SQLite tích hợp sẵn trong Node 24 (`node:sqlite`)**, đồng bộ **Realtime qua Cloudflare D1** giữa nhiều máy, và tích hợp trực tiếp **StaticPress Rust Engine**.
 
-## Chạy nhanh (1 click trên Windows)
+## Chạy nhanh
 
-1. Lần đầu tiên (cài dependencies & build UI):
-   ```powershell
-   cd d:\PostCMS\local-cms
-   npm install
-   npm run build
-   ```
-2. Từ lần sau, chỉ cần **click đúp file `start.bat`** (hoặc chạy `npm start`) → trình duyệt tự mở **`http://localhost:3000`**. Xong việc đóng cửa sổ là tắt, không tốn chi phí server.
-3. Chế độ phát triển (hot-reload):
-   ```powershell
-   npm run dev
-   ```
+```powershell
+cd local-cms
+npm install
+npm run build:all
+npm start             # Chạy web local tại http://127.0.0.1:3000
+```
 
-## Lưu trữ dữ liệu & Bảo mật
-- Toàn bộ Websites, Bài viết, Batch Queue, Logs và API Keys được lưu cục bộ trong `local-cms/data/cms.db` (đã thêm vào `.gitignore`, không bao giờ đẩy lên Git).
+Chế độ phát triển & đóng gói Desktop:
+```powershell
+npm run dev               # Vite hot-reload + Hono server watch
+npm run electron:dev      # Chạy cửa sổ Desktop Electron
+npm run electron:build:win  # Đóng gói Windows (.exe NSIS + Portable)
+npm run electron:build:mac  # Đóng gói macOS (.dmg + .zip)
+```
+
+## Lưu trữ dữ liệu & Đồng bộ
+- **Dev mode**: `local-cms/data/cms.db` và `local-cms/dist-sites/` (đã gitignore).
+- **Desktop Electron**:
+  - Windows: `%APPDATA%\postcms-local-cms\data\cms.db`
+  - macOS: `~/Library/Application Support/postcms-local-cms/data/cms.db`
+- **Đồng bộ nhiều máy**: Danh sách Website, Bài viết, Template, Thư viện Template và Tác giả tự đồng bộ Realtime qua Cloudflare D1; thư mục Static đồng bộ 2 chiều qua Bunny Storage; API Keys bí mật chỉ lưu cục bộ trên từng máy.

@@ -77,7 +77,10 @@ Publishes, updates, or deletes a single article job. **Idempotent on `job_id`**:
 Returns current job state (`status`, `attempts`, `article_url`, `uploaded_files`, `error_code`, `error_message`).
 
 ### `POST /api/v1/jobs/:id/retry`
-Marks a `FAILED` job as `RETRYING` so Apps Script can safely re-submit it. Rejects already-`PUBLISHED` jobs (`409`) or jobs exceeding max attempts (`400`).
+Marks a `FAILED` job as `RETRYING` so PostCMS Studio can safely re-submit it. Rejects already-`PUBLISHED` jobs (`409`) or jobs exceeding max attempts (`400`).
+
+### `POST /api/v1/cms/sync/push` & `POST /api/v1/cms/sync/pull`
+Realtime multi-device sync endpoints backed by D1 `cms_sync_records` (`website`, `article`, `website_template`, `saved_template`, `setting`). Push stamps server UTC time; Pull returns incremental changes since `{ since, limit }`.
 
 ### `GET /api/v1/batches/:id`
 Returns aggregated batch summary (`total_jobs`, `published_count`, `failed_count`, `pending_count`, `processing_count`, `websites`, `status`, `jobs[]`).
