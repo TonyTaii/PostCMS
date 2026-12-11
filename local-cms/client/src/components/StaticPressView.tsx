@@ -663,6 +663,7 @@ export function StaticPressView({
               <button
                 onClick={() => void handleStartBunnyUpload()}
                 disabled={isRunning || !engineReady || !websiteId || websiteId === '__NEW__'}
+                title="Đẩy 100% toàn bộ thư mục Static Local (gồm /wp-content/, trang tĩnh gốc, /category/, /media/ và bài viết) lên Bunny Storage — dùng cho lần đầu khởi tạo site"
                 className="flex-1 mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50"
               >
                 {isRunning && activeJob?.type === 'bunny_upload' ? (
@@ -670,7 +671,7 @@ export function StaticPressView({
                 ) : (
                   <CloudUpload className="w-4 h-4" />
                 )}
-                Upload toàn bộ thư mục Static lên Bunny
+                Upload toàn bộ thư mục Static lên Bunny (Full)
               </button>
             </div>
           </div>

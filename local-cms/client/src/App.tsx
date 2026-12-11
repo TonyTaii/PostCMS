@@ -754,19 +754,20 @@ export function App() {
                     <button
                       disabled={Boolean(busyState)}
                       onClick={() => void handleBuildLocalAndPreview()}
-                      title={`Xuất các bài Approved/Published vào thư mục Local Static (${activeSite.static_folder_path}) và mở Live Server kiểm tra trước khi đẩy lên Bunny`}
+                      title={`Xuất toàn bộ bài Approved/Published + Grid trang chủ + Trang Tin tức + ảnh /media/ vào Local Static (${activeSite.static_folder_path}) và tự mở Live Server (127.0.0.1:4173) kiểm tra trước khi đẩy lên Bunny`}
                       className="flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 font-semibold text-sky-800 transition hover:bg-sky-100 disabled:opacity-50"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" /> Đưa vào Local Static &amp; Xem thử
+                      <ExternalLink className="h-3.5 w-3.5" /> Build Local &amp; Xem thử
                     </button>
                   )}
 
                   <button
                     disabled={Boolean(busyState)}
                     onClick={handlePublishBatch}
+                    title="Chỉ đẩy các bài đã tích chọn (+ ảnh /media/ + cập nhật Grid trang chủ, Trang Tin tức & sitemap.xml) lên Bunny và tự Purge Cache"
                     className="ml-auto flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-1.5 font-bold text-white shadow-sm shadow-rose-500/20 transition hover:from-rose-700 hover:to-pink-700 disabled:opacity-50"
                   >
-                    <Rocket className="h-3.5 w-3.5" /> Publish Batch
+                    <Rocket className="h-3.5 w-3.5" /> Đẩy bài chọn lên Bunny
                   </button>
                 </div>
               </div>

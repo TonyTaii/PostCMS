@@ -3,9 +3,9 @@ import {
   BookmarkPlus,
   CheckCircle2,
   Code2,
+  ExternalLink,
   Eye,
   FolderOpen,
-  Hammer,
   LayoutTemplate,
   Library,
   Loader2,
@@ -274,15 +274,21 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
 
   async function handleBuildLocal() {
     if (!tpl) return;
-    if (!confirm(`Build toàn bộ bài viết, Grid trang chủ, posts-index.json & sitemap.xml vào:\n${tpl.static_folder_path}?`)) {
+    if (!tpl.static_folder_path.trim()) {
+      setMsg('Lỗi: Chưa nhập "Thư mục Static Local" cho website này.');
       return;
     }
-    setBusy('Đang Build Static Site cục bộ...');
+    setBusy('Đang Build Local Static (bài Approved + Grid + Trang Tin tức + tải ảnh /media/) & mở Live Server...');
     setMsg('');
     try {
       await api.saveTemplate(websiteId, tpl);
       const res = await api.buildLocalStatic(websiteId);
-      setMsg(`Build Local THÀNH CÔNG! Xuất ${res.build.articleCount} bài (${res.build.writtenFiles.length} file) vào ${res.build.outDir}`);
+      const prev = await api.startStaticPreview(res.build.outDir);
+      const imgNote = res.build.downloadedImagesCount ? `, tải ${res.build.downloadedImagesCount} ảnh /media/` : '';
+      setMsg(
+        `Build Local THÀNH CÔNG! Xuất ${res.build.articleCount} bài (${res.build.writtenFiles.length} file${imgNote}) vào ${res.build.outDir} · Đã mở Live Server tại ${prev.preview.url}`
+      );
+      window.open(prev.preview.url, '_blank', 'noopener,noreferrer');
     } catch (err) {
       setMsg(`Lỗi Build Local: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -349,17 +355,18 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
           <button
             disabled={Boolean(busy)}
             onClick={handleBuildLocal}
-            className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+            title="Xuất toàn bộ bài Approved/Published + Grid trang chủ + Trang Tin tức + ảnh /media/ vào Local Static Folder và tự mở Live Server (127.0.0.1:4173) xem thử"
+            className="flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-800 hover:bg-sky-100 disabled:opacity-50"
           >
-            <Hammer className="h-3.5 w-3.5" /> Build Local Static
+            <ExternalLink className="h-3.5 w-3.5" /> Build Local &amp; Xem thử
           </button>
           <button
             disabled={Boolean(busy)}
             onClick={handlePublishToBunny}
-            title="Render lại toàn bộ bài đã publish + Grid trang chủ + sitemap theo Template này và đẩy thẳng lên Bunny Storage + Purge Cache"
+            title="Đẩy đồng loạt toàn bộ bài Approved/Published + ảnh /media/ + Grid trang chủ + Trang Tin tức + sitemap.xml theo Template này lên Bunny Storage & Purge Cache (không đụng /wp-content/)"
             className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:from-rose-700 hover:to-pink-700 disabled:opacity-50"
           >
-            <Rocket className="h-3.5 w-3.5" /> Đẩy lên Bunny Live
+            <Rocket className="h-3.5 w-3.5" /> Đẩy toàn bộ bài &amp; Template lên Bunny
           </button>
         </div>
       </div>
