@@ -2104,6 +2104,18 @@ function pickBestAdjacentGroup<T extends { start: number; end: number }>(items: 
   return best;
 }
 
+function looksLikeDateText(raw: string): boolean {
+  const txt = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!txt || txt.length > 36) return false;
+  return (
+    /^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$/.test(txt) ||
+    /^\d{4}[./-]\d{1,2}[./-]\d{1,2}$/.test(txt) ||
+    /^\d{1,2}[.\s/-]+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[.,\s/-]+\d{2,4}$/i.test(txt) ||
+    /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{2,4}$/i.test(txt) ||
+    /^th[aá]ng\s+\d{1,2}[,/\s]+\d{2,4}$/i.test(txt)
+  );
+}
+
 function templatizeSingleCard(cardHtml: string): string {
   let c = cardHtml;
   // Replace category tag links (rel="tag" or href*="category/") with {{CARD_CATEGORY}} first
@@ -2119,7 +2131,18 @@ function templatizeSingleCard(cardHtml: string): string {
     /(<h[2-4]\b[^>]*>(?:\s*<a\b(?![^>]*\brel=["']tag["'])(?![^>]*category\/)[^>]*>)?)([\s\S]*?)((?:<\/a>\s*)?<\/h[2-4]>)/i,
     '$1{{CARD_TITLE}}$3'
   );
-  c = c.replace(/(<p\b[^>]*>)([\s\S]*?)(<\/p>)/i, '$1{{CARD_EXCERPT}}$3');
+  // Distinguish date <p> (e.g. "03.December.2026") from excerpt <p>
+  let replacedExcerpt = false;
+  c = c.replace(/(<p\b[^>]*>)([\s\S]*?)(<\/p>)/gi, (full, open: string, inner: string, close: string) => {
+    if (looksLikeDateText(inner)) {
+      return `${open}{{CARD_DATE}}${close}`;
+    }
+    if (!replacedExcerpt) {
+      replacedExcerpt = true;
+      return `${open}{{CARD_EXCERPT}}${close}`;
+    }
+    return full;
+  });
   c = c.replace(/(<time\b[^>]*>)([\s\S]*?)(<\/time>)/i, '$1{{CARD_DATE}}$3');
   return c;
 }
