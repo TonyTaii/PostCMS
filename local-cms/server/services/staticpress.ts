@@ -1,0 +1,404 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, getSetting, getWebsite } from '../db.js';
+import {
+  extractTemplatesFromStaticFolder,
+  getWebsiteTemplate,
+  saveWebsiteTemplate
+} from './templates.js';
+
+export interface StaticPressManifestSummary {
+  schemaVersion?: number;
+  generator?: string;
+  generatedAt?: string;
+  siteUrl?: string;
+  rootRelativeUrls?: boolean;
+  builder?: string;
+  seoPlugin?: string;
+  routePattern?: string;
+  samplePostPath?: string | null;
+  postCount?: number;
+  postPaths?: string[];
+  pageCount?: number;
+  assetsDirs?: string[];
+}
+
+export interface StaticPressJob {
+  jobId: string;
+  type: 'export' | 'bunny_upload';
+  websiteId: string;
+  siteUrl?: string;
+  outputDir: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  startedAt: string;
+  finishedAt?: string;
+  exitCode?: number | null;
+  logs: string[];
+  summary?: string;
+  manifest?: StaticPressManifestSummary | null;
+  autoActions?: string[];
+}
+
+const MAX_LOG_LINES = 1500;
+const jobs = new Map<string, StaticPressJob>();
+const activeProcesses = new Map<string, ChildProcess>();
+
+export function getDefaultDistRoot(): string {
+  return path.resolve(process.cwd(), 'dist-sites');
+}
+
+export function resolveStaticPressBinary(): string | null {
+  const exeName = process.platform === 'win32' ? 'StaticPress.exe' : 'StaticPress';
+  const candidates = [
+    process.env.STATICPRESS_BIN || '',
+    path.resolve(process.cwd(), '..', 'staticpress-engine', 'target', 'release', exeName),
+    path.resolve(process.cwd(), '..', 'staticpress-engine', 'target', 'debug', exeName),
+    path.resolve(process.cwd(), 'bin', exeName)
+  ].filter(Boolean);
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+export function getStaticPressStatus() {
+  const binPath = resolveStaticPressBinary();
+  return {
+    available: Boolean(binPath),
+    binaryPath: binPath || '',
+    defaultDistRoot: getDefaultDistRoot(),
+    jobs: listStaticPressJobs()
+  };
+}
+
+export function listStaticPressJobs(): StaticPressJob[] {
+  return Array.from(jobs.values()).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 30);
+}
+
+export function getStaticPressJob(jobId: string): StaticPressJob | null {
+  return jobs.get(jobId) || null;
+}
+
+export function cancelStaticPressJob(jobId: string): boolean {
+  const proc = activeProcesses.get(jobId);
+  const job = jobs.get(jobId);
+  if (!proc || !job) return false;
+  try {
+    proc.kill();
+  } catch {
+    // ignore
+  }
+  activeProcesses.delete(jobId);
+  job.status = 'cancelled';
+  job.finishedAt = new Date().toISOString();
+  appendJobLog(job, '⛔ Đã hủy tiến trình theo yêu cầu người dùng.');
+  return true;
+}
+
+function appendJobLog(job: StaticPressJob, line: string) {
+  const trimmed = line.replace(/\r$/, '');
+  if (!trimmed) return;
+  job.logs.push(trimmed);
+  if (job.logs.length > MAX_LOG_LINES) {
+    job.logs.splice(0, job.logs.length - MAX_LOG_LINES);
+  }
+}
+
+function readManifestFromDir(dir: string): StaticPressManifestSummary | null {
+  const manifestPath = path.join(dir, 'staticpress.manifest.json');
+  if (!fs.existsSync(manifestPath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as StaticPressManifestSummary;
+  } catch {
+    return null;
+  }
+}
+
+export async function discoverWpUrls(siteUrl: string): Promise<string[]> {
+  const bin = resolveStaticPressBinary();
+  if (!bin) {
+    throw new Error('Chưa tìm thấy StaticPress engine. Hãy chạy `cargo build --release` trong thư mục staticpress-engine/.');
+  }
+  const url = siteUrl.trim();
+  if (!/^https?:\/\//i.test(url)) {
+    throw new Error('URL website phải bắt đầu bằng http:// hoặc https://');
+  }
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, ['discover', url], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      reject(new Error('Quét sitemap quá thời gian (45s).'));
+    }, 45_000);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0 && !stdout.trim()) {
+        reject(new Error(stderr.trim() || `StaticPress discover thoát với mã ${code}`));
+        return;
+      }
+      const urls = stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter((s) => /^https?:\/\//i.test(s));
+      resolve(urls);
+    });
+  });
+}
+
+export interface StartExportRequest {
+  websiteId: string;
+  siteUrl: string;
+  outputDir?: string;
+  workers?: number;
+  incremental?: boolean;
+  postcmsSync?: boolean;
+  onlyUrl?: string;
+  maxPages?: number;
+  autoLinkTemplate?: boolean;
+  autoExtractTemplate?: boolean;
+  autoUpdateRoute?: boolean;
+}
+
+export function startStaticPressExport(req: StartExportRequest): StaticPressJob {
+  const bin = resolveStaticPressBinary();
+  if (!bin) {
+    throw new Error('Chưa tìm thấy StaticPress engine (staticpress-engine/target/release/StaticPress.exe).');
+  }
+  const siteUrl = req.siteUrl.trim();
+  if (!/^https?:\/\//i.test(siteUrl)) {
+    throw new Error('URL website WordPress phải bắt đầu bằng https:// hoặc http://');
+  }
+
+  const safeFolderName = (req.websiteId || 'site').replace(/[^a-zA-Z0-9._-]+/g, '-');
+  const outputDir = req.outputDir?.trim()
+    ? path.resolve(req.outputDir.trim())
+    : path.join(getDefaultDistRoot(), safeFolderName);
+
+  const workers = Math.min(Math.max(Number(req.workers) || 4, 1), 16);
+  const args: string[] = ['export', siteUrl, '-o', outputDir, '-w', String(workers)];
+  if (req.incremental === false) args.push('--no-incremental');
+  if (req.postcmsSync === false) {
+    args.push('--no-postcms', '--relative-urls');
+  }
+  if (req.maxPages && req.maxPages > 0) {
+    args.push('--max-pages', String(Math.min(req.maxPages, 50_000)));
+  }
+  if (req.onlyUrl?.trim()) {
+    args.push('--only-url', req.onlyUrl.trim());
+  }
+
+  const jobId = `SP-EXP-${Date.now()}`;
+  const job: StaticPressJob = {
+    jobId,
+    type: 'export',
+    websiteId: req.websiteId || '',
+    siteUrl,
+    outputDir,
+    status: 'running',
+    startedAt: new Date().toISOString(),
+    logs: [`🚀 Bắt đầu Convert: ${siteUrl} → ${outputDir} (workers=${workers})`],
+    autoActions: []
+  };
+  jobs.set(jobId, job);
+
+  const child = spawn(bin, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true
+  });
+  activeProcesses.set(jobId, child);
+
+  let outBuf = '';
+  let errBuf = '';
+  child.stdout.on('data', (chunk: Buffer) => {
+    outBuf += chunk.toString('utf8');
+    const lines = outBuf.split('\n');
+    outBuf = lines.pop() || '';
+    for (const line of lines) appendJobLog(job, line);
+  });
+  child.stderr.on('data', (chunk: Buffer) => {
+    errBuf += chunk.toString('utf8');
+    const lines = errBuf.split('\n');
+    errBuf = lines.pop() || '';
+    for (const line of lines) appendJobLog(job, `[ERR] ${line}`);
+  });
+
+  child.on('error', (err) => {
+    activeProcesses.delete(jobId);
+    job.status = 'failed';
+    job.finishedAt = new Date().toISOString();
+    appendJobLog(job, `❌ Không khởi chạy được StaticPress: ${err.message}`);
+  });
+
+  child.on('close', (code) => {
+    if (outBuf.trim()) appendJobLog(job, outBuf);
+    if (errBuf.trim()) appendJobLog(job, `[ERR] ${errBuf}`);
+    activeProcesses.delete(jobId);
+    if (job.status === 'cancelled') return;
+
+    job.exitCode = code;
+    job.finishedAt = new Date().toISOString();
+    if (code === 0) {
+      job.status = 'completed';
+      const manifest = readManifestFromDir(outputDir);
+      job.manifest = manifest;
+
+      // Auto-link static folder, route pattern, and template extraction when a Website is selected
+      if (req.websiteId) {
+        const site = getWebsite(req.websiteId);
+        if (site) {
+          if (req.autoLinkTemplate !== false) {
+            const tpl = getWebsiteTemplate(req.websiteId);
+            saveWebsiteTemplate({ ...tpl, static_folder_path: outputDir });
+            job.autoActions?.push(`Đã tự động gắn Thư mục Static Local cho "${req.websiteId}"`);
+          }
+          if (req.autoUpdateRoute !== false && manifest?.routePattern) {
+            db.prepare('UPDATE websites SET route_pattern = ? WHERE website_id = ?').run(
+              manifest.routePattern,
+              req.websiteId
+            );
+            job.autoActions?.push(`Đã cập nhật Route Pattern → ${manifest.routePattern}`);
+          }
+          if (req.autoExtractTemplate) {
+            try {
+              const extracted = extractTemplatesFromStaticFolder(req.websiteId, outputDir);
+              job.autoActions?.push(`Đã tự trích Template Studio (${extracted.report.length} hạng mục)`);
+            } catch (e) {
+              job.autoActions?.push(`Cảnh báo trích Template: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+        }
+      }
+      const lastSummary = [...job.logs].reverse().find((l) => l.startsWith('Hoàn tất!') || l.startsWith('SUMMARY'));
+      job.summary = lastSummary || 'Convert hoàn tất.';
+    } else {
+      job.status = 'failed';
+      job.summary = `StaticPress thoát với mã lỗi ${code}`;
+    }
+  });
+
+  return job;
+}
+
+export interface StartBunnyUploadRequest {
+  websiteId: string;
+  folderPath?: string;
+  workers?: number;
+  bunnyAccessKey?: string;
+}
+
+export function startStaticPressBunnyUpload(req: StartBunnyUploadRequest): StaticPressJob {
+  const bin = resolveStaticPressBinary();
+  if (!bin) {
+    throw new Error('Chưa tìm thấy StaticPress engine (staticpress-engine/target/release/StaticPress.exe).');
+  }
+  const site = getWebsite(req.websiteId);
+  if (!site) {
+    throw new Error(`Không tìm thấy website "${req.websiteId}".`);
+  }
+  const tpl = getWebsiteTemplate(req.websiteId);
+  const folder = (req.folderPath?.trim() || tpl.static_folder_path || '').trim();
+  if (!folder || !fs.existsSync(folder)) {
+    throw new Error(`Thư mục Static không tồn tại: "${folder || '(trống)'}". Hãy Convert WP hoặc chọn thư mục trước.`);
+  }
+  const zone = (site.bunny_storage_zone || '').trim();
+  if (!zone) {
+    throw new Error(`Website "${req.websiteId}" chưa cấu hình Bunny Storage Zone trong tab Quản lý Websites.`);
+  }
+  const region = (site.bunny_region || 'sg').trim().toLowerCase();
+  const host = !region || region === 'de' ? 'storage.bunnycdn.com' : `${region}.storage.bunnycdn.com`;
+  const endpoint = `https://${host}/${zone}`;
+
+  const accessKey = (
+    req.bunnyAccessKey?.trim() ||
+    getSetting(`BUNNY_STORAGE_KEY_${req.websiteId}`) ||
+    getSetting('BUNNY_STORAGE_KEY') ||
+    ''
+  ).trim();
+  if (!accessKey) {
+    throw new Error(
+      `Thiếu Bunny Storage AccessKey (Password) cho "${req.websiteId}". Hãy nhập vào ô AccessKey bên dưới hoặc lưu trong Cài đặt.`
+    );
+  }
+
+  const workers = Math.min(Math.max(Number(req.workers) || 6, 1), 16);
+  const jobId = `SP-BNY-${Date.now()}`;
+  const job: StaticPressJob = {
+    jobId,
+    type: 'bunny_upload',
+    websiteId: req.websiteId,
+    outputDir: folder,
+    status: 'running',
+    startedAt: new Date().toISOString(),
+    logs: [`☁ Bắt đầu Upload toàn bộ thư mục Static (${folder}) → ${endpoint} (workers=${workers})`]
+  };
+  jobs.set(jobId, job);
+
+  const child = spawn(bin, ['bunny-upload', folder, '--endpoint', endpoint, '-w', String(workers)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: {
+      ...process.env,
+      BUNNY_ACCESS_KEY: accessKey
+    }
+  });
+  activeProcesses.set(jobId, child);
+
+  let outBuf = '';
+  let errBuf = '';
+  child.stdout.on('data', (chunk: Buffer) => {
+    outBuf += chunk.toString('utf8');
+    const lines = outBuf.split('\n');
+    outBuf = lines.pop() || '';
+    for (const line of lines) appendJobLog(job, line);
+  });
+  child.stderr.on('data', (chunk: Buffer) => {
+    errBuf += chunk.toString('utf8');
+    const lines = errBuf.split('\n');
+    errBuf = lines.pop() || '';
+    for (const line of lines) appendJobLog(job, `[ERR] ${line}`);
+  });
+
+  child.on('error', (err) => {
+    activeProcesses.delete(jobId);
+    job.status = 'failed';
+    job.finishedAt = new Date().toISOString();
+    appendJobLog(job, `❌ Lỗi khởi chạy upload Bunny: ${err.message}`);
+  });
+
+  child.on('close', (code) => {
+    if (outBuf.trim()) appendJobLog(job, outBuf);
+    if (errBuf.trim()) appendJobLog(job, `[ERR] ${errBuf}`);
+    activeProcesses.delete(jobId);
+    if (job.status === 'cancelled') return;
+
+    job.exitCode = code;
+    job.finishedAt = new Date().toISOString();
+    job.status = code === 0 ? 'completed' : 'failed';
+    const lastSummary = [...job.logs].reverse().find((l) => l.startsWith('SUMMARY'));
+    job.summary = lastSummary || (code === 0 ? 'Upload Bunny hoàn tất.' : `Upload thất bại (mã ${code}).`);
+  });
+
+  return job;
+}

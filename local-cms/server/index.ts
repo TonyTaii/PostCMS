@@ -37,6 +37,16 @@ import {
   syncWebsiteConfigToWorker
 } from './services/publisher.js';
 import {
+  cancelStaticPressJob,
+  discoverWpUrls,
+  getStaticPressJob,
+  getStaticPressStatus,
+  startStaticPressBunnyUpload,
+  startStaticPressExport,
+  type StartBunnyUploadRequest,
+  type StartExportRequest
+} from './services/staticpress.js';
+import {
   applyPresetWithStaticShell,
   assignSavedTemplateToWebsite,
   autoFillMissingTemplateSlots,
@@ -443,6 +453,40 @@ app.post('/api/websites/:websiteId/assign-template', async (c) => {
   const body = (await c.req.json()) as { templateId: string };
   const template = assignSavedTemplateToWebsite(websiteId, body.templateId);
   return c.json({ ok: true, template });
+});
+
+// --- INTEGRATED STATICPRESS ENGINE (WP -> STATIC & BUNNY UPLOAD) ---
+app.get('/api/staticpress/status', (c) => {
+  return c.json({ ok: true, ...getStaticPressStatus() });
+});
+
+app.post('/api/staticpress/discover', async (c) => {
+  const body = (await c.req.json()) as { siteUrl: string };
+  const urls = await discoverWpUrls(body.siteUrl || '');
+  return c.json({ ok: true, urls });
+});
+
+app.post('/api/staticpress/export', async (c) => {
+  const body = (await c.req.json()) as StartExportRequest;
+  const job = startStaticPressExport(body);
+  return c.json({ ok: true, job });
+});
+
+app.post('/api/staticpress/bunny-upload', async (c) => {
+  const body = (await c.req.json()) as StartBunnyUploadRequest;
+  const job = startStaticPressBunnyUpload(body);
+  return c.json({ ok: true, job });
+});
+
+app.get('/api/staticpress/jobs/:jobId', (c) => {
+  const job = getStaticPressJob(c.req.param('jobId'));
+  if (!job) return c.json({ ok: false, error: 'Không tìm thấy tiến trình StaticPress.' }, 404);
+  return c.json({ ok: true, job });
+});
+
+app.post('/api/staticpress/jobs/:jobId/cancel', (c) => {
+  const cancelled = cancelStaticPressJob(c.req.param('jobId'));
+  return c.json({ ok: true, cancelled });
 });
 
 // Serve production Vite build when running `npm start`

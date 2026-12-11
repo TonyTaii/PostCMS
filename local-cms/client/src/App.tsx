@@ -30,10 +30,11 @@ import { api, type WebsiteWithStats } from './api.js';
 import { ArticleModal } from './components/ArticleModal.js';
 import { MigrationView } from './components/MigrationView.js';
 import { SettingsView } from './components/SettingsView.js';
+import { StaticPressView } from './components/StaticPressView.js';
 import { TemplateStudioView } from './components/TemplateStudioView.js';
 import { WebsitesView } from './components/WebsitesView.js';
 
-type NavView = 'dashboard' | 'project' | 'websites' | 'templates' | 'migration' | 'batches' | 'logs' | 'settings';
+type NavView = 'dashboard' | 'project' | 'websites' | 'staticpress' | 'templates' | 'migration' | 'batches' | 'logs' | 'settings';
 type StatusFilter = 'all' | 'draft' | 'approved' | 'published' | 'error';
 
 export function App() {
@@ -263,6 +264,7 @@ export function App() {
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4 text-[13px] font-medium">
           <NavBtn active={view === 'dashboard'} onClick={() => setView('dashboard')} icon={<LayoutDashboard className="h-4 w-4" />} label="Tổng quan" />
           <NavBtn active={view === 'websites'} onClick={() => setView('websites')} icon={<Globe className="h-4 w-4" />} label="Quản lý Websites" />
+          <NavBtn active={view === 'staticpress'} onClick={() => setView('staticpress')} icon={<Zap className="h-4 w-4" />} label="Convert WP → Static" />
           <NavBtn active={view === 'templates'} onClick={() => setView('templates')} icon={<LayoutTemplate className="h-4 w-4" />} label="Template Studio" />
           <NavBtn active={view === 'migration'} onClick={() => setView('migration')} icon={<ArrowRightLeft className="h-4 w-4" />} label="WP / Static Migration" />
           <NavBtn active={view === 'batches'} onClick={() => setView('batches')} icon={<ListChecks className="h-4 w-4" />} label="Publish Queue" />
@@ -795,6 +797,18 @@ export function App() {
           )}
 
           {view === 'websites' && <WebsitesView websites={websites} onChanged={() => void loadWebsites()} />}
+
+          {view === 'staticpress' && (
+            <div className="mx-auto max-w-6xl p-8">
+              <StaticPressView
+                websites={websites}
+                onNotify={notify}
+                onRefreshWebsites={loadWebsites}
+                onGoToTemplates={() => setView('templates')}
+                onGoToMigration={() => setView('migration')}
+              />
+            </div>
+          )}
 
           {view === 'templates' && <TemplateStudioView websites={websites} onWebsitesChanged={() => void loadWebsites()} />}
 

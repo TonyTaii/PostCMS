@@ -196,5 +196,91 @@ export const api = {
     req<{ template: WebsiteTemplateRecord }>(`/api/websites/${encodeURIComponent(websiteId)}/assign-template`, {
       method: 'POST',
       body: JSON.stringify({ templateId })
-    })
+    }),
+
+  // Integrated StaticPress Engine
+  getStaticPressStatus: () =>
+    req<{
+      available: boolean;
+      binaryPath: string;
+      defaultDistRoot: string;
+      jobs: Array<{
+        jobId: string;
+        type: 'export' | 'bunny_upload';
+        websiteId: string;
+        siteUrl?: string;
+        outputDir: string;
+        status: 'running' | 'completed' | 'failed' | 'cancelled';
+        startedAt: string;
+        finishedAt?: string;
+        logs: string[];
+        summary?: string;
+        manifest?: {
+          builder?: string;
+          seoPlugin?: string;
+          routePattern?: string;
+          samplePostPath?: string | null;
+          postCount?: number;
+          pageCount?: number;
+        } | null;
+        autoActions?: string[];
+      }>;
+    }>('/api/staticpress/status'),
+  discoverStaticPressUrls: (siteUrl: string) =>
+    req<{ urls: string[] }>('/api/staticpress/discover', {
+      method: 'POST',
+      body: JSON.stringify({ siteUrl })
+    }),
+  startStaticPressExport: (payload: {
+    websiteId: string;
+    siteUrl: string;
+    outputDir?: string;
+    workers?: number;
+    incremental?: boolean;
+    postcmsSync?: boolean;
+    onlyUrl?: string;
+    autoLinkTemplate?: boolean;
+    autoExtractTemplate?: boolean;
+    autoUpdateRoute?: boolean;
+  }) =>
+    req<{ job: { jobId: string; status: string; outputDir: string; logs: string[] } }>('/api/staticpress/export', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  startStaticPressBunnyUpload: (payload: {
+    websiteId: string;
+    folderPath?: string;
+    workers?: number;
+    bunnyAccessKey?: string;
+  }) =>
+    req<{ job: { jobId: string; status: string; outputDir: string; logs: string[] } }>('/api/staticpress/bunny-upload', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  getStaticPressJob: (jobId: string) =>
+    req<{
+      job: {
+        jobId: string;
+        type: 'export' | 'bunny_upload';
+        websiteId: string;
+        siteUrl?: string;
+        outputDir: string;
+        status: 'running' | 'completed' | 'failed' | 'cancelled';
+        startedAt: string;
+        finishedAt?: string;
+        logs: string[];
+        summary?: string;
+        manifest?: {
+          builder?: string;
+          seoPlugin?: string;
+          routePattern?: string;
+          samplePostPath?: string | null;
+          postCount?: number;
+          pageCount?: number;
+        } | null;
+        autoActions?: string[];
+      };
+    }>(`/api/staticpress/jobs/${encodeURIComponent(jobId)}`),
+  cancelStaticPressJob: (jobId: string) =>
+    req<{ cancelled: boolean }>(`/api/staticpress/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
 };

@@ -1,0 +1,603 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRightLeft,
+  CheckCircle2,
+  CloudUpload,
+  FolderOutput,
+  Globe,
+  LayoutTemplate,
+  Loader2,
+  Play,
+  RefreshCw,
+  Search,
+  Square,
+  Terminal,
+  Zap
+} from 'lucide-react';
+import { api, type WebsiteWithStats } from '../api.js';
+
+interface Props {
+  websites: WebsiteWithStats[];
+  onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
+  onRefreshWebsites: () => Promise<void>;
+  onGoToTemplates: () => void;
+  onGoToMigration: () => void;
+}
+
+type SpJob = Awaited<ReturnType<typeof api.getStaticPressJob>>['job'];
+
+export function StaticPressView({
+  websites,
+  onNotify,
+  onRefreshWebsites,
+  onGoToTemplates,
+  onGoToMigration
+}: Props) {
+  const [engineReady, setEngineReady] = useState<boolean | null>(null);
+  const [binaryPath, setBinaryPath] = useState('');
+  const [defaultDistRoot, setDefaultDistRoot] = useState('');
+
+  const [websiteId, setWebsiteId] = useState(websites[0]?.website_id || '');
+  const [siteUrl, setSiteUrl] = useState('');
+  const [outputDir, setOutputDir] = useState('');
+  const [workers, setWorkers] = useState(4);
+  const [bunnyWorkers, setBunnyWorkers] = useState(6);
+  const [bunnyAccessKey, setBunnyAccessKey] = useState('');
+
+  const [discoveredUrls, setDiscoveredUrls] = useState<string[]>([]);
+  const [onlyUrl, setOnlyUrl] = useState('');
+  const [discovering, setDiscovering] = useState(false);
+
+  const [postcmsSync, setPostcmsSync] = useState(true);
+  const [incremental, setIncremental] = useState(true);
+  const [autoLinkTemplate, setAutoLinkTemplate] = useState(true);
+  const [autoUpdateRoute, setAutoUpdateRoute] = useState(true);
+  const [autoExtractTemplate, setAutoExtractTemplate] = useState(true);
+
+  const [activeJob, setActiveJob] = useState<SpJob | null>(null);
+  const [recentJobs, setRecentJobs] = useState<SpJob[]>([]);
+  const logBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!websiteId && websites.length > 0) {
+      setWebsiteId(websites[0].website_id);
+    }
+  }, [websites, websiteId]);
+
+  useEffect(() => {
+    void loadStatus();
+  }, []);
+
+  useEffect(() => {
+    if (!websiteId || !defaultDistRoot) return;
+    const safeName = websiteId.replace(/[^a-zA-Z0-9._-]+/g, '-');
+    const sep = defaultDistRoot.includes('\\') ? '\\' : '/';
+    setOutputDir(`${defaultDistRoot}${sep}${safeName}`);
+  }, [websiteId, defaultDistRoot]);
+
+  // Poll active running job every 1s
+  useEffect(() => {
+    if (!activeJob || activeJob.status !== 'running') return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.getStaticPressJob(activeJob.jobId);
+        setActiveJob(res.job);
+        if (res.job.status !== 'running') {
+          void loadStatus();
+          if (res.job.status === 'completed') {
+            onNotify('success', res.job.summary || 'StaticPress hoàn tất!');
+            void onRefreshWebsites();
+          } else if (res.job.status === 'failed') {
+            onNotify('error', res.job.summary || 'StaticPress gặp lỗi.');
+          }
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeJob, onNotify, onRefreshWebsites]);
+
+  useEffect(() => {
+    if (logBoxRef.current) {
+      logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
+    }
+  }, [activeJob?.logs.length]);
+
+  async function loadStatus() {
+    try {
+      const res = await api.getStaticPressStatus();
+      setEngineReady(res.available);
+      setBinaryPath(res.binaryPath);
+      setDefaultDistRoot(res.defaultDistRoot);
+      setRecentJobs(res.jobs);
+      if (!activeJob && res.jobs.length > 0) {
+        const running = res.jobs.find((j) => j.status === 'running') || res.jobs[0];
+        setActiveJob(running);
+      }
+    } catch (e) {
+      onNotify('error', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleDiscover() {
+    if (!siteUrl.trim()) {
+      onNotify('error', 'Hãy nhập URL WordPress nguồn trước khi quét.');
+      return;
+    }
+    setDiscovering(true);
+    try {
+      const res = await api.discoverStaticPressUrls(siteUrl.trim());
+      setDiscoveredUrls(res.urls);
+      setOnlyUrl('');
+      onNotify('success', `Đã quét thấy ${res.urls.length} URL từ robots.txt & sitemap.`);
+    } catch (e) {
+      onNotify('error', e instanceof Error ? e.message : String(e));
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
+  async function handleStartExport() {
+    if (!siteUrl.trim()) {
+      onNotify('error', 'Nhập URL WordPress bắt đầu bằng https://');
+      return;
+    }
+    try {
+      const res = await api.startStaticPressExport({
+        websiteId,
+        siteUrl: siteUrl.trim(),
+        outputDir: outputDir.trim() || undefined,
+        workers,
+        incremental,
+        postcmsSync,
+        onlyUrl: onlyUrl || undefined,
+        autoLinkTemplate,
+        autoUpdateRoute,
+        autoExtractTemplate
+      });
+      const full = await api.getStaticPressJob(res.job.jobId);
+      setActiveJob(full.job);
+      onNotify('info', 'Đã khởi chạy StaticPress Engine — đang chuyển đổi trang WordPress sang Static...');
+    } catch (e) {
+      onNotify('error', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleStartBunnyUpload() {
+    if (!websiteId) {
+      onNotify('error', 'Hãy chọn Website đích để lấy cấu hình Bunny Storage.');
+      return;
+    }
+    try {
+      const res = await api.startStaticPressBunnyUpload({
+        websiteId,
+        folderPath: outputDir.trim() || undefined,
+        workers: bunnyWorkers,
+        bunnyAccessKey: bunnyAccessKey.trim() || undefined
+      });
+      const full = await api.getStaticPressJob(res.job.jobId);
+      setActiveJob(full.job);
+      onNotify('info', 'Đang upload toàn bộ thư mục Static lên Bunny Storage...');
+    } catch (e) {
+      onNotify('error', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleCancel() {
+    if (!activeJob) return;
+    try {
+      await api.cancelStaticPressJob(activeJob.jobId);
+      const full = await api.getStaticPressJob(activeJob.jobId);
+      setActiveJob(full.job);
+      onNotify('info', 'Đã dừng tiến trình StaticPress.');
+    } catch (e) {
+      onNotify('error', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  const selectedSite = websites.find((w) => w.website_id === websiteId);
+  const isRunning = activeJob?.status === 'running';
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+            <Zap className="w-5 h-5 text-amber-500" />
+            StaticPress Engine — Convert WordPress → Static
+          </h2>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Chuyển trọn bộ website WordPress sang Static chuẩn SEO + PostCMS và đẩy thẳng `/wp-content/` lên Bunny Storage ngay trong PostCMS.
+          </p>
+        </div>
+        <button
+          onClick={() => void loadStatus()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          Kiểm tra Engine
+        </button>
+      </div>
+
+      {/* Engine status banner */}
+      <div
+        className={`rounded-xl border px-4 py-3 text-sm flex items-center justify-between gap-3 ${
+          engineReady
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            : 'bg-amber-50 border-amber-200 text-amber-900'
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {engineReady ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          ) : (
+            <Loader2 className="w-4 h-4 text-amber-600 animate-spin shrink-0" />
+          )}
+          <span className="font-medium truncate">
+            {engineReady
+              ? `StaticPress Rust Engine sẵn sàng: ${binaryPath}`
+              : 'Chưa thấy file biên dịch StaticPress.exe trong staticpress-engine/target/release/. Hãy chạy `cargo build --release`.'}
+          </span>
+        </div>
+        <span className="text-xs px-2 py-0.5 rounded-full bg-white/80 font-mono shrink-0">
+          Rust + Chrome CDP
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Left: Convert + Bunny Upload Controls */}
+        <div className="lg:col-span-6 space-y-5">
+          {/* Card 1: Convert WP -> Static */}
+          <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Globe className="w-4 h-4 text-blue-600" />
+              1. Convert Website WordPress sang Static Local
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Website đích trong PostCMS</label>
+                <select
+                  value={websiteId}
+                  onChange={(e) => setWebsiteId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">-- Không gắn website --</option>
+                  {websites.map((w) => (
+                    <option key={w.website_id} value={w.website_id}>
+                      {w.website_name || w.website_id} ({w.website_id})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Số luồng Workers (Chrome tabs)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={16}
+                  value={workers}
+                  onChange={(e) => setWorkers(Number(e.target.value) || 4)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">URL Website WordPress nguồn</label>
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={siteUrl}
+                  onChange={(e) => setSiteUrl(e.target.value)}
+                  placeholder="https://ten-web-wp-cua-ban.com"
+                  className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <button
+                  onClick={() => void handleDiscover()}
+                  disabled={discovering || isRunning || !engineReady}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  {discovering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                  Quét Sitemap
+                </button>
+              </div>
+            </div>
+
+            {discoveredUrls.length > 0 && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Phạm vi Convert ({discoveredUrls.length} URL tìm thấy)
+                </label>
+                <select
+                  value={onlyUrl}
+                  onChange={(e) => setOnlyUrl(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Tất cả trang (Full site)</option>
+                  {discoveredUrls.map((u) => (
+                    <option key={u} value={u}>
+                      Chỉ trang: {u}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1 flex items-center gap-1">
+                <FolderOutput className="w-3.5 h-3.5 text-slate-400" />
+                Thư mục lưu Static Local
+              </label>
+              <input
+                type="text"
+                value={outputDir}
+                onChange={(e) => setOutputDir(e.target.value)}
+                placeholder="d:\PostCMS\local-cms\dist-sites\ten-site"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
+              />
+            </div>
+
+            <div className="space-y-2 pt-1 border-t border-slate-100 text-xs text-slate-700">
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={postcmsSync}
+                  onChange={(e) => setPostcmsSync(e.target.checked)}
+                  className="mt-0.5 rounded"
+                />
+                <span>
+                  <strong>Đồng bộ chuẩn PostCMS</strong> — xuất URL gốc <code>/wp-content/...</code>, dọn Swiper đóng băng, gắn <code>data-postcms-*</code> & tạo <code>staticpress.manifest.json</code>.
+                </span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoLinkTemplate}
+                  onChange={(e) => setAutoLinkTemplate(e.target.checked)}
+                  className="mt-0.5 rounded"
+                />
+                <span>
+                  Tự gắn <strong>Thư mục Static Local</strong> vào Website sau khi Convert xong.
+                </span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoUpdateRoute}
+                  onChange={(e) => setAutoUpdateRoute(e.target.checked)}
+                  className="mt-0.5 rounded"
+                />
+                <span>
+                  Tự cập nhật <strong>Route Pattern</strong> (vd <code>/&#123;slug&#125;</code> hoặc <code>/tin-tuc/&#123;slug&#125;</code>) theo manifest để giữ top SEO.
+                </span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoExtractTemplate}
+                  onChange={(e) => setAutoExtractTemplate(e.target.checked)}
+                  className="mt-0.5 rounded"
+                />
+                <span>
+                  Tự động chạy <strong>Trích Template Studio</strong> ngay khi Convert hoàn tất.
+                </span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={incremental}
+                  onChange={(e) => setIncremental(e.target.checked)}
+                  className="mt-0.5 rounded"
+                />
+                <span>
+                  <strong>Incremental</strong> — bỏ qua trang/ảnh không đổi khi Convert lại.
+                </span>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                onClick={() => void handleStartExport()}
+                disabled={isRunning || !engineReady}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
+              >
+                {isRunning && activeJob?.type === 'export' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Play className="w-4 h-4" />
+                )}
+                Bắt đầu Convert WP → Static
+              </button>
+              {isRunning && (
+                <button
+                  onClick={() => void handleCancel()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  Dừng
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Card 2: Upload full static folder to Bunny */}
+          <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <CloudUpload className="w-4 h-4 text-emerald-600" />
+                2. Đẩy toàn bộ Static (`/wp-content/` + trang tĩnh) lên Bunny
+              </div>
+              {selectedSite?.bunny_storage_zone && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-mono">
+                  {selectedSite.bunny_region || 'sg'} / {selectedSite.bunny_storage_zone}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              Tự dùng <strong>Bunny Storage Zone</strong> đã lưu trong tab <em>Quản lý Websites</em>. Chạy 1 lần sau khi Convert để toàn bộ CSS/JS/Font/Ảnh gốc có mặt trên Bunny CDN.
+            </p>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                Bunny Storage AccessKey / Password (để trống sẽ dùng key chung trong Cài đặt)
+              </label>
+              <input
+                type="password"
+                value={bunnyAccessKey}
+                onChange={(e) => setBunnyAccessKey(e.target.value)}
+                placeholder="Dán Password của Storage Zone này (nếu khác key mặc định)..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="w-28">
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Workers</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={16}
+                  value={bunnyWorkers}
+                  onChange={(e) => setBunnyWorkers(Number(e.target.value) || 6)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm"
+                />
+              </div>
+              <button
+                onClick={() => void handleStartBunnyUpload()}
+                disabled={isRunning || !engineReady || !websiteId}
+                className="flex-1 mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {isRunning && activeJob?.type === 'bunny_upload' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CloudUpload className="w-4 h-4" />
+                )}
+                Upload toàn bộ thư mục Static lên Bunny
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Live Console Log + Manifest Summary */}
+        <div className="lg:col-span-6 space-y-4">
+          <div className="bg-slate-950 rounded-xl border border-slate-800 overflow-hidden flex flex-col h-[480px]">
+            <div className="px-4 py-2.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                <Terminal className="w-4 h-4 text-emerald-400" />
+                {activeJob ? `${activeJob.jobId} (${activeJob.type === 'export' ? 'Convert WP' : 'Bunny Upload'})` : 'Console Tiến độ'}
+              </div>
+              {activeJob && (
+                <span
+                  className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${
+                    activeJob.status === 'running'
+                      ? 'bg-blue-500/20 text-blue-300'
+                      : activeJob.status === 'completed'
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-rose-500/20 text-rose-300'
+                  }`}
+                >
+                  {activeJob.status.toUpperCase()}
+                </span>
+              )}
+            </div>
+            <div ref={logBoxRef} className="flex-1 overflow-y-auto p-3 font-mono text-xs text-slate-200 space-y-1">
+              {!activeJob || activeJob.logs.length === 0 ? (
+                <div className="text-slate-500">Chưa có tiến trình nào. Nhập URL WordPress bên trái và bấm Bắt đầu Convert.</div>
+              ) : (
+                activeJob.logs.map((line, i) => (
+                  <div
+                    key={i}
+                    className={
+                      line.includes('LỖI') || line.includes('ERROR') || line.startsWith('[ERR]')
+                        ? 'text-rose-400'
+                        : line.startsWith('PostCMS Manifest') || line.startsWith('Hoàn tất!') || line.startsWith('SUMMARY')
+                          ? 'text-emerald-400 font-semibold'
+                          : 'text-slate-300'
+                    }
+                  >
+                    {line}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Manifest & Auto-actions result card */}
+          {activeJob?.status === 'completed' && (activeJob.manifest || (activeJob.autoActions && activeJob.autoActions.length > 0)) && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-3">
+              <div className="text-sm font-semibold text-emerald-900 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                Đã đồng bộ xong với PostCMS!
+              </div>
+              {activeJob.manifest && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className="bg-white rounded-lg p-2 border border-emerald-100">
+                    <div className="text-slate-400">Builder</div>
+                    <div className="font-semibold text-slate-800">{activeJob.manifest.builder || 'custom'}</div>
+                  </div>
+                  <div className="bg-white rounded-lg p-2 border border-emerald-100">
+                    <div className="text-slate-400">SEO Plugin</div>
+                    <div className="font-semibold text-slate-800">{activeJob.manifest.seoPlugin || 'auto'}</div>
+                  </div>
+                  <div className="bg-white rounded-lg p-2 border border-emerald-100">
+                    <div className="text-slate-400">Route Pattern</div>
+                    <div className="font-mono font-semibold text-blue-700">{activeJob.manifest.routePattern || '/{slug}'}</div>
+                  </div>
+                  <div className="bg-white rounded-lg p-2 border border-emerald-100">
+                    <div className="text-slate-400">Bài viết tìm thấy</div>
+                    <div className="font-semibold text-slate-800">{activeJob.manifest.postCount ?? 0} bài</div>
+                  </div>
+                </div>
+              )}
+              {activeJob.autoActions && activeJob.autoActions.length > 0 && (
+                <ul className="text-xs text-emerald-800 space-y-1 list-disc list-inside">
+                  {activeJob.autoActions.map((act, idx) => (
+                    <li key={idx}>{act}</li>
+                  ))}
+                </ul>
+              )}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  onClick={onGoToTemplates}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
+                >
+                  <LayoutTemplate className="w-3.5 h-3.5" />
+                  Mở Template Studio kiểm tra Preview
+                </button>
+                <button
+                  onClick={onGoToMigration}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-xs font-semibold hover:bg-emerald-100"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                  Mở Migration Center nhập bài cũ
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Recent jobs selector */}
+          {recentJobs.length > 1 && (
+            <div className="bg-white rounded-xl border border-slate-200 p-3">
+              <div className="text-xs font-semibold text-slate-600 mb-2">Tiến trình gần đây</div>
+              <div className="flex flex-wrap gap-1.5">
+                {recentJobs.slice(0, 6).map((j) => (
+                  <button
+                    key={j.jobId}
+                    onClick={() => setActiveJob(j)}
+                    className={`text-xs px-2.5 py-1 rounded-lg border ${
+                      activeJob?.jobId === j.jobId
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {j.type === 'export' ? '⚡' : '☁'} {j.websiteId || 'site'} · {j.status}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

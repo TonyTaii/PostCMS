@@ -13,6 +13,8 @@ examples/static-site/dist/
 apps-script/.clasp.json
 .wrangler/
 local-cms/data/
+local-cms/dist-sites/
+staticpress-engine/target/
 
 # OS & editor files
 .DS_Store
