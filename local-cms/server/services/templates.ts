@@ -1431,7 +1431,7 @@ function renderCard(cardTpl: string, item: IndexItem): string {
     .replace(/\{\{CARD_CATEGORY\}\}/g, escapeHtml(item.category));
 }
 
-const BRAND_TYPOGRAPHY_SYNC_SNIPPET = `<style id="pcms-brand-typography">
+const POST_POLISH_SNIPPET = `<style id="pcms-brand-typography">
 .pcms-post-shell, .pcms-post-lux, .pcms-post-classic, .pcms-post-compact,
 .pcms-article-body, .pcms-article-body p, .pcms-article-body li, .pcms-article-body blockquote,
 .pcms-card-mag, .pcms-card-lux, .pcms-card-list, .pcms-card-compact {
@@ -1462,23 +1462,118 @@ const BRAND_TYPOGRAPHY_SYNC_SNIPPET = `<style id="pcms-brand-typography">
     }
     return '';
   }
+  function parseAlpha(bg){
+    if(!bg||bg==='transparent')return 0;
+    var m=bg.match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)/i);
+    if(!m)return 1;
+    return m[4]!==undefined?parseFloat(m[4]):1;
+  }
+  function isLightColor(color){
+    var m=(color||'').match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/i);
+    if(!m)return false;
+    var lum=(0.299*+m[1]+0.587*+m[2]+0.114*+m[3])/255;
+    return lum>0.65;
+  }
+  function ensureSolidHeaderOnTop(){
+    var hdr=document.querySelector('header.bde-header-builder, [data-elementor-type="header"], header');
+    if(!hdr)return;
+    var hasOverlay=hdr.classList.contains('bde-header-builder--overlay')||hdr.classList.contains('header-transparent');
+    var bgAlpha=parseAlpha(getComputedStyle(hdr).backgroundColor);
+    var inner=hdr.querySelector('.bde-header-builder__container, .elementor-section, .e-con');
+    var innerAlpha=inner?parseAlpha(getComputedStyle(inner).backgroundColor):0;
+    // Only act if header is actually transparent/overlay on-top; otherwise leave untouched
+    if(!hasOverlay && bgAlpha>=0.08 && innerAlpha>=0.08)return;
+    if(!hasOverlay && (bgAlpha>=0.08 || innerAlpha>=0.08))return;
+
+    var lockClasses=function(){
+      if(hdr.classList.contains('bde-header-builder--overlay'))hdr.classList.remove('bde-header-builder--overlay');
+      if(hdr.classList.contains('header-transparent'))hdr.classList.remove('header-transparent');
+      if(hdr.classList.contains('bde-header-builder')){
+        if(!hdr.classList.contains('bde-header-builder--sticky-styles'))hdr.classList.add('bde-header-builder--sticky-styles');
+        if(!hdr.classList.contains('bde-header-builder--sticky-scroll-slide'))hdr.classList.add('bde-header-builder--sticky-scroll-slide');
+      }
+      if(!hdr.classList.contains('is-scrolled'))hdr.classList.add('is-scrolled');
+      if(hdr.classList.contains('elementor-sticky')&&!hdr.classList.contains('elementor-sticky--effects')){
+        hdr.classList.add('elementor-sticky--effects');
+      }
+    };
+    lockClasses();
+
+    // Re-check if CSS scrolled class gave it a solid background; if still transparent, inherit site footer/primary solid bg
+    setTimeout(function(){
+      var a1=parseAlpha(getComputedStyle(hdr).backgroundColor);
+      var a2=inner?parseAlpha(getComputedStyle(inner).backgroundColor):0;
+      if(a1<0.08 && a2<0.08){
+        var footer=document.querySelector('footer, [data-elementor-type="footer"]');
+        var fBg=footer?getComputedStyle(footer).backgroundColor:'';
+        var linkEl=hdr.querySelector('a');
+        var lightText=linkEl?isLightColor(getComputedStyle(linkEl).color):false;
+        var fallbackBg=(parseAlpha(fBg)>=0.5)?fBg:(lightText?'#0f172a':'#ffffff');
+        hdr.style.setProperty('background-color',fallbackBg,'important');
+        hdr.style.setProperty('box-shadow','0 2px 12px rgba(0,0,0,0.08)','important');
+      }
+    },60);
+
+    // Keep scrolled/non-ontop state locked if theme scroll handler removes it at scrollY === 0
+    if(!hdr.dataset.pcmsHeaderLocked){
+      hdr.dataset.pcmsHeaderLocked='1';
+      var obs=new MutationObserver(function(){lockClasses();});
+      obs.observe(hdr,{attributes:true,attributeFilter:['class']});
+      window.addEventListener('scroll',lockClasses,{passive:true});
+    }
+  }
   function syncFonts(){
     var bodyFont=pickFont(['header a','header nav','footer p','footer a','[data-elementor-type="header"] a','[data-elementor-type="footer"] p','.elementor-widget-text-editor','body']);
     var headFont=pickFont(['[data-elementor-type="header"] .elementor-heading-title','footer h2','footer h3','header h1','header h2','header a','body']);
     if(bodyFont)document.documentElement.style.setProperty('--pcms-body-font',bodyFont);
     if(headFont||bodyFont)document.documentElement.style.setProperty('--pcms-heading-font',headFont||bodyFont);
   }
-  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',syncFonts);}else{syncFonts();}
-  window.addEventListener('load',syncFonts);
+  function runAll(){syncFonts();ensureSolidHeaderOnTop();}
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',runAll);}else{runAll();}
+  window.addEventListener('load',runAll);
 })();
 </script>`;
 
+/**
+ * Cleans homepage-only inline scripts (BreakdanceEntrance, BreakdanceSwiper, unguarded checkOverlap,
+ * and broken extensionless proxy <script src="/xxx/">) from child post pages so console stays 100% clean
+ * while preserving header menus and footer forms.
+ */
+function sanitizePostPageScripts(html: string): string {
+  let out = html;
+
+  // 1. Remove BreakdanceEntrance / BreakdanceSwiper init scripts targeting homepage elements not present in this post
+  out = out.replace(/<script\b[^>]*>([\s\S]*?)<\/script>/gi, (full, body: string) => {
+    if (/new\s+BreakdanceEntrance\s*\(/i.test(body)) {
+      const selM = body.match(/['"]\.breakdance\s+\.([a-z0-9_-]+)['"]/i);
+      if (!selM || !out.includes(selM[1])) return '';
+    }
+    if (/BreakdanceSwiper\s*\(\)\s*\.update\s*\(/i.test(body)) {
+      const idM = body.match(/id\s*:\s*['"]([a-z0-9_-]+)['"]/i);
+      if (!idM || !out.includes(idM[1])) return '';
+    }
+    return full;
+  });
+
+  // 2. Guard homepage-only `checkOverlap()` without breaking the footer form handler in the same script
+  out = out.replace(
+    /function\s+checkOverlap\s*\(\s*\)\s*\{/g,
+    'function checkOverlap() { if (typeof banner === "undefined" || !banner || typeof bar === "undefined" || !bar) return;'
+  );
+
+  // 3. Remove broken internal extensionless proxy <script src="/xxx/"> (e.g. server-side GTM /sdo8/ saved as HTML)
+  out = out.replace(/<script\b[^>]*\bsrc=["']\/[^"']*\/["'][^>]*>\s*<\/script>/gi, '');
+
+  return out;
+}
+
 function injectBrandTypographySync(html: string): string {
-  if (html.includes('id="pcms-brand-typography"')) return html;
-  if (/<\/body>/i.test(html)) {
-    return html.replace(/<\/body>/i, `${BRAND_TYPOGRAPHY_SYNC_SNIPPET}\n</body>`);
+  const cleaned = sanitizePostPageScripts(html);
+  if (cleaned.includes('id="pcms-brand-typography"')) return cleaned;
+  if (/<\/body>/i.test(cleaned)) {
+    return cleaned.replace(/<\/body>/i, `${POST_POLISH_SNIPPET}\n</body>`);
   }
-  return `${html}\n${BRAND_TYPOGRAPHY_SYNC_SNIPPET}`;
+  return `${cleaned}\n${POST_POLISH_SNIPPET}`;
 }
 
 function renderPostHtml(

@@ -313,6 +313,13 @@ fn clean_wordpress_elements(doc: &NodeRef, page_url: &str, site_url: &str) {
                     if let Some(abs_src) = resolve(&src, page_url) {
                         if is_unnecessary_wp_url(&abs_src, site_url) {
                             node.detach();
+                            continue;
+                        }
+                        // Detach internal extensionless proxy script URLs (e.g. server-side GTM `/sdo8/`)
+                        // that cannot be served as static JS files and would otherwise cause `Unexpected token '<'`.
+                        if is_internal(&abs_src, site_url) && !is_asset(&abs_src) {
+                            node.detach();
+                            continue;
                         }
                     }
                 } else {
