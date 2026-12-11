@@ -204,6 +204,12 @@ export const api = {
       available: boolean;
       binaryPath: string;
       defaultDistRoot: string;
+      preview: {
+        running: boolean;
+        url: string;
+        folder: string;
+        port: number;
+      };
       jobs: Array<{
         jobId: string;
         type: 'export' | 'bunny_upload';
@@ -292,5 +298,14 @@ export const api = {
       };
     }>(`/api/staticpress/jobs/${encodeURIComponent(jobId)}`),
   cancelStaticPressJob: (jobId: string) =>
-    req<{ cancelled: boolean }>(`/api/staticpress/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
+    req<{ cancelled: boolean }>(`/api/staticpress/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),
+  startStaticPreview: (folderPath: string) =>
+    req<{ preview: { running: boolean; url: string; folder: string; port: number } }>('/api/staticpress/preview/start', {
+      method: 'POST',
+      body: JSON.stringify({ folderPath })
+    }),
+  stopStaticPreview: () =>
+    req<{ preview: { running: boolean; url: string; folder: string; port: number } }>('/api/staticpress/preview/stop', {
+      method: 'POST'
+    })
 };

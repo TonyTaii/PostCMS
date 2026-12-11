@@ -3,6 +3,7 @@ import {
   ArrowRightLeft,
   CheckCircle2,
   CloudUpload,
+  ExternalLink,
   FolderOutput,
   Globe,
   LayoutTemplate,
@@ -62,6 +63,13 @@ export function StaticPressView({
 
   const [activeJob, setActiveJob] = useState<SpJob | null>(null);
   const [recentJobs, setRecentJobs] = useState<SpJob[]>([]);
+  const [previewInfo, setPreviewInfo] = useState<{ running: boolean; url: string; folder: string; port: number }>({
+    running: false,
+    url: '',
+    folder: '',
+    port: 0
+  });
+  const [startingPreview, setStartingPreview] = useState(false);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
 
   // Only auto-select the first website once on initial load so user can freely choose "" or "__NEW__"
@@ -147,6 +155,7 @@ export function StaticPressView({
       setEngineReady(res.available);
       setBinaryPath(res.binaryPath);
       setDefaultDistRoot(res.defaultDistRoot);
+      if (res.preview) setPreviewInfo(res.preview);
       setRecentJobs(res.jobs);
       if (!activeJob && res.jobs.length > 0) {
         const running = res.jobs.find((j) => j.status === 'running') || res.jobs[0];
@@ -239,6 +248,35 @@ export function StaticPressView({
       const full = await api.getStaticPressJob(res.job.jobId);
       setActiveJob(full.job);
       onNotify('info', 'Đang upload toàn bộ thư mục Static lên Bunny Storage...');
+    } catch (e) {
+      onNotify('error', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleStartPreview(targetFolder?: string) {
+    const folder = (targetFolder || outputDir || activeJob?.outputDir || '').trim();
+    if (!folder) {
+      onNotify('error', 'Chưa có thư mục Static Local để mở Live Server.');
+      return;
+    }
+    setStartingPreview(true);
+    try {
+      const res = await api.startStaticPreview(folder);
+      setPreviewInfo(res.preview);
+      onNotify('success', `Live Server đang chạy tại ${res.preview.url}`);
+      window.open(res.preview.url, '_blank', 'noopener,noreferrer');
+    } catch (e) {
+      onNotify('error', e instanceof Error ? e.message : String(e));
+    } finally {
+      setStartingPreview(false);
+    }
+  }
+
+  async function handleStopPreview() {
+    try {
+      const res = await api.stopStaticPreview();
+      setPreviewInfo(res.preview);
+      onNotify('info', 'Đã tắt Live Server xem thử.');
     } catch (e) {
       onNotify('error', e instanceof Error ? e.message : String(e));
     }
@@ -512,7 +550,7 @@ export function StaticPressView({
               </label>
             </div>
 
-            <div className="flex items-center gap-2 pt-2">
+            <div className="flex flex-wrap items-center gap-2 pt-2">
               <button
                 onClick={() => void handleStartExport()}
                 disabled={isRunning || !engineReady}
@@ -525,6 +563,15 @@ export function StaticPressView({
                 )}
                 Bắt đầu Convert WP → Static
               </button>
+              <button
+                onClick={() => void handleStartPreview()}
+                disabled={startingPreview || !outputDir.trim()}
+                title="Khởi chạy Live Server cục bộ (http://127.0.0.1:4173) để xem thử thư mục Static trước khi đẩy lên Bunny"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-700 text-sm font-semibold hover:bg-indigo-100 disabled:opacity-50"
+              >
+                {startingPreview ? <Loader2 className="w-4 h-4 animate-spin" /> : <ExternalLink className="w-4 h-4" />}
+                Kiểm tra Static (Live Server)
+              </button>
               {isRunning && (
                 <button
                   onClick={() => void handleCancel()}
@@ -535,6 +582,42 @@ export function StaticPressView({
                 </button>
               )}
             </div>
+
+            {previewInfo.running && (
+              <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-sky-900">
+                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                    Live Server đang chạy:
+                  </span>{' '}
+                  <a
+                    href={previewInfo.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono font-semibold text-blue-700 underline hover:text-blue-900"
+                  >
+                    {previewInfo.url}
+                  </a>
+                  <div className="text-[11px] text-sky-700 truncate mt-0.5">{previewInfo.folder}</div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <a
+                    href={previewInfo.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 text-white font-semibold hover:bg-blue-700"
+                  >
+                    <ExternalLink className="w-3 h-3" /> Mở tab mới
+                  </a>
+                  <button
+                    onClick={() => void handleStopPreview()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-rose-200 bg-white text-rose-700 font-semibold hover:bg-rose-50"
+                  >
+                    <Square className="w-3 h-3" /> Tắt
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Card 2: Upload full static folder to Bunny */}
@@ -672,6 +755,14 @@ export function StaticPressView({
                 </ul>
               )}
               <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  onClick={() => void handleStartPreview(activeJob.outputDir)}
+                  disabled={startingPreview}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Kiểm tra trang Static (Live Server)
+                </button>
                 <button
                   onClick={onGoToTemplates}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"

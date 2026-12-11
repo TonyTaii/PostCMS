@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { db, getSetting, getWebsite, upsertWebsite } from '../db.js';
 import {
@@ -40,9 +41,154 @@ export interface StaticPressJob {
   autoActions?: string[];
 }
 
+export interface StaticPreviewStatus {
+  running: boolean;
+  url: string;
+  folder: string;
+  port: number;
+}
+
 const MAX_LOG_LINES = 1500;
 const jobs = new Map<string, StaticPressJob>();
 const activeProcesses = new Map<string, ChildProcess>();
+
+let previewServer: http.Server | null = null;
+let previewFolder = '';
+let previewPort = 0;
+
+const PREVIEW_MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.eot': 'application/vnd.ms-fontobject',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.pdf': 'application/pdf'
+};
+
+export function getStaticPreviewStatus(): StaticPreviewStatus {
+  return {
+    running: Boolean(previewServer && previewPort > 0),
+    url: previewPort > 0 ? `http://127.0.0.1:${previewPort}/` : '',
+    folder: previewFolder,
+    port: previewPort
+  };
+}
+
+export async function startStaticPreviewServer(folderPath: string): Promise<StaticPreviewStatus> {
+  const dir = path.resolve((folderPath || '').trim());
+  if (!folderPath?.trim() || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+    throw new Error(`Thư mục Static không tồn tại: "${folderPath || '(trống)'}". Hãy Convert WP trước.`);
+  }
+
+  // If server is already running, just switch its root folder seamlessly
+  if (previewServer && previewPort > 0) {
+    previewFolder = dir;
+    return getStaticPreviewStatus();
+  }
+
+  previewFolder = dir;
+
+  const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
+    try {
+      const root = path.resolve(previewFolder);
+      const rawUrl = (req.url || '/').split('?')[0].split('#')[0];
+      let decoded = '/';
+      try {
+        decoded = decodeURIComponent(rawUrl);
+      } catch {
+        decoded = rawUrl;
+      }
+      const rel = decoded.replace(/^\/+/, '');
+      let candidate = path.resolve(root, rel);
+
+      if (!candidate.startsWith(root)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+        candidate = path.join(candidate, 'index.html');
+      } else if (!fs.existsSync(candidate) && !path.extname(candidate)) {
+        const asIndex = path.join(candidate, 'index.html');
+        if (fs.existsSync(asIndex)) candidate = asIndex;
+      }
+
+      if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+        const notFound = path.join(root, '404.html');
+        if (fs.existsSync(notFound)) {
+          res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+          fs.createReadStream(notFound).pipe(res);
+        } else {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(`404 Not Found: ${decoded}`);
+        }
+        return;
+      }
+
+      const ext = path.extname(candidate).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': PREVIEW_MIME[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-store'
+      });
+      fs.createReadStream(candidate).pipe(res);
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(err instanceof Error ? err.message : 'Preview server error');
+    }
+  };
+
+  const listenOn = (port: number) =>
+    new Promise<http.Server>((resolve, reject) => {
+      const srv = http.createServer(handler);
+      srv.once('error', reject);
+      srv.listen(port, '127.0.0.1', () => {
+        srv.removeListener('error', reject);
+        resolve(srv);
+      });
+    });
+
+  let srv: http.Server;
+  try {
+    srv = await listenOn(4173);
+  } catch {
+    srv = await listenOn(0);
+  }
+
+  const addr = srv.address();
+  previewServer = srv;
+  previewPort = typeof addr === 'object' && addr ? addr.port : 4173;
+  return getStaticPreviewStatus();
+}
+
+export async function stopStaticPreviewServer(): Promise<StaticPreviewStatus> {
+  if (previewServer) {
+    const srv = previewServer;
+    previewServer = null;
+    previewPort = 0;
+    previewFolder = '';
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+  }
+  return getStaticPreviewStatus();
+}
 
 export function getDefaultDistRoot(): string {
   return path.resolve(process.cwd(), 'dist-sites');
@@ -69,6 +215,7 @@ export function getStaticPressStatus() {
     available: Boolean(binPath),
     binaryPath: binPath || '',
     defaultDistRoot: getDefaultDistRoot(),
+    preview: getStaticPreviewStatus(),
     jobs: listStaticPressJobs()
   };
 }

@@ -43,6 +43,8 @@ import {
   getStaticPressStatus,
   startStaticPressBunnyUpload,
   startStaticPressExport,
+  startStaticPreviewServer,
+  stopStaticPreviewServer,
   type StartBunnyUploadRequest,
   type StartExportRequest
 } from './services/staticpress.js';
@@ -487,6 +489,17 @@ app.get('/api/staticpress/jobs/:jobId', (c) => {
 app.post('/api/staticpress/jobs/:jobId/cancel', (c) => {
   const cancelled = cancelStaticPressJob(c.req.param('jobId'));
   return c.json({ ok: true, cancelled });
+});
+
+app.post('/api/staticpress/preview/start', async (c) => {
+  const body = (await c.req.json()) as { folderPath: string };
+  const preview = await startStaticPreviewServer(body.folderPath || '');
+  return c.json({ ok: true, preview });
+});
+
+app.post('/api/staticpress/preview/stop', async (c) => {
+  const preview = await stopStaticPreviewServer();
+  return c.json({ ok: true, preview });
 });
 
 // Serve production Vite build when running `npm start`
