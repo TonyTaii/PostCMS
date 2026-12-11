@@ -1258,7 +1258,39 @@ export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: 
 
   const indexItems = articles.map((a) => articleToIndexItem(a, site));
   const filterSet = onlyArticleIds && onlyArticleIds.length > 0 ? new Set(onlyArticleIds) : null;
-  const files: Array<{ path: string; content: string; contentType: string }> = [];
+  const files: Array<{ path: string; content: string; contentType: string; encoding?: 'utf8' | 'base64' }> = [];
+
+  // 0. Include binary localized images from <static_folder>/<mediaBase>/<article_id>/ for Workflow 1 delta sync
+  const localOutDir = tpl.static_folder_path.trim();
+  const mediaBase = (site.image_destination || 'media').replace(/^\/+|\/+$/g, '') || 'media';
+  if (localOutDir && fs.existsSync(localOutDir)) {
+    const extMime: Record<string, string> = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.avif': 'image/avif',
+      '.svg': 'image/svg+xml'
+    };
+    for (const art of articles) {
+      if (filterSet && !filterSet.has(art.article_id)) continue;
+      const mediaDir = path.join(localOutDir, mediaBase, art.article_id);
+      if (!fs.existsSync(mediaDir) || !fs.statSync(mediaDir).isDirectory()) continue;
+      for (const fname of fs.readdirSync(mediaDir)) {
+        const fullFile = path.join(mediaDir, fname);
+        if (!fs.statSync(fullFile).isFile()) continue;
+        const ext = path.extname(fname).toLowerCase();
+        const buf = fs.readFileSync(fullFile);
+        files.push({
+          path: `${mediaBase}/${art.article_id}/${fname}`,
+          content: buf.toString('base64'),
+          encoding: 'base64',
+          contentType: extMime[ext] || 'application/octet-stream'
+        });
+      }
+    }
+  }
 
   // 1. posts-index.json
   files.push({
@@ -1399,6 +1431,56 @@ function renderCard(cardTpl: string, item: IndexItem): string {
     .replace(/\{\{CARD_CATEGORY\}\}/g, escapeHtml(item.category));
 }
 
+const BRAND_TYPOGRAPHY_SYNC_SNIPPET = `<style id="pcms-brand-typography">
+.pcms-post-shell, .pcms-post-lux, .pcms-post-classic, .pcms-post-compact,
+.pcms-article-body, .pcms-article-body p, .pcms-article-body li, .pcms-article-body blockquote,
+.pcms-card-mag, .pcms-card-lux, .pcms-card-list, .pcms-card-compact {
+  font-family: var(--pcms-body-font, var(--e-global-typography-text-font-family, var(--bde-body-font-family, var(--wp--preset--font-family--body, inherit)))) !important;
+}
+.pcms-post-shell h1, .pcms-post-shell h2, .pcms-post-shell h3, .pcms-post-shell h4,
+.pcms-post-lux h1, .pcms-post-lux h2, .pcms-post-lux h3, .pcms-post-lux h4,
+.pcms-post-classic h1, .pcms-post-classic h2, .pcms-post-classic h3, .pcms-post-classic h4,
+.pcms-post-compact h1, .pcms-post-compact h2, .pcms-post-compact h3, .pcms-post-compact h4,
+.pcms-article-body h2, .pcms-article-body h3, .pcms-article-body h4,
+.pcms-card-mag h3, .pcms-card-lux h3, .pcms-card-list h3, .pcms-card-compact h3 {
+  font-family: var(--pcms-heading-font, var(--e-global-typography-primary-font-family, var(--bde-heading-font-family, var(--wp--preset--font-family--heading, var(--pcms-body-font, inherit))))) !important;
+}
+</style>
+<script id="pcms-brand-typography-js">
+(function(){
+  function isGeneric(ff){
+    if(!ff)return true;
+    var low=ff.toLowerCase().replace(/["']/g,'').trim();
+    return low===''||low==='times new roman'||low==='times'||low==='serif'||low==='sans-serif'||low==='system-ui'||low.indexOf('-apple-system')===0;
+  }
+  function pickFont(selectors){
+    for(var i=0;i<selectors.length;i++){
+      var el=document.querySelector(selectors[i]);
+      if(!el)continue;
+      var ff=getComputedStyle(el).fontFamily;
+      if(!isGeneric(ff))return ff;
+    }
+    return '';
+  }
+  function syncFonts(){
+    var bodyFont=pickFont(['header a','header nav','footer p','footer a','[data-elementor-type="header"] a','[data-elementor-type="footer"] p','.elementor-widget-text-editor','body']);
+    var headFont=pickFont(['[data-elementor-type="header"] .elementor-heading-title','footer h2','footer h3','header h1','header h2','header a','body']);
+    if(bodyFont)document.documentElement.style.setProperty('--pcms-body-font',bodyFont);
+    if(headFont||bodyFont)document.documentElement.style.setProperty('--pcms-heading-font',headFont||bodyFont);
+  }
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',syncFonts);}else{syncFonts();}
+  window.addEventListener('load',syncFonts);
+})();
+</script>`;
+
+function injectBrandTypographySync(html: string): string {
+  if (html.includes('id="pcms-brand-typography"')) return html;
+  if (/<\/body>/i.test(html)) {
+    return html.replace(/<\/body>/i, `${BRAND_TYPOGRAPHY_SYNC_SNIPPET}\n</body>`);
+  }
+  return `${html}\n${BRAND_TYPOGRAPHY_SYNC_SNIPPET}`;
+}
+
 function renderPostHtml(
   postTpl: string,
   data: {
@@ -1414,7 +1496,7 @@ function renderPostHtml(
     siteName: string;
   }
 ): string {
-  return postTpl
+  const rendered = postTpl
     .replace(/\{\{SEO_HEAD\}\}/g, data.seoHead)
     .replace(/\{\{POST_TITLE\}\}/g, escapeHtml(data.title))
     .replace(/\{\{POST_EXCERPT\}\}/g, escapeHtml(data.excerpt))
@@ -1425,6 +1507,7 @@ function renderPostHtml(
     .replace(/\{\{POST_CONTENT\}\}/g, data.contentHtml)
     .replace(/\{\{RELATED_POSTS\}\}/g, data.relatedHtml)
     .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(data.siteName));
+  return injectBrandTypographySync(rendered);
 }
 
 function renderBlocksHtml(blocks: Array<Record<string, unknown>>): string {

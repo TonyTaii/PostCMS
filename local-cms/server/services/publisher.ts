@@ -163,13 +163,23 @@ export async function publishWebsiteTemplateToBunny(websiteId: string, onlyArtic
   }
 
   const bundle = renderWebsiteBundleForBunny(websiteId, onlyArticleIds);
-  const chunkSize = 8;
+  // Upload binary images in smaller chunks (2 per request) and HTML/JSON in chunks of 8
+  const binaryFiles = bundle.files.filter((f) => f.encoding === 'base64');
+  const textFiles = bundle.files.filter((f) => f.encoding !== 'base64');
+  const batches: Array<typeof bundle.files> = [];
+  for (let i = 0; i < binaryFiles.length; i += 2) {
+    batches.push(binaryFiles.slice(i, i + 2));
+  }
+  for (let i = 0; i < textFiles.length; i += 8) {
+    batches.push(textFiles.slice(i, i + 8));
+  }
+
   let totalUploaded = 0;
   let cdnPurged = false;
 
-  for (let i = 0; i < bundle.files.length; i += chunkSize) {
-    const chunk = bundle.files.slice(i, i + chunkSize);
-    const isLast = i + chunkSize >= bundle.files.length;
+  for (let i = 0; i < batches.length; i++) {
+    const chunk = batches[i];
+    const isLast = i === batches.length - 1;
     const res = await callPublisherWorker<{ ok: boolean; uploaded_count: number; cdn_purged: boolean }>(
       'POST',
       `/api/v1/websites/${encodeURIComponent(websiteId)}/bunny/upload`,

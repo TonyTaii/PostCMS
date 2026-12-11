@@ -241,13 +241,13 @@ export function createRouter(deps: AppDependencies = {}) {
         return jsonResp({ ok: true, found: content !== null, path: parsed.path, content: content ?? '' }, 200);
       }
 
-      // POST /api/v1/websites/:id/bunny/upload (Upload rendered Custom Template HTML / index / sitemap directly to Bunny)
+      // POST /api/v1/websites/:id/bunny/upload (Upload rendered Custom Template HTML / index / sitemap / binary media directly to Bunny)
       const bunnyUploadMatch = method === 'POST' ? pathname.match(/^\/api\/v1\/websites\/([^/]+)\/bunny\/upload$/) : null;
       if (bunnyUploadMatch) {
         const websiteId = decodeURIComponent(bunnyUploadMatch[1]);
         const parsed = parseJsonBody(rawBody) as {
           website?: PublishWebsitePayload;
-          files?: Array<{ path: string; content: string; contentType?: string }>;
+          files?: Array<{ path: string; content: string; contentType?: string; encoding?: 'utf8' | 'base64' }>;
           purgeCache?: boolean;
         };
         if (!Array.isArray(parsed.files) || parsed.files.length === 0) {
@@ -258,7 +258,21 @@ export function createRouter(deps: AppDependencies = {}) {
         for (const f of parsed.files) {
           if (!f.path || typeof f.content !== 'string') continue;
           const cleanPath = f.path.replace(/^\/+/, '');
-          const url = await storage.putFile(website, cleanPath, f.content, f.contentType || 'text/html; charset=utf-8');
+          let body: string | Uint8Array = f.content;
+          if (f.encoding === 'base64') {
+            const bin = atob(f.content);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) {
+              bytes[i] = bin.charCodeAt(i);
+            }
+            body = bytes;
+          }
+          const url = await storage.putFile(
+            website,
+            cleanPath,
+            body,
+            f.contentType || (f.encoding === 'base64' ? 'application/octet-stream' : 'text/html; charset=utf-8')
+          );
           uploadedUrls.push(url);
         }
         let cdnPurged = false;
