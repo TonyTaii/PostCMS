@@ -205,7 +205,17 @@ export function WebsitesView({ websites, onChanged }: Props) {
                 <td className="px-4 py-3 font-mono text-slate-600">
                   {w.storage_type === 'bunny' ? `Bunny: ${w.bunny_storage_zone} (${w.bunny_region})` : `GitHub: ${w.github_repo}`}
                 </td>
-                <td className="px-4 py-3 font-mono">{w.template_id ? `${w.template_id}@${w.template_version}` : '—'}</td>
+                <td className="px-4 py-3">
+                  <div className="font-mono font-semibold text-indigo-700">
+                    {w.active_template_name || w.template_id || 'NEWS01'}
+                    {w.template_version ? <span className="text-slate-400">@{w.template_version}</span> : null}
+                  </div>
+                  {w.static_folder_path && (
+                    <div className="mt-0.5 max-w-[220px] truncate font-mono text-[10px] text-slate-500" title={w.static_folder_path}>
+                      📁 {w.static_folder_path}
+                    </div>
+                  )}
+                </td>
                 <td className="px-4 py-3 text-right">
                   {w.storage_type === 'bunny' && (
                     <button

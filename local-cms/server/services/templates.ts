@@ -122,8 +122,26 @@ export function getWebsiteTemplate(websiteId: string): WebsiteTemplateRecord {
   };
 }
 
+export function getWebsiteTemplateMeta(websiteId: string) {
+  const tpl = getWebsiteTemplate(websiteId);
+  let name = tpl.template_mode === 'custom_wp' ? 'Custom WP Template' : 'NEWS01';
+  if (tpl.active_template_id && tpl.active_template_id !== 'CUSTOM') {
+    const saved = db
+      .prepare('SELECT name FROM saved_templates WHERE id = ?')
+      .get(tpl.active_template_id) as { name?: string } | undefined;
+    if (saved?.name) name = saved.name;
+  }
+  return {
+    active_template_id: tpl.active_template_id || 'TPL-NEWS01',
+    active_template_name: name,
+    template_mode: tpl.template_mode,
+    static_folder_path: tpl.static_folder_path || ''
+  };
+}
+
 export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplateRecord {
   const now = new Date().toISOString();
+  const activeId = tpl.active_template_id || 'CUSTOM';
   db.prepare(`
     INSERT INTO website_templates (
       website_id, template_mode, active_template_id, static_folder_path,
@@ -143,7 +161,7 @@ export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplate
   `).run(
     tpl.website_id,
     tpl.template_mode || 'custom_wp',
-    tpl.active_template_id || 'CUSTOM',
+    activeId,
     tpl.static_folder_path || '',
     tpl.post_template_html || DEFAULT_POST_TEMPLATE,
     tpl.card_template_html || DEFAULT_CARD_TEMPLATE,
@@ -152,6 +170,11 @@ export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplate
     tpl.related_limit || 4,
     now
   );
+
+  // Keep websites.template_id synced with Template Studio selection
+  const meta = getWebsiteTemplateMeta(tpl.website_id);
+  db.prepare('UPDATE websites SET template_id = ? WHERE website_id = ?').run(meta.active_template_name, tpl.website_id);
+
   return getWebsiteTemplate(tpl.website_id);
 }
 

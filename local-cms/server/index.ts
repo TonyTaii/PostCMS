@@ -58,6 +58,7 @@ import {
   extractTemplatesWithAi,
   getWebsiteTemplate,
   getWebsiteTemplateAssignments,
+  getWebsiteTemplateMeta,
   LAYOUT_PRESETS,
   listSavedTemplates,
   renderTemplatePreview,
@@ -125,8 +126,13 @@ app.get('/api/worker/health', async (c) => {
 app.get('/api/websites', (c) => {
   const sites = listWebsites().map((s) => {
     const articles = listArticles(s.website_id);
+    const tplMeta = getWebsiteTemplateMeta(s.website_id);
     return {
       ...s,
+      template_id: tplMeta.active_template_name || s.template_id,
+      active_template_id: tplMeta.active_template_id,
+      active_template_name: tplMeta.active_template_name,
+      static_folder_path: tplMeta.static_folder_path,
       stats: {
         total: articles.length,
         published: articles.filter((a) => a.editorial_status === 'published').length,

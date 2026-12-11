@@ -14,6 +14,9 @@ import type {
 import type { SavedTemplateRecord, WebsiteTemplateRecord } from '../../server/services/templates.js';
 
 export interface WebsiteWithStats extends WebsiteRecord {
+  active_template_id?: string;
+  active_template_name?: string;
+  static_folder_path?: string;
   stats: { total: number; published: number; approved: number; errors: number };
 }
 

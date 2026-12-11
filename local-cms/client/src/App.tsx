@@ -241,6 +241,25 @@ export function App() {
     }
   }
 
+  async function handleBuildLocalAndPreview() {
+    if (!activeSiteId || !activeSite?.static_folder_path) return;
+    setBusyState({ text: `Đang xuất bài đã duyệt (Approved) vào Local Static (${activeSite.static_folder_path})...`, progress: 45 });
+    try {
+      const res = await api.buildLocalStatic(activeSiteId);
+      setBusyState({ text: 'Đang khởi chạy Live Server cục bộ để xem thử...', progress: 85 });
+      const prev = await api.startStaticPreview(res.build.outDir);
+      notify(
+        'success',
+        `Đã build ${res.build.articleCount} bài (Approved/Published) + Grid trang chủ vào Local Static & mở Live Server tại ${prev.preview.url}`
+      );
+      window.open(prev.preview.url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyState(null);
+    }
+  }
+
   const activeSite = websites.find((w) => w.website_id === activeSiteId);
   const urlCountPreview = bulkUrls
     .split(/\r?\n/)
@@ -642,6 +661,17 @@ export function App() {
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" /> Duyệt (Approved)
                   </button>
+
+                  {activeSite.static_folder_path && (
+                    <button
+                      disabled={Boolean(busyState)}
+                      onClick={() => void handleBuildLocalAndPreview()}
+                      title={`Xuất các bài Approved/Published vào thư mục Local Static (${activeSite.static_folder_path}) và mở Live Server kiểm tra trước khi đẩy lên Bunny`}
+                      className="flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 font-semibold text-sky-800 transition hover:bg-sky-100 disabled:opacity-50"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> Đưa vào Local Static &amp; Xem thử
+                    </button>
+                  )}
 
                   <button
                     disabled={Boolean(busyState)}
