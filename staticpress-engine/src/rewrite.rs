@@ -642,6 +642,15 @@ pub fn rewrite_html_with_options(
     let _ = doc.serialize(&mut out);
     let mut html_out = String::from_utf8_lossy(&out).into_owned();
 
+    // Guard inline date-formatter scripts (e.g. Elementor `.elementor-post-date` calling `new Date(el.textContent.trim())`)
+    // that already ran during Chrome capture and would otherwise turn Vietnamese dates into `Tháng NaN, NaN` on reload.
+    if html_out.contains("new Date(el.textContent.trim())") && !html_out.contains("isNaN(d.getTime())") {
+        html_out = html_out.replace(
+            "const d = new Date(el.textContent.trim());",
+            "const d = new Date(el.textContent.trim()); if (isNaN(d.getTime())) return;",
+        );
+    }
+
     // Inject lightweight static fallback for Elementor Pro popup links (e.g. mobile hamburger menu)
     // in case Elementor Pro's dynamic webpack popup bundle cannot load on static hosting.
     if html_out.contains("elementor-action") && html_out.contains(r#"data-elementor-type="popup""#) {

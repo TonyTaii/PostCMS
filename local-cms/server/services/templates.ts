@@ -1671,6 +1671,23 @@ export async function buildLocalStaticSite(websiteId: string) {
     writtenFiles.push(ap.relFile);
   }
 
+  // 3c. Auto-heal double-run Vietnamese date scripts in legacy `/category/` static pages so they never show `Tháng NaN, NaN`
+  const catRoot = path.join(outDir, 'category');
+  if (fs.existsSync(catRoot)) {
+    const healDir = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) healDir(full);
+        else if (e.isFile() && e.name.toLowerCase() === 'index.html') {
+          const raw = fs.readFileSync(full, 'utf8');
+          const healed = sanitizeStaticDateScripts(raw);
+          if (healed !== raw) fs.writeFileSync(full, healed, 'utf8');
+        }
+      }
+    };
+    healDir(catRoot);
+  }
+
   // 4. Write sitemap.xml & robots.txt
   const domain = (site.domain || '').replace(/\/+$/, '');
   const archiveSitemapEntry = archivePages[0]
