@@ -95,12 +95,16 @@ export async function checkWorkerHealth() {
 }
 
 export function buildWorkerWebsitePayload(site: WebsiteRecord) {
+  // Cloudflare Worker template registry only contains built-in NEWS01 / NEWS02.
+  // Custom Template Studio HTML is overlaid right after publish via publishWebsiteTemplateToBunny().
+  const rawTpl = (site.template_id || '').trim().toUpperCase();
+  const workerTemplateId = rawTpl === 'NEWS01' || rawTpl === 'NEWS02' ? rawTpl : 'NEWS01';
   return {
     website_id: site.website_id,
     site_name: site.website_name || site.website_id,
     site_url: site.domain || '',
     route_pattern: site.route_pattern || '/news/{slug}',
-    template_id: site.template_id || 'NEWS01',
+    template_id: workerTemplateId,
     template_version: site.template_version || '1.0.0',
     bunny_storage_zone: site.bunny_storage_zone || '',
     bunny_region: (site.bunny_region || 'sg').toLowerCase(),

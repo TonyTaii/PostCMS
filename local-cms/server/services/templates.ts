@@ -1315,10 +1315,28 @@ export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'
     realItems.length >= minPreviewCount
       ? realItems
       : [...realItems, ...sampleItems.slice(0, minPreviewCount - realItems.length)];
-  const staticPrefix =
+  const localStaticPrefix =
     tpl.static_folder_path && fs.existsSync(tpl.static_folder_path)
       ? `/api/templates/${encodeURIComponent(websiteId)}/static/`
       : '';
+  // When previewing on another machine (e.g. macOS) without a local static folder yet,
+  // load /wp-content/... CSS, fonts, and images directly from the live Bunny CDN / domain!
+  let remoteAssetPrefix = '';
+  if (!localStaticPrefix) {
+    const rawOrigin = (
+      site?.preview_url ||
+      site?.domain ||
+      (site?.bunny_storage_zone ? `https://${site.bunny_storage_zone}.b-cdn.net` : '')
+    ).trim();
+    if (rawOrigin) {
+      try {
+        remoteAssetPrefix = `${new URL(rawOrigin.startsWith('http') ? rawOrigin : `https://${rawOrigin}`).origin}/`;
+      } catch {
+        remoteAssetPrefix = '';
+      }
+    }
+  }
+  const staticPrefix = localStaticPrefix || remoteAssetPrefix;
   const baseTag = staticPrefix ? `<base href="${staticPrefix}" />` : '';
 
   if (target === 'archive') {

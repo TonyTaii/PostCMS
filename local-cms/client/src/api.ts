@@ -25,7 +25,15 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     ...init
   });
-  const data = (await resp.json()) as { ok?: boolean; error?: string } & T;
+  const text = await resp.text();
+  let data: ({ ok?: boolean; error?: string } & T) | null = null;
+  try {
+    data = JSON.parse(text) as { ok?: boolean; error?: string } & T;
+  } catch {
+    throw new Error(
+      `HTTP ${resp.status}: ${text.slice(0, 120) || 'Phản hồi không phải JSON'} (nếu vừa cập nhật app, hãy khởi động lại server local-cms)`
+    );
+  }
   if (!resp.ok || data.ok === false) {
     throw new Error(data.error || `HTTP ${resp.status}`);
   }
