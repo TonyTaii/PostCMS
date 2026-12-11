@@ -1575,6 +1575,17 @@ const POST_POLISH_SNIPPET = `<style id="pcms-brand-typography">
   margin-left: auto;
   margin-right: auto;
 }
+.pcms-article-body img[src$=".svg"],
+.pcms-article-body img.emoji {
+  max-width: 24px !important;
+  max-height: 24px !important;
+  width: 20px !important;
+  height: 20px !important;
+  display: inline-block !important;
+  vertical-align: middle;
+  border-radius: 0 !important;
+  margin: 0 4px !important;
+}
 .pcms-article-body figcaption {
   margin-top: 8px;
   font-size: 13px;
@@ -1823,8 +1834,17 @@ function renderBlocksHtml(blocks: Array<Record<string, unknown>>): string {
         return `<h${lvl}>${escapeHtml(bodyText)}</h${lvl}>`;
       }
       if (type === 'image') {
+        const src = String(b.src || '');
+        const alt = String(b.alt || '').trim();
+        // Skip standalone WordPress emoji SVG blocks (e.g. /media/ART-0046/10.svg with alt="📞" or "🌐")
+        if (
+          /s\.w\.org\/images\/core\/emoji|twemoji/i.test(src) ||
+          (/\.svg(?:[?#]|$)/i.test(src) && Array.from(alt).length <= 3 && !b.caption)
+        ) {
+          return '';
+        }
         const cap = b.caption ? `<figcaption>${escapeHtml(String(b.caption))}</figcaption>` : '';
-        return `<figure><img src="${escapeHtml(String(b.src || ''))}" alt="${escapeHtml(String(b.alt || ''))}" loading="lazy" />${cap}</figure>`;
+        return `<figure><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" loading="lazy" />${cap}</figure>`;
       }
       if (type === 'list' && Array.isArray(b.items)) {
         const tag = b.style === 'ordered' ? 'ol' : 'ul';

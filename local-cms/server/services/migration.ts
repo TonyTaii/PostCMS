@@ -827,6 +827,14 @@ function extractMainContainer(html: string): string {
   return '';
 }
 
+function isEmojiOrTinyIconImg(imgTag: string, src: string, alt: string): boolean {
+  if (/s\.w\.org\/images\/core\/emoji|twemoji|\/emoji\//i.test(src)) return true;
+  if (/\bclass=["'][^"']*\b(?:emoji|wp-smiley|icon)\b[^"']*["']/i.test(imgTag)) return true;
+  // Standalone .svg with short/emoji alt (e.g. 📞, 🌐, ✅)
+  if (/\.svg(?:[?#]|$)/i.test(src) && Array.from(alt.trim()).length <= 3) return true;
+  return false;
+}
+
 function htmlToBlocks(html: string, baseUrl: string): Array<Record<string, unknown>> {
   const blocks: Array<Record<string, unknown>> = [];
   const tokenRe = /<(h[2-6]|p|blockquote|ul|ol|figure|img)\b[^>]*>([\s\S]*?<\/\1>)?/gi;
@@ -850,11 +858,13 @@ function htmlToBlocks(html: string, baseUrl: string): Array<Record<string, unkno
             // keep relative
           }
           const altM = imgM[0].match(/\balt=["']([^"']*)["']/i);
+          const alt = altM ? decodeEntities(altM[1].trim()) : '';
+          if (isEmojiOrTinyIconImg(imgM[0], src, alt)) continue;
           const capM = full.match(/<figcaption[^>]*>([\s\S]*?)<\/figcaption>/i);
           blocks.push({
             type: 'image',
             src,
-            alt: altM ? decodeEntities(altM[1].trim()) : '',
+            alt,
             ...(capM ? { caption: decodeEntities(stripTags(capM[1])) } : {})
           });
         }
@@ -866,7 +876,7 @@ function htmlToBlocks(html: string, baseUrl: string): Array<Record<string, unkno
       const text = decodeEntities(stripTags(full));
       if (text) blocks.push({ type: 'heading', level: Number(tag.slice(1)), text });
     } else if (tag === 'p') {
-      // Check if paragraph wraps an image
+      // Check if paragraph wraps a real content image (skip WordPress inline emoji SVGs!)
       if (/<img\b/i.test(full)) {
         const imgM = full.match(/<img\b[^>]*>/i);
         if (imgM) {
@@ -879,7 +889,10 @@ function htmlToBlocks(html: string, baseUrl: string): Array<Record<string, unkno
               // keep relative
             }
             const altM = imgM[0].match(/\balt=["']([^"']*)["']/i);
-            blocks.push({ type: 'image', src, alt: altM ? decodeEntities(altM[1].trim()) : '' });
+            const alt = altM ? decodeEntities(altM[1].trim()) : '';
+            if (!isEmojiOrTinyIconImg(imgM[0], src, alt)) {
+              blocks.push({ type: 'image', src, alt });
+            }
           }
         }
       }
