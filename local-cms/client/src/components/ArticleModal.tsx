@@ -1,5 +1,20 @@
 import { useEffect, useState, type ClipboardEvent } from 'react';
-import { CheckCircle2, ClipboardPaste, Eye, FileJson, Image as ImageIcon, RefreshCw, Save, Sparkles, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  ClipboardPaste,
+  Eye,
+  FileJson,
+  Image as ImageIcon,
+  Plus,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Star,
+  Trash2,
+  X
+} from 'lucide-react';
 import type { ArticleRecord } from '../../../server/types.js';
 import { REWRITE_TONES, slugify } from '../../../server/types.js';
 import { api } from '../api.js';
@@ -70,22 +85,165 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
     };
   }
 
+  function syncDerivedFields(
+    target: ArticleRecord,
+    rawBlocks: Array<Record<string, unknown>>,
+    opts?: { cleanEmpty?: boolean }
+  ): ArticleRecord {
+    const cleanEmpty = Boolean(opts?.cleanEmpty);
+    const normalizedBlocks: Array<Record<string, unknown>> = [];
+    const blockImages: Array<{ url: string; alt: string; caption: string }> = [];
+    const seenImg = new Set<string>();
+    const plainParts: string[] = [];
+    let firstParagraph = '';
+
+    for (const raw of rawBlocks) {
+      const type = String(raw.type || 'paragraph');
+      if (type === 'image') {
+        const src = String(raw.src || '').trim();
+        const alt = String(raw.alt || '').trim();
+        const caption = String(raw.caption || '').trim();
+        if (cleanEmpty && !src) continue;
+        normalizedBlocks.push({ type: 'image', src, alt, ...(caption ? { caption } : {}) });
+        if (src && !seenImg.has(src)) {
+          seenImg.add(src);
+          blockImages.push({ url: src, alt, caption });
+        }
+        continue;
+      }
+      if (type === 'list') {
+        const items = (Array.isArray(raw.items) ? raw.items : [])
+          .map((it) => String(it ?? ''))
+          .map((s) => (cleanEmpty ? s.trim() : s))
+          .filter((s) => (cleanEmpty ? Boolean(s) : true));
+        if (cleanEmpty && items.length === 0) continue;
+        normalizedBlocks.push({
+          type: 'list',
+          style: raw.style === 'ordered' ? 'ordered' : 'unordered',
+          items
+        });
+        const joined = items.map((s) => s.trim()).filter(Boolean).join('\n');
+        if (joined) plainParts.push(joined);
+        continue;
+      }
+      const text = String(raw.text ?? raw.content ?? '');
+      const trimmed = text.trim();
+      if (cleanEmpty && !trimmed) continue;
+      if (type === 'heading') {
+        normalizedBlocks.push({ type: 'heading', level: Number(raw.level) || 2, text });
+      } else if (type === 'quote') {
+        normalizedBlocks.push({ type: 'quote', text });
+      } else {
+        normalizedBlocks.push({ type: 'paragraph', text });
+        if (!firstParagraph && trimmed) firstParagraph = trimmed.slice(0, 180);
+      }
+      if (trimmed) plainParts.push(trimmed);
+    }
+
+    const nextTitle = target.title.trim();
+    const nextSlug = target.slug.trim() || (nextTitle ? slugify(nextTitle) : '');
+    const nextExcerpt = target.excerpt.trim() || firstParagraph;
+    const firstImg = blockImages[0];
+    const currentOrig = target.original_image_url.trim();
+    const currentOrigStillExists = currentOrig && (blockImages.length === 0 || seenImg.has(currentOrig));
+    const nextOriginalImg = currentOrigStillExists ? currentOrig : firstImg?.url || '';
+    const nextImgAlt =
+      (!currentOrigStillExists && firstImg?.alt) || target.image_alt.trim() || firstImg?.alt || nextTitle;
+    const nextImgCaption = (!currentOrigStillExists && firstImg?.caption) || target.image_caption;
+    const nextImgFilename = target.image_filename.trim() || (nextSlug ? `${nextSlug}.webp` : '');
+
+    return {
+      ...target,
+      slug: nextSlug,
+      excerpt: nextExcerpt,
+      seo_title: target.seo_title.trim() || nextTitle,
+      meta_description: target.meta_description.trim() || nextExcerpt,
+      breadcrumb_title: target.breadcrumb_title.trim() || nextTitle,
+      blocks_json: JSON.stringify(normalizedBlocks, null, 2),
+      extracted_text: plainParts.join('\n\n'),
+      candidate_images_json: JSON.stringify(blockImages),
+      original_image_url: nextOriginalImg,
+      image_alt: nextImgAlt,
+      image_caption: nextImgCaption,
+      image_filename: nextImgFilename
+    };
+  }
+
+  function commitBlocks(nextBlocks: Array<Record<string, unknown>>) {
+    setForm((prev) => syncDerivedFields(prev, nextBlocks, { cleanEmpty: false }));
+    setHasUnsaved(true);
+  }
+
+  function updateBlockAt(idx: number, patch: Record<string, unknown>) {
+    const cur = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
+    const next = cur.map((b, i) => (i === idx ? { ...b, ...patch } : b));
+    commitBlocks(next);
+  }
+
+  function addBlock(type: 'paragraph' | 'heading' | 'image' | 'list' | 'quote', afterIdx?: number) {
+    const cur = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
+    const newBlock: Record<string, unknown> =
+      type === 'heading'
+        ? { type: 'heading', level: 2, text: '' }
+        : type === 'image'
+          ? { type: 'image', src: '', alt: form.title || '', caption: '' }
+          : type === 'list'
+            ? { type: 'list', style: 'unordered', items: [''] }
+            : type === 'quote'
+              ? { type: 'quote', text: '' }
+              : { type: 'paragraph', text: '' };
+    const next = [...cur];
+    if (typeof afterIdx === 'number' && afterIdx >= 0 && afterIdx < next.length) {
+      next.splice(afterIdx + 1, 0, newBlock);
+    } else {
+      next.push(newBlock);
+    }
+    commitBlocks(next);
+  }
+
+  function moveBlock(idx: number, delta: -1 | 1) {
+    const cur = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= cur.length) return;
+    const next = [...cur];
+    const [moved] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, moved);
+    commitBlocks(next);
+  }
+
+  function removeBlock(idx: number) {
+    const cur = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
+    const next = cur.filter((_, i) => i !== idx);
+    commitBlocks(next);
+  }
+
   async function saveChanges(overrideStatus?: ArticleRecord['editorial_status']) {
-    const target = overrideStatus ? { ...form, editorial_status: overrideStatus } : form;
+    const baseTarget = overrideStatus ? { ...form, editorial_status: overrideStatus } : form;
+    const parsedBlocks = safeParse<Array<Record<string, unknown>>>(baseTarget.blocks_json, []);
+    const syncedTarget = syncDerivedFields(baseTarget, parsedBlocks, { cleanEmpty: true });
+    setForm(syncedTarget);
+
     await runAction(overrideStatus === 'approved' ? 'Lưu & Duyệt bài (Approved)' : 'Lưu bài viết vào Database', async () => {
-      const payload = buildPersistPayload(target);
+      const payload = buildPersistPayload(syncedTarget);
       let saved: ArticleRecord;
-      if (!target.article_id) {
-        const created = await api.createManualArticle(target.website_id, payload);
+      if (!syncedTarget.article_id) {
+        const created = await api.createManualArticle(syncedTarget.website_id, payload);
         saved = created.article;
       } else {
-        const updated = await api.updateArticle(target.website_id, target.article_id, payload);
+        const updated = await api.updateArticle(syncedTarget.website_id, syncedTarget.article_id, payload);
         saved = updated.article;
       }
       // Run validation right after save so status pill is always accurate
       try {
         const val = await api.validateArticle(saved.website_id, saved.article_id);
         saved = val.article;
+      } catch {
+        // non-fatal
+      }
+      // Refresh Universal JSON right after save so JSON tab always reflects latest edits
+      try {
+        const jsonRes = await api.getUniversalJson(saved.website_id, saved.article_id);
+        setUniversalJson(JSON.stringify(jsonRes.json, null, 2));
       } catch {
         // non-fatal
       }
@@ -472,95 +630,269 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                   className="mt-1 w-full rounded border px-3 py-2 text-sm"
                 />
               </div>
-              {/* Smart Rich Paste & Live Content Box: displays pasted AND rewritten content visually */}
-              <div className="rounded-xl border-2 border-dashed border-indigo-300 bg-indigo-50/40 p-3.5">
+              {/* Smart Rich Paste & Inline Visual Block Editor */}
+              <div className="rounded-xl border-2 border-dashed border-indigo-300 bg-indigo-50/40 p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-indigo-900">
                     <ClipboardPaste className="h-4 w-4 text-indigo-600" />
-                    Khung Dán &amp; Hiển thị Nội dung (Ctrl + V chữ + ảnh → tự điền các mục &amp; tự cập nhật sau khi Rewrite)
+                    Khung Dán &amp; Chỉnh sửa Nội dung trực tiếp (thêm/sửa/xóa chữ &amp; ảnh → tự đồng bộ JSON &amp; các trường khi Lưu)
                   </div>
-                  {blocks.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => {
-                        setForm((prev) => ({
-                          ...prev,
-                          blocks_json: '[]',
-                          extracted_text: ''
-                        }));
-                        setHasUnsaved(true);
-                      }}
-                      className="rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700"
+                      onClick={() => addBlock('paragraph')}
+                      className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
                     >
-                      Xóa trắng để dán lại
+                      <Plus className="h-3 w-3" /> Đoạn văn
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => addBlock('heading')}
+                      className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                    >
+                      <Plus className="h-3 w-3" /> Tiêu đề
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addBlock('image')}
+                      className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50"
+                    >
+                      <ImageIcon className="h-3 w-3" /> Thêm ảnh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addBlock('list')}
+                      className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                    >
+                      <Plus className="h-3 w-3" /> Danh sách
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addBlock('quote')}
+                      className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                    >
+                      <Plus className="h-3 w-3" /> Trích dẫn
+                    </button>
+                    {blocks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => commitBlocks([])}
+                        className="rounded border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
+                      >
+                        Xóa trắng
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {/* Dedicated Smart Paste strip (always available without interfering with typing inside blocks) */}
                 <div
                   contentEditable
                   suppressContentEditableWarning
                   onPaste={handleRichPaste}
-                  className="mt-2 max-h-[340px] min-h-[120px] cursor-text overflow-y-auto rounded-lg border border-indigo-200 bg-white p-4 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none"
-                >
-                  {blocks.length === 0 ? (
-                    <span className="text-xs text-slate-400">
-                      Click vào đây và bấm Ctrl + V để dán bài viết (gồm cả tiêu đề, nội dung chữ và hình ảnh)...
-                    </span>
-                  ) : (
-                    <div className="space-y-3" contentEditable={false}>
-                      {blocks.map((b, idx) => {
-                        const type = String(b.type || 'paragraph');
-                        const text = String(b.text ?? b.content ?? '');
-                        if (type === 'heading') {
-                          return (
-                            <h3 key={idx} className="text-base font-bold text-slate-900">
-                              {text}
-                            </h3>
-                          );
-                        }
-                        if (type === 'image') {
-                          const rawSrc = String(b.src || '');
-                          const displaySrc = rawSrc.startsWith('/')
-                            ? `/api/templates/${encodeURIComponent(form.website_id)}/static/${rawSrc.replace(/^\/+/, '')}`
-                            : rawSrc;
-                          return (
-                            <figure key={idx} className="my-2">
-                              <img
-                                src={displaySrc}
-                                alt={String(b.alt || '')}
-                                className="max-h-64 rounded-lg border border-slate-200 object-contain"
-                              />
-                              {b.caption ? (
-                                <figcaption className="mt-1 text-xs italic text-slate-500">{String(b.caption)}</figcaption>
-                              ) : null}
-                            </figure>
-                          );
-                        }
-                        if (type === 'list' && Array.isArray(b.items)) {
-                          return (
-                            <ul key={idx} className="list-disc space-y-1 pl-5 text-sm text-slate-700">
-                              {b.items.map((it, j) => (
-                                <li key={j}>{String(it)}</li>
-                              ))}
-                            </ul>
-                          );
-                        }
-                        if (type === 'quote') {
-                          return (
-                            <blockquote key={idx} className="border-l-4 border-indigo-400 pl-3 text-sm italic text-slate-600">
-                              {text}
-                            </blockquote>
-                          );
-                        }
-                        return (
-                          <p key={idx} className="leading-relaxed text-slate-700">
-                            {text}
-                          </p>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                  onInput={(e) => {
+                    // Keep paste strip clean if user accidentally types here
+                    e.currentTarget.textContent = '';
+                  }}
+                  data-placeholder={
+                    blocks.length === 0
+                      ? 'Click vào đây và bấm Ctrl + V để dán trọn bài viết (gồm cả tiêu đề, nội dung chữ và hình ảnh), hoặc bấm nút "+ Đoạn văn" / "+ Thêm ảnh" ở trên...'
+                      : '📋 Click vào đây & bấm Ctrl + V nếu muốn dán đè trọn bài viết mới từ Clipboard...'
+                  }
+                  className="cursor-text rounded-lg border border-indigo-200 bg-white/90 px-3 py-2 text-xs text-slate-500 empty:before:content-[attr(data-placeholder)] focus:border-indigo-500 focus:outline-none"
+                />
+
+                {/* Inline Editable Blocks */}
+                {blocks.length > 0 && (
+                  <div className="max-h-[420px] space-y-2.5 overflow-y-auto rounded-lg border border-indigo-200 bg-white p-3">
+                    {blocks.map((b, idx) => {
+                      const type = String(b.type || 'paragraph');
+                      const text = String(b.text ?? b.content ?? '');
+                      const rawSrc = String(b.src || '');
+                      const displaySrc = rawSrc.startsWith('/')
+                        ? `/api/templates/${encodeURIComponent(form.website_id)}/static/${rawSrc.replace(/^\/+/, '')}`
+                        : rawSrc;
+                      const isFeatured = type === 'image' && Boolean(rawSrc) && form.original_image_url.trim() === rawSrc.trim();
+
+                      return (
+                        <div
+                          key={idx}
+                          className="group rounded-lg border border-slate-200 bg-slate-50/50 p-2.5 transition hover:border-indigo-300 hover:bg-white"
+                        >
+                          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">
+                                #{idx + 1}
+                              </span>
+                              <select
+                                value={type}
+                                onChange={(e) => {
+                                  const nextType = e.target.value;
+                                  if (nextType === 'heading') updateBlockAt(idx, { type: 'heading', level: Number(b.level) || 2, text });
+                                  else if (nextType === 'quote') updateBlockAt(idx, { type: 'quote', text });
+                                  else if (nextType === 'list')
+                                    updateBlockAt(idx, {
+                                      type: 'list',
+                                      style: 'unordered',
+                                      items: Array.isArray(b.items) ? b.items : text ? text.split(/\r?\n/) : ['']
+                                    });
+                                  else if (nextType === 'image')
+                                    updateBlockAt(idx, { type: 'image', src: rawSrc, alt: String(b.alt || ''), caption: String(b.caption || '') });
+                                  else updateBlockAt(idx, { type: 'paragraph', text });
+                                }}
+                                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
+                              >
+                                <option value="paragraph">Đoạn văn</option>
+                                <option value="heading">Tiêu đề</option>
+                                <option value="image">Hình ảnh</option>
+                                <option value="list">Danh sách</option>
+                                <option value="quote">Trích dẫn</option>
+                              </select>
+                              {type === 'heading' && (
+                                <select
+                                  value={Number(b.level) || 2}
+                                  onChange={(e) => updateBlockAt(idx, { level: Number(e.target.value) || 2 })}
+                                  className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
+                                >
+                                  <option value={2}>H2</option>
+                                  <option value={3}>H3</option>
+                                  <option value={4}>H4</option>
+                                </select>
+                              )}
+                              {isFeatured && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                  <Star className="h-2.5 w-2.5 fill-amber-500 text-amber-500" /> Ảnh đại diện
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              {type === 'image' && rawSrc && !isFeatured && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateForm({
+                                      original_image_url: rawSrc,
+                                      image_alt: String(b.alt || form.image_alt || form.title),
+                                      image_caption: String(b.caption || form.image_caption)
+                                    })
+                                  }
+                                  className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-100"
+                                  title="Chọn ảnh này làm ảnh đại diện (Thumbnail)"
+                                >
+                                  Đặt làm đại diện
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => addBlock('paragraph', idx)}
+                                title="Chèn đoạn văn ngay bên dưới"
+                                className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:bg-indigo-50 hover:text-indigo-700"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveBlock(idx, -1)}
+                                title="Di chuyển lên"
+                                className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                              >
+                                <ArrowUp className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === blocks.length - 1}
+                                onClick={() => moveBlock(idx, 1)}
+                                title="Di chuyển xuống"
+                                className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                              >
+                                <ArrowDown className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeBlock(idx)}
+                                title="Xóa block này"
+                                className="rounded border border-rose-200 bg-white p-1 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {type === 'heading' ? (
+                            <input
+                              value={text}
+                              onChange={(e) => updateBlockAt(idx, { text: e.target.value })}
+                              placeholder="Nhập tiêu đề mục (H2/H3)..."
+                              className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            />
+                          ) : type === 'image' ? (
+                            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                              <div className="sm:col-span-4 flex items-center justify-center rounded-lg border border-slate-200 bg-slate-100 p-1.5 min-h-[88px]">
+                                {displaySrc ? (
+                                  <img
+                                    src={displaySrc}
+                                    alt={String(b.alt || '')}
+                                    className="max-h-36 w-full rounded object-contain"
+                                  />
+                                ) : (
+                                  <span className="text-[11px] text-slate-400">Chưa có URL ảnh</span>
+                                )}
+                              </div>
+                              <div className="sm:col-span-8 space-y-1.5">
+                                <input
+                                  value={rawSrc}
+                                  onChange={(e) => updateBlockAt(idx, { src: e.target.value })}
+                                  placeholder="URL ảnh (https://... hoặc /wp-content/... hoặc /media/...)"
+                                  className="w-full rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-mono focus:border-indigo-500 focus:outline-none"
+                                />
+                                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                  <input
+                                    value={String(b.alt || '')}
+                                    onChange={(e) => updateBlockAt(idx, { alt: e.target.value })}
+                                    placeholder="Alt ảnh (SEO)"
+                                    className="w-full rounded border border-slate-200 bg-white px-2.5 py-1 text-xs focus:border-indigo-500 focus:outline-none"
+                                  />
+                                  <input
+                                    value={String(b.caption || '')}
+                                    onChange={(e) => updateBlockAt(idx, { caption: e.target.value })}
+                                    placeholder="Chú thích ảnh (Caption)"
+                                    className="w-full rounded border border-slate-200 bg-white px-2.5 py-1 text-xs focus:border-indigo-500 focus:outline-none"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          ) : type === 'list' ? (
+                            <textarea
+                              rows={Math.max(2, Math.min(8, (Array.isArray(b.items) ? b.items.length : 1) + 1))}
+                              value={(Array.isArray(b.items) ? b.items : []).map((it) => String(it ?? '')).join('\n')}
+                              onChange={(e) => updateBlockAt(idx, { items: e.target.value.split('\n') })}
+                              placeholder="Mỗi dòng là 1 mục gạch đầu dòng..."
+                              className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5 text-sm leading-relaxed text-slate-800 focus:border-indigo-500 focus:outline-none"
+                            />
+                          ) : type === 'quote' ? (
+                            <textarea
+                              rows={2}
+                              value={text}
+                              onChange={(e) => updateBlockAt(idx, { text: e.target.value })}
+                              placeholder="Nhập nội dung trích dẫn..."
+                              className="w-full rounded border-l-4 border-indigo-400 border-y border-r border-slate-200 bg-white px-2.5 py-1.5 text-sm italic text-slate-700 focus:border-indigo-500 focus:outline-none"
+                            />
+                          ) : (
+                            <textarea
+                              rows={Math.max(2, Math.min(8, Math.ceil((text.length || 60) / 95)))}
+                              value={text}
+                              onChange={(e) => updateBlockAt(idx, { text: e.target.value })}
+                              placeholder="Nhập nội dung đoạn văn..."
+                              className="w-full rounded border border-slate-200 bg-white px-2.5 py-1.5 text-sm leading-relaxed text-slate-800 focus:border-indigo-500 focus:outline-none"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div>
