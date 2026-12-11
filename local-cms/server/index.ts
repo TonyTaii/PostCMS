@@ -395,8 +395,8 @@ app.get('/api/templates/:websiteId/static/*', (c) => {
   return new Response(buf, { headers: { 'Content-Type': mimeMap[ext] || 'application/octet-stream' } });
 });
 
-app.post('/api/templates/:websiteId/build-local', (c) => {
-  const res = buildLocalStaticSite(c.req.param('websiteId'));
+app.post('/api/templates/:websiteId/build-local', async (c) => {
+  const res = await buildLocalStaticSite(c.req.param('websiteId'));
   return c.json({ ok: true, build: res });
 });
 

@@ -153,10 +153,15 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ staticFolderPath, samplePostRelPath, useAi }) }
     ),
   buildLocalStatic: (websiteId: string) =>
-    req<{ build: { outDir: string; articleCount: number; writtenFiles: string[] } }>(
-      `/api/templates/${encodeURIComponent(websiteId)}/build-local`,
-      { method: 'POST' }
-    ),
+    req<{
+      build: {
+        outDir: string;
+        articleCount: number;
+        writtenFiles: string[];
+        downloadedImagesCount?: number;
+        imageWarnings?: string[];
+      };
+    }>(`/api/templates/${encodeURIComponent(websiteId)}/build-local`, { method: 'POST' }),
   publishTemplateToBunny: (websiteId: string) =>
     req<{ result: { websiteId: string; articleCount: number; uploadedCount: number; cdnPurged: boolean } }>(
       `/api/templates/${encodeURIComponent(websiteId)}/publish-bunny`,

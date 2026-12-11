@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, getWebsite, listArticles } from '../db.js';
+import { db, getWebsite, listArticles, updateArticleFields } from '../db.js';
 import { slugify, type ArticleRecord, type WebsiteRecord } from '../types.js';
 import { callAiJson } from './ai.js';
 import { buildUniversalJson } from './universal.js';
@@ -936,14 +936,187 @@ export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'
   return rewritePreviewAssetUrls(injectBaseTag(html, baseTag), staticPrefix);
 }
 
+function mimeToExt(contentType: string, fallbackUrl: string): string {
+  const ct = (contentType || '').toLowerCase();
+  if (ct.includes('image/webp')) return '.webp';
+  if (ct.includes('image/png')) return '.png';
+  if (ct.includes('image/gif')) return '.gif';
+  if (ct.includes('image/avif')) return '.avif';
+  if (ct.includes('image/svg')) return '.svg';
+  if (ct.includes('image/jpeg') || ct.includes('image/jpg')) return '.jpg';
+  const cleanPath = fallbackUrl.split('?')[0].split('#')[0];
+  const ext = path.extname(cleanPath).toLowerCase();
+  if (['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.svg'].includes(ext)) {
+    return ext === '.jpeg' ? '.jpg' : ext;
+  }
+  return '.jpg';
+}
+
+function isLikelyNoiseThumb(url: string): boolean {
+  return /thumb_x\d+x\d+|\/print\.png|\/logo|avatar|icon|spacer|1x1/i.test(url);
+}
+
+async function downloadImageToLocal(
+  rawUrl: string,
+  destDir: string,
+  baseName: string,
+  refererUrl: string
+): Promise<{ filename: string; bytes: number }> {
+  fs.mkdirSync(destDir, { recursive: true });
+
+  // Support base64 data URIs (e.g. from Smart Rich Paste)
+  const dataUriMatch = rawUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+  if (dataUriMatch) {
+    const ext = mimeToExt(dataUriMatch[1], '');
+    const buf = Buffer.from(dataUriMatch[2], 'base64');
+    const filename = `${baseName}${ext}`;
+    fs.writeFileSync(path.join(destDir, filename), buf);
+    return { filename, bytes: buf.length };
+  }
+
+  let referer = '';
+  try {
+    referer = new URL(refererUrl || rawUrl).origin + '/';
+  } catch {
+    referer = '';
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const resp = await fetch(rawUrl, {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        ...(referer ? { Referer: referer } : {})
+      }
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const contentType = resp.headers.get('content-type') || '';
+    const arrBuf = await resp.arrayBuffer();
+    const buf = Buffer.from(arrBuf);
+    if (buf.length < 100) {
+      throw new Error(`File ảnh quá nhỏ (${buf.length} bytes)`);
+    }
+    const ext = mimeToExt(contentType, rawUrl);
+    const filename = `${baseName}${ext}`;
+    fs.writeFileSync(path.join(destDir, filename), buf);
+    return { filename, bytes: buf.length };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Downloads external / data-URI images of an article into `<outDir>/<mediaBase>/<article_id>/`
+ * and synchronizes `featured_image_path` + `blocks_json` in SQLite to root-relative `/<mediaBase>/<article_id>/<file>`
+ * so Local Static Live Server, JSON CMS, and Bunny CDN share the exact same path convention!
+ */
+async function localizeArticleImagesToStaticFolder(
+  article: ArticleRecord,
+  site: WebsiteRecord,
+  outDir: string
+): Promise<{ article: ArticleRecord; downloaded: number; warnings: string[] }> {
+  const mediaBase = (site.image_destination || 'media').replace(/^\/+|\/+$/g, '') || 'media';
+  const articleMediaDir = path.join(outDir, mediaBase, article.article_id);
+  const urlToLocalPath = new Map<string, string>();
+  const warnings: string[] = [];
+  let downloaded = 0;
+
+  const blocks = safeParse<Array<Record<string, unknown>>>(article.blocks_json, []);
+  const slugBase = slugify(article.slug || article.title || article.article_id).slice(0, 50) || article.article_id.toLowerCase();
+
+  const ensureLocalized = async (rawSrc: string, nameHint: string): Promise<string> => {
+    const src = (rawSrc || '').trim();
+    if (!src) return '';
+    // Already localized root-relative path — verify it exists on disk
+    if (src.startsWith(`/${mediaBase}/`) || src.startsWith('/wp-content/')) {
+      const diskPath = path.join(outDir, src.replace(/^\/+/, ''));
+      if (fs.existsSync(diskPath)) return src;
+    }
+    if (!/^https?:\/\//i.test(src) && !/^data:image\//i.test(src)) {
+      return src;
+    }
+    const cached = urlToLocalPath.get(src);
+    if (cached) return cached;
+
+    try {
+      const cleanName = slugify(nameHint).slice(0, 60) || `${slugBase}-${urlToLocalPath.size + 1}`;
+      const res = await downloadImageToLocal(src, articleMediaDir, cleanName, article.source_url || src);
+      const localWebPath = `/${mediaBase}/${article.article_id}/${res.filename}`;
+      urlToLocalPath.set(src, localWebPath);
+      downloaded++;
+      return localWebPath;
+    } catch (err) {
+      warnings.push(`[${article.article_id}] Không tải được ảnh ${src}: ${err instanceof Error ? err.message : String(err)}`);
+      return src;
+    }
+  };
+
+  // 1. Localize inline block images first
+  let blocksChanged = false;
+  let imgIdx = 0;
+  const updatedBlocks: Array<Record<string, unknown>> = [];
+  for (const b of blocks) {
+    if (String(b.type || '') === 'image' && typeof b.src === 'string' && b.src.trim()) {
+      imgIdx++;
+      const altHint = typeof b.alt === 'string' && b.alt.trim() ? b.alt : `${slugBase}-${imgIdx}`;
+      const localSrc = await ensureLocalized(b.src, `${altHint}-${imgIdx}`);
+      if (localSrc !== b.src) blocksChanged = true;
+      updatedBlocks.push({ ...b, src: localSrc });
+    } else {
+      updatedBlocks.push(b);
+    }
+  }
+
+  // 2. Localize featured image (prefer first real block image if original_image_url is a tiny sidebar thumb)
+  let featuredCandidate = (article.featured_image_path || '').trim();
+  if (!featuredCandidate) {
+    const orig = (article.original_image_url || '').trim();
+    const firstBlockImg = updatedBlocks.find((b) => String(b.type || '') === 'image' && typeof b.src === 'string' && b.src);
+    if (firstBlockImg && (!orig || isLikelyNoiseThumb(orig))) {
+      featuredCandidate = String(firstBlockImg.src);
+    } else {
+      featuredCandidate = orig;
+    }
+  }
+
+  const featNameHint = (article.image_filename || '').replace(/\.[a-z0-9]+$/i, '') || `${slugBase}-featured`;
+  const localFeatured = featuredCandidate ? await ensureLocalized(featuredCandidate, featNameHint) : '';
+
+  // 3. Persist synchronized local paths back to SQLite so CMS JSON & Bunny stay 100% consistent
+  const updates: Partial<ArticleRecord> = {};
+  if (blocksChanged) {
+    updates.blocks_json = JSON.stringify(updatedBlocks);
+  }
+  if (localFeatured && localFeatured !== article.featured_image_path) {
+    updates.featured_image_path = localFeatured;
+  }
+  if (Object.keys(updates).length > 0) {
+    updateArticleFields(site.website_id, article.article_id, updates);
+  }
+
+  return {
+    article: { ...article, ...updates },
+    downloaded,
+    warnings
+  };
+}
+
 /**
  * Builds full Static Site locally into `static_folder_path` from SQLite JSON articles:
+ * - Downloads & localizes external images to `<outDir>/<mediaBase>/<article_id>/` and syncs CMS JSON
  * - Writes `posts-index.json`
  * - Renders every approved/published article at exact `route_pattern` (preserving WP slugs!) + Related Posts
  * - Updates homepage `index.html` Grid Loop Cards (preserving all other homepage sections)
  * - Writes `sitemap.xml` & `robots.txt`
  */
-export function buildLocalStaticSite(websiteId: string) {
+export async function buildLocalStaticSite(websiteId: string) {
   const site = getWebsite(websiteId);
   if (!site) throw new Error(`Không tìm thấy website "${websiteId}"`);
   const tpl = getWebsiteTemplate(websiteId);
@@ -960,14 +1133,25 @@ export function buildLocalStaticSite(websiteId: string) {
   const cardTpl = isCustom && tpl.card_template_html ? tpl.card_template_html : DEFAULT_CARD_TEMPLATE;
   const homeTpl = isCustom && tpl.home_template_html ? tpl.home_template_html : DEFAULT_HOME_TEMPLATE;
 
-  const articles = listArticles(websiteId)
+  const rawArticles = listArticles(websiteId)
     .filter((a) => a.editorial_status === 'approved' || a.editorial_status === 'published')
     .sort((a, b) => (b.publication_date || b.date_added).localeCompare(a.publication_date || a.date_added));
 
-  if (articles.length === 0) {
+  if (rawArticles.length === 0) {
     throw new Error(
       `Chưa có bài viết nào ở trạng thái "Approved" hoặc "Published" cho website "${websiteId}". Hãy tích chọn bài viết và bấm "Duyệt (Approved)" trước khi đưa vào Local Static!`
     );
+  }
+
+  // 0. Download & localize all article images into <outDir>/media/<article_id>/ and sync SQLite JSON
+  const articles: ArticleRecord[] = [];
+  let downloadedImagesCount = 0;
+  const imageWarnings: string[] = [];
+  for (const art of rawArticles) {
+    const loc = await localizeArticleImagesToStaticFolder(art, site, outDir);
+    articles.push(loc.article);
+    downloadedImagesCount += loc.downloaded;
+    imageWarnings.push(...loc.warnings);
   }
 
   const indexItems = articles.map((a) => articleToIndexItem(a, site));
@@ -1046,7 +1230,7 @@ export function buildLocalStaticSite(websiteId: string) {
     relPath: it.relPath
   }));
 
-  return { outDir, articleCount: articles.length, writtenFiles, articleUrls };
+  return { outDir, articleCount: articles.length, writtenFiles, articleUrls, downloadedImagesCount, imageWarnings };
 }
 
 /**

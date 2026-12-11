@@ -274,14 +274,23 @@ export function App() {
 
   async function handleBuildLocalAndPreview() {
     if (!activeSiteId || !activeSite?.static_folder_path) return;
-    setBusyState({ text: `Đang xuất bài đã duyệt (Approved) vào Local Static (${activeSite.static_folder_path})...`, progress: 45 });
+    setBusyState({
+      text: `Đang tải ảnh về /media/ & xuất bài Approved vào Local Static (${activeSite.static_folder_path})...`,
+      progress: 45
+    });
     try {
       const res = await api.buildLocalStatic(activeSiteId);
+      await loadArticles(activeSiteId);
       setBusyState({ text: 'Đang khởi chạy Live Server cục bộ để xem thử...', progress: 85 });
       const prev = await api.startStaticPreview(res.build.outDir);
+      const imgCount = res.build.downloadedImagesCount ?? 0;
+      const warnSuffix =
+        res.build.imageWarnings && res.build.imageWarnings.length > 0
+          ? ` (${res.build.imageWarnings.length} ảnh lỗi tải)`
+          : '';
       notify(
         'success',
-        `Đã build ${res.build.articleCount} bài (Approved/Published) + Grid trang chủ vào Local Static & mở Live Server tại ${prev.preview.url}`
+        `Đã build ${res.build.articleCount} bài + tải ${imgCount} ảnh vào /media/${warnSuffix} & mở Live Server tại ${prev.preview.url}`
       );
       window.open(prev.preview.url, '_blank', 'noopener,noreferrer');
     } catch (err) {
