@@ -519,10 +519,14 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                           );
                         }
                         if (type === 'image') {
+                          const rawSrc = String(b.src || '');
+                          const displaySrc = rawSrc.startsWith('/')
+                            ? `/api/templates/${encodeURIComponent(form.website_id)}/static/${rawSrc.replace(/^\/+/, '')}`
+                            : rawSrc;
                           return (
                             <figure key={idx} className="my-2">
                               <img
-                                src={String(b.src || '')}
+                                src={displaySrc}
                                 alt={String(b.alt || '')}
                                 className="max-h-64 rounded-lg border border-slate-200 object-contain"
                               />
@@ -737,25 +741,38 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
               <div className="text-xs font-bold uppercase tracking-wider text-blue-700">{form.category || 'Tin tức'}</div>
               <h1 className="text-2xl font-bold leading-snug text-slate-900">{form.title || '(Chưa có tiêu đề)'}</h1>
               <p className="text-base italic text-slate-600">{form.excerpt}</p>
-              {form.original_image_url && (
+              {(form.featured_image_path || form.original_image_url) && (
                 <figure>
-                  <img src={form.original_image_url} alt={form.image_alt} className="w-full rounded-lg object-cover" />
+                  <img
+                    src={
+                      (form.featured_image_path || form.original_image_url).startsWith('/')
+                        ? `/api/templates/${encodeURIComponent(form.website_id)}/static/${(form.featured_image_path || form.original_image_url).replace(/^\/+/, '')}`
+                        : form.featured_image_path || form.original_image_url
+                    }
+                    alt={form.image_alt}
+                    className="w-full rounded-lg object-cover"
+                  />
                   {form.image_caption && <figcaption className="mt-1 text-center text-xs text-slate-500">{form.image_caption}</figcaption>}
                 </figure>
               )}
               <div className="space-y-3 text-[15px] leading-relaxed text-slate-800">
                 {blocks.map((b, i) => {
+                  const bodyTxt = String(b.text ?? b.content ?? '');
                   if (b.type === 'heading') {
                     return (
                       <h2 key={i} className="pt-2 text-lg font-bold text-slate-900">
-                        {String(b.text || '')}
+                        {bodyTxt}
                       </h2>
                     );
                   }
                   if (b.type === 'image') {
+                    const rawImg = String(b.src || '');
+                    const imgSrc = rawImg.startsWith('/')
+                      ? `/api/templates/${encodeURIComponent(form.website_id)}/static/${rawImg.replace(/^\/+/, '')}`
+                      : rawImg;
                     return (
                       <figure key={i} className="my-3">
-                        <img src={String(b.src || '')} alt={String(b.alt || '')} className="w-full rounded-lg" />
+                        <img src={imgSrc} alt={String(b.alt || '')} className="w-full rounded-lg" />
                         {Boolean(b.caption) && <figcaption className="mt-1 text-center text-xs text-slate-500">{String(b.caption)}</figcaption>}
                       </figure>
                     );
@@ -772,11 +789,11 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                   if (b.type === 'quote') {
                     return (
                       <blockquote key={i} className="border-l-4 border-blue-500 bg-slate-50 py-2 pl-4 italic text-slate-700">
-                        {String(b.text || '')}
+                        {bodyTxt}
                       </blockquote>
                     );
                   }
-                  return <p key={i}>{String(b.text || '')}</p>;
+                  return <p key={i}>{bodyTxt}</p>;
                 })}
               </div>
             </article>

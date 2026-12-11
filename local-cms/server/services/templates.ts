@@ -1058,9 +1058,22 @@ async function localizeArticleImagesToStaticFolder(
     const src = (rawSrc || '').trim();
     if (!src) return '';
     // Already localized root-relative path — verify it exists on disk
-    if (src.startsWith(`/${mediaBase}/`) || src.startsWith('/wp-content/')) {
+    if (src.startsWith(`/${mediaBase}/`) || src.startsWith('/wp-content/') || src.startsWith('/assets/')) {
       const diskPath = path.join(outDir, src.replace(/^\/+/, ''));
       if (fs.existsSync(diskPath)) return src;
+    }
+    // If URL is https://<any-domain>/wp-content/... (e.g. migrated from WP) and that exact file ALREADY exists on disk in outDir,
+    // rewrite straight to root-relative `/wp-content/...` (zero network fetch, zero hotlink dead links!)
+    if (/^https?:\/\//i.test(src)) {
+      try {
+        const parsed = new URL(src);
+        const relDisk = decodeURIComponent(parsed.pathname).replace(/^\/+/, '');
+        if (relDisk && fs.existsSync(path.join(outDir, relDisk))) {
+          return `/${relDisk}`;
+        }
+      } catch {
+        // continue to download
+      }
     }
     if (!/^https?:\/\//i.test(src) && !/^data:image\//i.test(src)) {
       return src;
@@ -1461,6 +1474,12 @@ function renderCard(cardTpl: string, item: IndexItem): string {
 }
 
 const POST_POLISH_SNIPPET = `<style id="pcms-brand-typography">
+.pcms-post-shell, .pcms-post-lux, .pcms-post-classic, .pcms-post-compact {
+  box-sizing: border-box;
+  width: 100%;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
 .pcms-post-shell, .pcms-post-lux, .pcms-post-classic, .pcms-post-compact,
 .pcms-article-body, .pcms-article-body p, .pcms-article-body li, .pcms-article-body blockquote,
 .pcms-card-mag, .pcms-card-lux, .pcms-card-list, .pcms-card-compact {
@@ -1473,6 +1492,106 @@ const POST_POLISH_SNIPPET = `<style id="pcms-brand-typography">
 .pcms-article-body h2, .pcms-article-body h3, .pcms-article-body h4,
 .pcms-card-mag h3, .pcms-card-lux h3, .pcms-card-list h3, .pcms-card-compact h3 {
   font-family: var(--pcms-heading-font, var(--e-global-typography-primary-font-family, var(--bde-heading-font-family, var(--wp--preset--font-family--heading, var(--pcms-body-font, inherit))))) !important;
+}
+.pcms-article-body {
+  font-size: clamp(15px, 0.4vw + 14px, 17px);
+  line-height: 1.8;
+  color: inherit;
+}
+.pcms-article-body p {
+  margin: 0 0 1.15em;
+}
+.pcms-article-body h2 {
+  font-size: clamp(20px, 1.8vw + 14px, 26px);
+  line-height: 1.32;
+  font-weight: 700;
+  margin: 1.65em 0 0.65em;
+}
+.pcms-article-body h3 {
+  font-size: clamp(17.5px, 1.2vw + 13px, 21px);
+  line-height: 1.38;
+  font-weight: 700;
+  margin: 1.4em 0 0.55em;
+}
+.pcms-article-body figure {
+  margin: 1.6em 0;
+  text-align: center;
+}
+.pcms-article-body img,
+.pcms-post-shell figure img,
+.pcms-post-lux figure img,
+.pcms-post-classic figure img,
+.pcms-post-compact figure img {
+  max-width: 100% !important;
+  height: auto !important;
+  border-radius: 10px;
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
+}
+.pcms-article-body figcaption {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.72;
+  font-style: italic;
+}
+.pcms-article-body ul, .pcms-article-body ol {
+  margin: 0 0 1.2em;
+  padding-left: 1.45em;
+}
+.pcms-article-body li {
+  margin-bottom: 0.45em;
+}
+.pcms-article-body blockquote {
+  margin: 1.4em 0;
+  padding: 12px 18px;
+  border-left: 4px solid var(--e-global-color-primary, var(--wp--preset--color--primary, #2563eb));
+  background: rgba(15, 23, 42, 0.04);
+  border-radius: 0 8px 8px 0;
+  font-style: italic;
+}
+.pcms-article-body table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 1.4em 0;
+}
+.pcms-article-body th, .pcms-article-body td {
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  padding: 8px 12px;
+  text-align: left;
+}
+@media (max-width: 1024px) {
+  .pcms-post-shell, .pcms-post-lux, .pcms-post-classic, .pcms-post-compact {
+    padding-left: 18px !important;
+    padding-right: 18px !important;
+  }
+}
+@media (max-width: 640px) {
+  .pcms-post-shell, .pcms-post-lux, .pcms-post-classic, .pcms-post-compact {
+    margin-top: 16px !important;
+    margin-bottom: 28px !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+  }
+  .pcms-post-shell h1, .pcms-post-lux h1, .pcms-post-classic h1, .pcms-post-compact h1 {
+    font-size: 24px !important;
+    line-height: 1.28 !important;
+  }
+  .pcms-article-body {
+    font-size: 15.5px;
+    line-height: 1.75;
+  }
+  .pcms-article-body figure {
+    margin: 1.2em 0;
+  }
+  .pcms-card-list > a {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
 }
 </style>
 <script id="pcms-brand-typography-js">

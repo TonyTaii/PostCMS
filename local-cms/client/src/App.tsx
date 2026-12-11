@@ -818,9 +818,13 @@ export function App() {
                           </td>
                           <td className="max-w-lg px-3 py-3">
                             <div className="flex items-center gap-3">
-                              {a.original_image_url ? (
+                              {(a.featured_image_path || a.original_image_url) ? (
                                 <img
-                                  src={a.original_image_url}
+                                  src={
+                                    (a.featured_image_path || a.original_image_url).startsWith('/')
+                                      ? `/api/templates/${encodeURIComponent(a.website_id)}/static/${(a.featured_image_path || a.original_image_url).replace(/^\/+/, '')}`
+                                      : a.featured_image_path || a.original_image_url
+                                  }
                                   alt=""
                                   className="h-11 w-16 shrink-0 rounded-lg border border-slate-200 object-cover"
                                 />

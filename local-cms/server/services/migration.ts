@@ -370,6 +370,26 @@ export async function scanMigration(req: ScanMigrationRequest): Promise<{ items:
   return { items, warnings };
 }
 
+function toRootRelativeIfSiteAsset(url: string, siteDomain: string): string {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/')) return trimmed;
+  try {
+    const u = new URL(trimmed);
+    const isAssetPath = /^\/(?:wp-content|wp-includes|media|assets|images)\//i.test(u.pathname);
+    if (!isAssetPath) return trimmed;
+    if (!siteDomain) return u.pathname;
+    const siteHost = new URL(siteDomain.startsWith('http') ? siteDomain : `https://${siteDomain}`).hostname.replace(/^www\./i, '').toLowerCase();
+    const imgHost = u.hostname.replace(/^www\./i, '').toLowerCase();
+    if (imgHost === siteHost || imgHost === 'local-static.invalid') {
+      return u.pathname;
+    }
+  } catch {
+    // keep as-is
+  }
+  return trimmed;
+}
+
 export async function executeMigration(req: ExecuteMigrationRequest) {
   const site = getWebsite(req.websiteId);
   if (!site) throw new Error(`Không tìm thấy website "${req.websiteId}".`);
@@ -393,9 +413,21 @@ export async function executeMigration(req: ExecuteMigrationRequest) {
       const now = new Date().toISOString();
       const targetUrl = `${site.domain.replace(/\/+$/, '')}${item.newPath || `/${slug}/`}`;
 
-      // Handle image mode: keep_bunny leaves existing Bunny/relative paths untouched; migrate_media sets original_image_url for Worker download
-      const featuredSrc = req.imageMode === 'keep_bunny' ? item.featuredImageUrl : '';
-      const originalImgUrl = item.featuredImageUrl;
+      // Handle image mode: keep_bunny converts same-site /wp-content/ or /media/ URLs to clean root-relative paths
+      // so they load identically on Local Static Live Server (127.0.0.1) AND Bunny CDN without hotlink failures!
+      const normalizedBlocks = (item.blocks || []).map((b) => {
+        if (req.imageMode === 'keep_bunny' && String(b.type || '') === 'image' && typeof b.src === 'string') {
+          return { ...b, src: toRootRelativeIfSiteAsset(b.src, site.domain) };
+        }
+        return b;
+      });
+      const normalizedFeatured =
+        req.imageMode === 'keep_bunny'
+          ? toRootRelativeIfSiteAsset(item.featuredImageUrl, site.domain)
+          : item.featuredImageUrl;
+
+      const featuredSrc = req.imageMode === 'keep_bunny' ? normalizedFeatured : '';
+      const originalImgUrl = normalizedFeatured;
 
       const fields = {
         source_url: item.sourceUrl || targetUrl,
@@ -407,7 +439,7 @@ export async function executeMigration(req: ExecuteMigrationRequest) {
         title: item.title,
         slug,
         excerpt: item.excerpt,
-        blocks_json: JSON.stringify(item.blocks || []),
+        blocks_json: JSON.stringify(normalizedBlocks),
         category: item.category || 'Tin tức',
         tags: item.tags || '',
         author: item.author || 'Ban Biên Tập',
