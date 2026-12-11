@@ -266,6 +266,22 @@ export function setSetting(key: string, value: string): void {
 }
 
 export function getPublicSettings(): PublicSettings {
+  let authors: Array<{ id: string; name: string; role?: string; isDefault?: boolean }> = [
+    { id: 'author-default', name: 'Ban Biên Tập', role: 'Biên tập viên', isDefault: true }
+  ];
+  const rawAuthors = getSetting('AUTHORS_JSON');
+  if (rawAuthors) {
+    try {
+      const parsed = JSON.parse(rawAuthors);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        authors = parsed;
+      }
+    } catch {
+      // keep default
+    }
+  }
+  const defaultAuthor = (authors.find((a) => a.isDefault) || authors[0])?.name || 'Ban Biên Tập';
+
   return {
     aiProvider: getSetting('AI_PROVIDER') || 'gemini',
     aiModel: getSetting('AI_MODEL') || 'gemini-2.5-flash',
@@ -283,7 +299,9 @@ export function getPublicSettings(): PublicSettings {
     hasBunnyAccountKey: Boolean(getSetting('BUNNY_ACCOUNT_KEY')),
     hasCloudflareToken: Boolean(getSetting('CLOUDFLARE_TOKEN')),
     hasPublisherHmacSecret: Boolean(getSetting('PUBLISHER_HMAC_SECRET')),
-    availableTones: REWRITE_TONES
+    availableTones: REWRITE_TONES,
+    authors,
+    defaultAuthor
   };
 }
 

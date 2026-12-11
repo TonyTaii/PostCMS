@@ -34,7 +34,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getSettings: () => req<{ settings: PublicSettings }>('/api/settings'),
-  saveSettings: (payload: Record<string, string | number>) =>
+  saveSettings: (payload: Record<string, unknown>) =>
     req<{ settings: PublicSettings }>('/api/settings', { method: 'POST', body: JSON.stringify(payload) }),
   loadModels: (provider: string) => req<{ models: string[] }>(`/api/ai/models?provider=${encodeURIComponent(provider)}`),
   checkWorkerHealth: () => req<{ health: Record<string, unknown> }>('/api/worker/health'),

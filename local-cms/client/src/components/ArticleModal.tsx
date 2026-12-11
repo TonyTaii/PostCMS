@@ -19,8 +19,15 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
   const [msg, setMsg] = useState('');
   const [universalJson, setUniversalJson] = useState<string>('');
   const [hasUnsaved, setHasUnsaved] = useState(!article.article_id);
+  const [authorsList, setAuthorsList] = useState<Array<{ id: string; name: string; role?: string }>>([]);
 
   const isUnsavedNew = !form.article_id;
+
+  useEffect(() => {
+    void api.getSettings().then((res) => {
+      if (Array.isArray(res.settings.authors)) setAuthorsList(res.settings.authors);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     setForm(article);
@@ -40,6 +47,7 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
       category: target.category,
       tags: target.tags,
       author: target.author,
+      publication_date: target.publication_date,
       editorial_status: target.editorial_status,
       rewrite_mode: target.rewrite_mode,
       rewrite_tone: target.rewrite_tone,
@@ -415,7 +423,42 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                   <label className="text-xs font-semibold text-slate-600">Tags (phẩy ngăn cách)</label>
                   <input
                     value={form.tags}
-                    onChange={(e) => setForm({ ...form, tags: e.target.value })}
+                    onChange={(e) => updateForm({ tags: e.target.value })}
+                    className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Tác giả / Admin hiển thị</label>
+                  <div className="mt-1 flex gap-1.5">
+                    <input
+                      list="pcms-authors-datalist"
+                      value={form.author}
+                      onChange={(e) => updateForm({ author: e.target.value })}
+                      placeholder="Chọn từ danh sách hoặc gõ tên tác giả..."
+                      className="flex-1 rounded border px-2.5 py-1.5 text-sm"
+                    />
+                    <datalist id="pcms-authors-datalist">
+                      {authorsList.map((au) => (
+                        <option key={au.id} value={au.name}>
+                          {au.role ? `${au.name} (${au.role})` : au.name}
+                        </option>
+                      ))}
+                    </datalist>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">
+                    Ngày phát hành (<code>publication.publishedAt</code>)
+                  </label>
+                  <input
+                    type="date"
+                    value={(form.publication_date || form.date_added || new Date().toISOString()).slice(0, 10)}
+                    onChange={(e) => {
+                      const d = e.target.value;
+                      updateForm({ publication_date: d ? `${d}T09:00:00.000Z` : '' });
+                    }}
                     className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
                   />
                 </div>

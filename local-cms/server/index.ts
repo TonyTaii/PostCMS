@@ -80,7 +80,7 @@ app.onError((err, c) => {
 app.get('/api/settings', (c) => c.json({ ok: true, settings: getPublicSettings() }));
 
 app.post('/api/settings', async (c) => {
-  const body = (await c.req.json()) as Record<string, string | number | undefined>;
+  const body = (await c.req.json()) as Record<string, unknown>;
   const map: Record<string, string> = {
     aiProvider: 'AI_PROVIDER',
     aiModel: 'AI_MODEL',
@@ -95,6 +95,9 @@ app.post('/api/settings', async (c) => {
   };
   for (const [k, dbKey] of Object.entries(map)) {
     if (body[k] !== undefined) setSetting(dbKey, String(body[k]).trim());
+  }
+  if (Array.isArray(body.authors)) {
+    setSetting('AUTHORS_JSON', JSON.stringify(body.authors));
   }
   const secretMap: Record<string, string> = {
     aiApiKey: 'AI_API_KEY',
@@ -199,8 +202,8 @@ app.post('/api/websites/:websiteId/articles/import', async (c) => {
     db.prepare(`
       INSERT INTO articles (
         article_id, website_id, source_url, source_name, source_type, date_added,
-        processing_status, rewrite_mode, rewrite_tone, editorial_status
-      ) VALUES (?, ?, ?, ?, 'article', ?, 'new', ?, ?, 'draft')
+        processing_status, rewrite_mode, rewrite_tone, author, editorial_status
+      ) VALUES (?, ?, ?, ?, 'article', ?, 'new', ?, ?, ?, 'draft')
     `).run(
       articleId,
       websiteId,
@@ -208,7 +211,8 @@ app.post('/api/websites/:websiteId/articles/import', async (c) => {
       sourceName,
       new Date().toISOString(),
       settings.defaultRewriteMode,
-      settings.editorialStyle
+      settings.editorialStyle,
+      settings.defaultAuthor
     );
     created.push(articleId);
   }
@@ -230,15 +234,17 @@ app.post('/api/websites/:websiteId/articles/manual', async (c) => {
   db.prepare(`
     INSERT INTO articles (
       article_id, website_id, source_url, source_name, source_type, date_added,
-      processing_status, rewrite_mode, rewrite_tone, editorial_status, title, modified_date
-    ) VALUES (?, ?, '', 'Manual', 'manual', ?, 'generated', ?, ?, 'draft', ?, ?)
+      processing_status, rewrite_mode, rewrite_tone, author, editorial_status, title, publication_date, modified_date
+    ) VALUES (?, ?, '', 'Manual', 'manual', ?, 'generated', ?, ?, ?, 'draft', ?, ?, ?)
   `).run(
     articleId,
     websiteId,
     now,
     body.rewrite_mode || settings.defaultRewriteMode,
     body.rewrite_tone || settings.editorialStyle,
+    (body.author || settings.defaultAuthor || 'Ban Biên Tập').trim(),
     (body.title || '').trim(),
+    body.publication_date || now,
     now
   );
   const { article_id: _a, website_id: _w, id: _id, ...rest } = body;

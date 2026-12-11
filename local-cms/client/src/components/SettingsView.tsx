@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Activity, RefreshCw, Save } from 'lucide-react';
+import { Activity, Plus, RefreshCw, Save, Star, Trash2, Users } from 'lucide-react';
 import type { PublicSettings } from '../../../server/types.js';
 import { api } from '../api.js';
 
 export function SettingsView() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const [newAuthorName, setNewAuthorName] = useState('');
+  const [newAuthorRole, setNewAuthorRole] = useState('');
   const [secrets, setSecrets] = useState({
     aiApiKey: '',
     publisherHmacSecret: '',
@@ -40,6 +42,7 @@ export function SettingsView() {
         seoPrompt: settings.seoPrompt,
         publisherWorkerUrl: settings.publisherWorkerUrl,
         cloudflareAccountId: settings.cloudflareAccountId,
+        authors: settings.authors,
         ...secrets
       });
       setSettings(res.settings);
@@ -236,6 +239,98 @@ export function SettingsView() {
             />
           </div>
         </div>
+      </section>
+
+      {/* Author / Admin Management */}
+      <section className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
+            <Users className="h-4 w-4 text-indigo-600" /> 4. Quản lý Tác giả / Admin hiển thị trên bài viết
+          </h2>
+          <span className="text-[11px] text-slate-400">Hiển thị trong bài viết &amp; Schema Person (SEO E-E-A-T)</span>
+        </div>
+
+        <div className="space-y-1.5">
+          {(settings.authors || []).map((a) => (
+            <div key={a.id} className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
+              <div>
+                <span className="font-bold text-slate-900">{a.name}</span>
+                {a.role && <span className="ml-2 text-slate-500">· {a.role}</span>}
+                {a.isDefault && (
+                  <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                    Mặc định
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {!a.isDefault && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        authors: settings.authors.map((x) => ({ ...x, isDefault: x.id === a.id }))
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-amber-50 hover:text-amber-700"
+                  >
+                    <Star className="h-3 w-3" /> Đặt mặc định
+                  </button>
+                )}
+                {settings.authors.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = settings.authors.filter((x) => x.id !== a.id);
+                      if (!next.some((x) => x.isDefault) && next[0]) next[0].isDefault = true;
+                      setSettings({ ...settings, authors: next });
+                    }}
+                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-1">
+          <input
+            value={newAuthorName}
+            onChange={(e) => setNewAuthorName(e.target.value)}
+            placeholder="Tên tác giả (vd: Nguyễn Minh Anh)"
+            className="flex-1 min-w-[180px] rounded border px-2.5 py-1.5 text-xs"
+          />
+          <input
+            value={newAuthorRole}
+            onChange={(e) => setNewAuthorRole(e.target.value)}
+            placeholder="Chức danh (vd: Chuyên gia BĐS)"
+            className="flex-1 min-w-[160px] rounded border px-2.5 py-1.5 text-xs"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const name = newAuthorName.trim();
+              if (!name) return;
+              setSettings({
+                ...settings,
+                authors: [
+                  ...(settings.authors || []),
+                  { id: `author-${Date.now()}`, name, role: newAuthorRole.trim(), isDefault: false }
+                ]
+              });
+              setNewAuthorName('');
+              setNewAuthorRole('');
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+          >
+            <Plus className="h-3.5 w-3.5" /> Thêm tác giả
+          </button>
+        </div>
+        <p className="text-[11px] text-slate-400">
+          Sau khi thêm/đổi mặc định, bấm nút <strong>Lưu Settings</strong> ở góc trên bên phải để lưu vào SQLite.
+        </p>
       </section>
     </div>
   );

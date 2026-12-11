@@ -744,13 +744,32 @@ export function applyPresetWithStaticShell(
   const tpl = getWebsiteTemplate(websiteId);
   const folder = (tpl.static_folder_path || '').trim();
   const homePath = folder ? path.join(folder, 'index.html') : '';
-  const sourceShellHtml =
-    (homePath && fs.existsSync(homePath) ? fs.readFileSync(homePath, 'utf8') : '') ||
-    tpl.home_template_html ||
-    tpl.post_template_html ||
-    '';
+  const homeRawHtml = homePath && fs.existsSync(homePath) ? fs.readFileSync(homePath, 'utf8') : '';
 
-  const shell = extractSiteShell(sourceShellHtml);
+  // For child post pages, ALWAYS prefer extracting Header/Footer/Head shell from a subpage (NOT homepage)
+  // because many WP themes only apply transparent on-top header CSS on the homepage!
+  let subpageRelUsed = '';
+  let postShellSourceHtml = '';
+  if (folder && fs.existsSync(folder)) {
+    const manifest = readStaticPressManifest(folder);
+    const manifestSample = (manifest?.samplePostPath || '').replace(/^\/+/, '');
+    if (manifestSample && fs.existsSync(path.join(folder, manifestSample))) {
+      subpageRelUsed = manifestSample;
+      postShellSourceHtml = fs.readFileSync(path.join(folder, manifestSample), 'utf8');
+    } else {
+      const detectedSubpage = findFirstSamplePostHtml(folder);
+      if (detectedSubpage && fs.existsSync(path.join(folder, detectedSubpage))) {
+        subpageRelUsed = detectedSubpage;
+        postShellSourceHtml = fs.readFileSync(path.join(folder, detectedSubpage), 'utf8');
+      }
+    }
+  }
+  if (!postShellSourceHtml) {
+    postShellSourceHtml = homeRawHtml || tpl.post_template_html || tpl.home_template_html || '';
+  }
+
+  const sourceShellHtml = homeRawHtml || tpl.home_template_html || tpl.post_template_html || '';
+  const shell = extractSiteShell(postShellSourceHtml);
   let postHtml = tpl.post_template_html || DEFAULT_POST_TEMPLATE;
   let cardHtml = tpl.card_template_html || DEFAULT_CARD_TEMPLATE;
   let homeHtml = tpl.home_template_html || DEFAULT_HOME_TEMPLATE;
@@ -808,7 +827,11 @@ ${shell.trailingScripts}
 ${responsiveHeaderOffsetSnippet}
 </body>
 </html>`;
-      notes.push('Đã ghép cấu trúc Bài viết (+ Grid Related Posts + tự động căn padding-top theo chiều cao Header ở mọi màn hình) vào đúng khung Static gốc!');
+      notes.push(
+        subpageRelUsed
+          ? `Đã lấy Header/Footer chuẩn trang con từ "${subpageRelUsed}" (tránh dính CSS transparent on-top của trang chủ) & ghép cấu trúc Bài viết + Related Posts!`
+          : 'Đã ghép cấu trúc Bài viết (+ Grid Related Posts + tự động căn padding-top theo chiều cao Header ở mọi màn hình) vào đúng khung Static gốc!'
+      );
     } else {
       postHtml = `<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">{{SEO_HEAD}}</head><body>${preset.postMainHtml}${responsiveHeaderOffsetSnippet}</body></html>`;
       notes.push('Chưa có thư mục Static để tách Header/Footer — dùng khung HTML chuẩn cho Preset.');
@@ -1380,6 +1403,12 @@ interface IndexItem {
   imageAlt: string;
 }
 
+function formatDisplayDate(iso: string): string {
+  const m = (iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  return (iso || '').slice(0, 10);
+}
+
 function articleToIndexItem(a: ArticleRecord, site?: WebsiteRecord): IndexItem {
   const slug = slugify(a.slug || a.title || a.article_id);
   const catSlug = slugify(a.category || 'tin-tuc') || 'tin-tuc';
@@ -1396,7 +1425,7 @@ function articleToIndexItem(a: ArticleRecord, site?: WebsiteRecord): IndexItem {
     excerpt: a.excerpt || a.meta_description || '',
     category: a.category || 'Tin tức',
     author: a.author || 'Ban Biên Tập',
-    date: iso.slice(0, 10),
+    date: formatDisplayDate(iso),
     isoDate: iso,
     image: a.featured_image_path || a.original_image_url || 'https://placehold.co/800x450?text=PostCMS',
     imageAlt: a.image_alt || a.title || ''

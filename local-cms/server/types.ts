@@ -155,6 +155,13 @@ export interface PublishLogRecord {
   article_url: string;
 }
 
+export interface AuthorProfile {
+  id: string;
+  name: string;
+  role?: string;
+  isDefault?: boolean;
+}
+
 export interface PublicSettings {
   aiProvider: string;
   aiModel: string;
@@ -173,6 +180,8 @@ export interface PublicSettings {
   hasCloudflareToken: boolean;
   hasPublisherHmacSecret: boolean;
   availableTones: readonly string[];
+  authors: AuthorProfile[];
+  defaultAuthor: string;
 }
 
 export function slugify(input: string): string {
