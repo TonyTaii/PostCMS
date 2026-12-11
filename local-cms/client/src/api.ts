@@ -233,6 +233,13 @@ export const api = {
     }),
   startStaticPressExport: (payload: {
     websiteId: string;
+    createNewWebsite?: {
+      websiteId: string;
+      websiteName?: string;
+      domain?: string;
+      bunnyStorageZone?: string;
+      bunnyRegion?: string;
+    };
     siteUrl: string;
     outputDir?: string;
     workers?: number;
@@ -243,10 +250,13 @@ export const api = {
     autoExtractTemplate?: boolean;
     autoUpdateRoute?: boolean;
   }) =>
-    req<{ job: { jobId: string; status: string; outputDir: string; logs: string[] } }>('/api/staticpress/export', {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    req<{ job: { jobId: string; websiteId: string; status: string; outputDir: string; logs: string[] } }>(
+      '/api/staticpress/export',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   startStaticPressBunnyUpload: (payload: {
     websiteId: string;
     folderPath?: string;

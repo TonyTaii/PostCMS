@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, getSetting, getWebsite } from '../db.js';
+import { db, getSetting, getWebsite, upsertWebsite } from '../db.js';
 import {
   extractTemplatesFromStaticFolder,
   getWebsiteTemplate,
@@ -169,6 +169,13 @@ export async function discoverWpUrls(siteUrl: string): Promise<string[]> {
 
 export interface StartExportRequest {
   websiteId: string;
+  createNewWebsite?: {
+    websiteId: string;
+    websiteName?: string;
+    domain?: string;
+    bunnyStorageZone?: string;
+    bunnyRegion?: string;
+  };
   siteUrl: string;
   outputDir?: string;
   workers?: number;
@@ -181,6 +188,15 @@ export interface StartExportRequest {
   autoUpdateRoute?: boolean;
 }
 
+function slugFromSiteUrl(siteUrl: string): string {
+  try {
+    const host = new URL(siteUrl).hostname.replace(/^www\./i, '');
+    return host.replace(/[^a-zA-Z0-9-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'new-site';
+  } catch {
+    return 'new-site';
+  }
+}
+
 export function startStaticPressExport(req: StartExportRequest): StaticPressJob {
   const bin = resolveStaticPressBinary();
   if (!bin) {
@@ -191,7 +207,52 @@ export function startStaticPressExport(req: StartExportRequest): StaticPressJob 
     throw new Error('URL website WordPress phải bắt đầu bằng https:// hoặc http://');
   }
 
-  const safeFolderName = (req.websiteId || 'site').replace(/[^a-zA-Z0-9._-]+/g, '-');
+  let effectiveWebsiteId = (req.websiteId || '').trim();
+  const initialAutoActions: string[] = [];
+
+  if (req.createNewWebsite) {
+    const newId = (req.createNewWebsite.websiteId || slugFromSiteUrl(siteUrl))
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (!newId) {
+      throw new Error('Website ID mới không hợp lệ.');
+    }
+    const existing = getWebsite(newId);
+    if (!existing) {
+      const cleanDomain = (req.createNewWebsite.domain || siteUrl).trim().replace(/\/+$/, '');
+      const siteName = (req.createNewWebsite.websiteName || newId).trim();
+      const zone = (req.createNewWebsite.bunnyStorageZone || newId).trim();
+      const region = (req.createNewWebsite.bunnyRegion || 'sg').trim().toLowerCase();
+      upsertWebsite({
+        website_id: newId,
+        website_name: siteName,
+        domain: cleanDomain,
+        framework: 'static',
+        storage_type: 'bunny',
+        github_repo: '',
+        github_branch: 'main',
+        bunny_storage_zone: zone,
+        bunny_region: region,
+        bunny_pull_zone_id: '',
+        json_destination: 'posts',
+        image_destination: 'media',
+        image_public_base_url: `${cleanDomain}/media`,
+        preview_url: cleanDomain,
+        cloudflare_pages_project: '',
+        website_config_json: '{}',
+        publishing_status: 'active',
+        template_id: 'NEWS01',
+        template_version: '1.0.0',
+        route_pattern: '/{slug}'
+      });
+      initialAutoActions.push(`Đã tự động tạo Website mới "${newId}" (${siteName}) trong PostCMS`);
+    }
+    effectiveWebsiteId = newId;
+  }
+
+  const safeFolderName = (effectiveWebsiteId || slugFromSiteUrl(siteUrl)).replace(/[^a-zA-Z0-9._-]+/g, '-');
   const outputDir = req.outputDir?.trim()
     ? path.resolve(req.outputDir.trim())
     : path.join(getDefaultDistRoot(), safeFolderName);
@@ -213,13 +274,16 @@ export function startStaticPressExport(req: StartExportRequest): StaticPressJob 
   const job: StaticPressJob = {
     jobId,
     type: 'export',
-    websiteId: req.websiteId || '',
+    websiteId: effectiveWebsiteId,
     siteUrl,
     outputDir,
     status: 'running',
     startedAt: new Date().toISOString(),
-    logs: [`🚀 Bắt đầu Convert: ${siteUrl} → ${outputDir} (workers=${workers})`],
-    autoActions: []
+    logs: [
+      ...initialAutoActions.map((a) => `✨ ${a}`),
+      `🚀 Bắt đầu Convert: ${siteUrl} → ${outputDir} (workers=${workers})`
+    ],
+    autoActions: [...initialAutoActions]
   };
   jobs.set(jobId, job);
 
@@ -265,24 +329,24 @@ export function startStaticPressExport(req: StartExportRequest): StaticPressJob 
       job.manifest = manifest;
 
       // Auto-link static folder, route pattern, and template extraction when a Website is selected
-      if (req.websiteId) {
-        const site = getWebsite(req.websiteId);
+      if (effectiveWebsiteId) {
+        const site = getWebsite(effectiveWebsiteId);
         if (site) {
           if (req.autoLinkTemplate !== false) {
-            const tpl = getWebsiteTemplate(req.websiteId);
+            const tpl = getWebsiteTemplate(effectiveWebsiteId);
             saveWebsiteTemplate({ ...tpl, static_folder_path: outputDir });
-            job.autoActions?.push(`Đã tự động gắn Thư mục Static Local cho "${req.websiteId}"`);
+            job.autoActions?.push(`Đã tự động gắn Thư mục Static Local cho "${effectiveWebsiteId}"`);
           }
           if (req.autoUpdateRoute !== false && manifest?.routePattern) {
             db.prepare('UPDATE websites SET route_pattern = ? WHERE website_id = ?').run(
               manifest.routePattern,
-              req.websiteId
+              effectiveWebsiteId
             );
             job.autoActions?.push(`Đã cập nhật Route Pattern → ${manifest.routePattern}`);
           }
           if (req.autoExtractTemplate) {
             try {
-              const extracted = extractTemplatesFromStaticFolder(req.websiteId, outputDir);
+              const extracted = extractTemplatesFromStaticFolder(effectiveWebsiteId, outputDir);
               job.autoActions?.push(`Đã tự trích Template Studio (${extracted.report.length} hạng mục)`);
             } catch (e) {
               job.autoActions?.push(`Cảnh báo trích Template: ${e instanceof Error ? e.message : String(e)}`);

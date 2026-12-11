@@ -38,6 +38,12 @@ export function StaticPressView({
   const [defaultDistRoot, setDefaultDistRoot] = useState('');
 
   const [websiteId, setWebsiteId] = useState(websites[0]?.website_id || '');
+  const initializedSiteRef = useRef(websites.length > 0);
+  const [newSiteId, setNewSiteId] = useState('');
+  const [newSiteName, setNewSiteName] = useState('');
+  const [newSiteZone, setNewSiteZone] = useState('');
+  const [newSiteRegion, setNewSiteRegion] = useState('sg');
+
   const [siteUrl, setSiteUrl] = useState('');
   const [outputDir, setOutputDir] = useState('');
   const [workers, setWorkers] = useState(4);
@@ -58,22 +64,53 @@ export function StaticPressView({
   const [recentJobs, setRecentJobs] = useState<SpJob[]>([]);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
 
+  // Only auto-select the first website once on initial load so user can freely choose "" or "__NEW__"
   useEffect(() => {
-    if (!websiteId && websites.length > 0) {
+    if (!initializedSiteRef.current && websites.length > 0) {
+      initializedSiteRef.current = true;
       setWebsiteId(websites[0].website_id);
     }
-  }, [websites, websiteId]);
+  }, [websites]);
 
   useEffect(() => {
     void loadStatus();
   }, []);
 
+  // Auto-suggest newSiteId / newSiteName from WP URL when "__NEW__" is selected
   useEffect(() => {
-    if (!websiteId || !defaultDistRoot) return;
-    const safeName = websiteId.replace(/[^a-zA-Z0-9._-]+/g, '-');
+    if (!siteUrl.trim()) return;
+    try {
+      const host = new URL(siteUrl.trim()).hostname.replace(/^www\./i, '');
+      const slug = host.replace(/[^a-zA-Z0-9-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
+      if (websiteId === '__NEW__' && slug) {
+        setNewSiteId((prev) => prev || slug);
+        setNewSiteName((prev) => prev || host);
+        setNewSiteZone((prev) => prev || slug);
+      }
+    } catch {
+      // ignore invalid partial URL while typing
+    }
+  }, [siteUrl, websiteId]);
+
+  useEffect(() => {
+    if (!defaultDistRoot) return;
     const sep = defaultDistRoot.includes('\\') ? '\\' : '/';
-    setOutputDir(`${defaultDistRoot}${sep}${safeName}`);
-  }, [websiteId, defaultDistRoot]);
+    let folderName = '';
+    if (websiteId === '__NEW__') {
+      folderName = newSiteId.trim().replace(/[^a-zA-Z0-9._-]+/g, '-');
+    } else if (websiteId) {
+      folderName = websiteId.replace(/[^a-zA-Z0-9._-]+/g, '-');
+    } else if (siteUrl.trim()) {
+      try {
+        folderName = new URL(siteUrl.trim()).hostname.replace(/^www\./i, '').replace(/[^a-zA-Z0-9._-]+/g, '-');
+      } catch {
+        folderName = 'static-site';
+      }
+    }
+    if (folderName) {
+      setOutputDir(`${defaultDistRoot}${sep}${folderName}`);
+    }
+  }, [websiteId, newSiteId, siteUrl, defaultDistRoot]);
 
   // Poll active running job every 1s
   useEffect(() => {
@@ -143,9 +180,23 @@ export function StaticPressView({
       onNotify('error', 'Nhập URL WordPress bắt đầu bằng https://');
       return;
     }
+    const isCreatingNew = websiteId === '__NEW__';
+    if (isCreatingNew && !newSiteId.trim()) {
+      onNotify('error', 'Hãy nhập Website ID cho website mới (ví dụ: elysian-static).');
+      return;
+    }
     try {
       const res = await api.startStaticPressExport({
-        websiteId,
+        websiteId: isCreatingNew ? '' : websiteId,
+        createNewWebsite: isCreatingNew
+          ? {
+              websiteId: newSiteId.trim(),
+              websiteName: newSiteName.trim() || newSiteId.trim(),
+              domain: siteUrl.trim(),
+              bunnyStorageZone: newSiteZone.trim() || newSiteId.trim(),
+              bunnyRegion: newSiteRegion
+            }
+          : undefined,
         siteUrl: siteUrl.trim(),
         outputDir: outputDir.trim() || undefined,
         workers,
@@ -156,17 +207,26 @@ export function StaticPressView({
         autoUpdateRoute,
         autoExtractTemplate
       });
+      if (isCreatingNew && res.job.websiteId) {
+        await onRefreshWebsites();
+        setWebsiteId(res.job.websiteId);
+      }
       const full = await api.getStaticPressJob(res.job.jobId);
       setActiveJob(full.job);
-      onNotify('info', 'Đã khởi chạy StaticPress Engine — đang chuyển đổi trang WordPress sang Static...');
+      onNotify(
+        'info',
+        isCreatingNew
+          ? `Đã tạo website "${res.job.websiteId}" và khởi chạy StaticPress Engine...`
+          : 'Đã khởi chạy StaticPress Engine — đang chuyển đổi trang WordPress sang Static...'
+      );
     } catch (e) {
       onNotify('error', e instanceof Error ? e.message : String(e));
     }
   }
 
   async function handleStartBunnyUpload() {
-    if (!websiteId) {
-      onNotify('error', 'Hãy chọn Website đích để lấy cấu hình Bunny Storage.');
+    if (!websiteId || websiteId === '__NEW__') {
+      onNotify('error', 'Hãy chọn một Website đã có trong PostCMS để lấy cấu hình Bunny Storage.');
       return;
     }
     try {
@@ -263,7 +323,8 @@ export function StaticPressView({
                   onChange={(e) => setWebsiteId(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                 >
-                  <option value="">-- Không gắn website --</option>
+                  <option value="">-- Không gắn website đích --</option>
+                  <option value="__NEW__">➕ Website mới (tự động tạo trong CMS)</option>
                   {websites.map((w) => (
                     <option key={w.website_id} value={w.website_id}>
                       {w.website_name || w.website_id} ({w.website_id})
@@ -283,6 +344,60 @@ export function StaticPressView({
                 />
               </div>
             </div>
+
+            {websiteId === '__NEW__' && (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3 space-y-2.5">
+                <div className="text-xs font-semibold text-indigo-900">
+                  Thông tin Website mới (sẽ tự động tạo trong PostCMS khi bấm Convert)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">Website ID *</label>
+                    <input
+                      type="text"
+                      value={newSiteId}
+                      onChange={(e) => setNewSiteId(e.target.value)}
+                      placeholder="vd: elysian-static"
+                      className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">Tên hiển thị</label>
+                    <input
+                      type="text"
+                      value={newSiteName}
+                      onChange={(e) => setNewSiteName(e.target.value)}
+                      placeholder="vd: Elysian Gamuda"
+                      className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">Bunny Storage Zone</label>
+                    <input
+                      type="text"
+                      value={newSiteZone}
+                      onChange={(e) => setNewSiteZone(e.target.value)}
+                      placeholder="Mặc định lấy theo Website ID"
+                      className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">Bunny Region</label>
+                    <select
+                      value={newSiteRegion}
+                      onChange={(e) => setNewSiteRegion(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="sg">Singapore (sg)</option>
+                      <option value="de">Frankfurt (de)</option>
+                      <option value="ny">New York (ny)</option>
+                      <option value="la">Los Angeles (la)</option>
+                      <option value="syd">Sydney (syd)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">URL Website WordPress nguồn</label>
@@ -464,7 +579,7 @@ export function StaticPressView({
               </div>
               <button
                 onClick={() => void handleStartBunnyUpload()}
-                disabled={isRunning || !engineReady || !websiteId}
+                disabled={isRunning || !engineReady || !websiteId || websiteId === '__NEW__'}
                 className="flex-1 mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50"
               >
                 {isRunning && activeJob?.type === 'bunny_upload' ? (
