@@ -167,6 +167,9 @@ CREATE TABLE IF NOT EXISTS website_templates (
   post_template_html TEXT NOT NULL DEFAULT '',
   card_template_html TEXT NOT NULL DEFAULT '',
   home_template_html TEXT NOT NULL DEFAULT '',
+  archive_path TEXT NOT NULL DEFAULT '/tin-tuc/',
+  archive_template_html TEXT NOT NULL DEFAULT '',
+  archive_per_page INTEGER NOT NULL DEFAULT 9,
   home_grid_limit INTEGER NOT NULL DEFAULT 6,
   related_limit INTEGER NOT NULL DEFAULT 4,
   updated_at TEXT NOT NULL DEFAULT ''
@@ -180,6 +183,9 @@ CREATE TABLE IF NOT EXISTS saved_templates (
   post_template_html TEXT NOT NULL DEFAULT '',
   card_template_html TEXT NOT NULL DEFAULT '',
   home_template_html TEXT NOT NULL DEFAULT '',
+  archive_path TEXT NOT NULL DEFAULT '/tin-tuc/',
+  archive_template_html TEXT NOT NULL DEFAULT '',
+  archive_per_page INTEGER NOT NULL DEFAULT 9,
   home_grid_limit INTEGER NOT NULL DEFAULT 6,
   related_limit INTEGER NOT NULL DEFAULT 4,
   updated_at TEXT NOT NULL DEFAULT ''
@@ -191,6 +197,20 @@ try {
   db.exec("ALTER TABLE websites ADD COLUMN route_pattern TEXT NOT NULL DEFAULT '/news/{slug}';");
 } catch {
   // Column already exists
+}
+for (const ddl of [
+  "ALTER TABLE website_templates ADD COLUMN archive_path TEXT NOT NULL DEFAULT '/tin-tuc/';",
+  "ALTER TABLE website_templates ADD COLUMN archive_template_html TEXT NOT NULL DEFAULT '';",
+  "ALTER TABLE website_templates ADD COLUMN archive_per_page INTEGER NOT NULL DEFAULT 9;",
+  "ALTER TABLE saved_templates ADD COLUMN archive_path TEXT NOT NULL DEFAULT '/tin-tuc/';",
+  "ALTER TABLE saved_templates ADD COLUMN archive_template_html TEXT NOT NULL DEFAULT '';",
+  "ALTER TABLE saved_templates ADD COLUMN archive_per_page INTEGER NOT NULL DEFAULT 9;"
+]) {
+  try {
+    db.exec(ddl);
+  } catch {
+    // Column already exists
+  }
 }
 try {
   db.exec("ALTER TABLE website_templates ADD COLUMN active_template_id TEXT NOT NULL DEFAULT 'TPL-NEWS01';");

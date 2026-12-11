@@ -385,7 +385,8 @@ app.post('/api/templates/:websiteId/extract', async (c) => {
 
 app.get('/api/templates/:websiteId/preview/:target', (c) => {
   const websiteId = c.req.param('websiteId');
-  const target = c.req.param('target') === 'home' ? 'home' : 'post';
+  const raw = c.req.param('target');
+  const target = raw === 'home' ? 'home' : raw === 'archive' ? 'archive' : 'post';
   const html = renderTemplatePreview(websiteId, target);
   return c.html(html);
 });
@@ -449,7 +450,7 @@ app.get('/api/template-presets', (c) => {
 
 app.post('/api/templates/:websiteId/apply-preset', async (c) => {
   const websiteId = c.req.param('websiteId');
-  const body = (await c.req.json()) as { presetId: LayoutPresetId; scope: 'both' | 'post_only' | 'grid_only' };
+  const body = (await c.req.json()) as { presetId: LayoutPresetId; scope: 'both' | 'post_only' | 'grid_only' | 'archive_only' };
   const res = applyPresetWithStaticShell(websiteId, body.presetId, body.scope || 'both');
   return c.json({ ok: true, ...res });
 });
@@ -472,6 +473,9 @@ app.post('/api/saved-templates', async (c) => {
     post_template_html: string;
     card_template_html: string;
     home_template_html: string;
+    archive_path?: string;
+    archive_template_html?: string;
+    archive_per_page?: number;
     home_grid_limit?: number;
     related_limit?: number;
   };

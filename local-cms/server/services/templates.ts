@@ -13,6 +13,9 @@ export interface WebsiteTemplateRecord {
   post_template_html: string;
   card_template_html: string;
   home_template_html: string;
+  archive_path: string;
+  archive_template_html: string;
+  archive_per_page: number;
   home_grid_limit: number;
   related_limit: number;
   updated_at: string;
@@ -26,6 +29,9 @@ export interface SavedTemplateRecord {
   post_template_html: string;
   card_template_html: string;
   home_template_html: string;
+  archive_path?: string;
+  archive_template_html?: string;
+  archive_per_page?: number;
   home_grid_limit: number;
   related_limit: number;
   updated_at: string;
@@ -102,12 +108,76 @@ export const DEFAULT_HOME_TEMPLATE = `<!DOCTYPE html>
 </body>
 </html>`;
 
+export const DEFAULT_ARCHIVE_MAIN_HTML = `<main class="pcms-post-shell pcms-archive-shell" style="max-width:1240px;margin:36px auto 64px;padding:0 20px;">
+  <section style="text-align:center;margin-bottom:34px;">
+    <div style="display:inline-block;padding:4px 14px;border-radius:999px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;background:var(--e-global-color-primary,var(--wp--preset--color--primary,#1f4e3d));color:#fff;margin-bottom:12px;">{{SITE_NAME}}</div>
+    <h1 style="margin:0 0 10px;font-size:clamp(28px,3.6vw,42px);line-height:1.22;font-weight:800;">{{ARCHIVE_TITLE}}</h1>
+    <p style="margin:0 auto;max-width:680px;font-size:15.5px;opacity:.72;line-height:1.6;">Cập nhật tin tức, tiến độ và thông tin mới nhất từ {{SITE_NAME}}.</p>
+    <div class="pcms-archive-cats" style="margin-top:20px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;">
+      {{ARCHIVE_CATEGORIES}}
+    </div>
+  </section>
+  <section class="pcms-archive-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;">
+    {{ARCHIVE_GRID_CARDS}}
+  </section>
+  <nav class="pcms-archive-pagination" aria-label="Pagination" style="margin-top:44px;display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;">
+    {{ARCHIVE_PAGINATION}}
+  </nav>
+</main>
+<style>
+.pcms-archive-grid > * { min-width: 0; }
+.pcms-archive-cat-btn { padding:6px 14px;border-radius:999px;border:1px solid rgba(15,23,42,.14);background:#fff;color:inherit;font-size:12.5px;font-weight:600;cursor:pointer;transition:all .15s; }
+.pcms-archive-cat-btn.is-active, .pcms-archive-cat-btn:hover { background:var(--e-global-color-primary,var(--wp--preset--color--primary,#1f4e3d));color:#fff;border-color:transparent; }
+.pcms-page-link { display:inline-flex;align-items:center;justify-content:center;min-width:38px;height:38px;padding:0 12px;border-radius:8px;border:1px solid rgba(15,23,42,.14);text-decoration:none;color:inherit;font-size:13.5px;font-weight:600;background:#fff;transition:all .15s; }
+.pcms-page-link.is-current, .pcms-page-link:hover { background:var(--e-global-color-primary,var(--wp--preset--color--primary,#1f4e3d));color:#fff;border-color:transparent; }
+@media (max-width: 1024px) { .pcms-archive-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; gap:20px !important; } }
+@media (max-width: 640px) { .pcms-archive-grid { grid-template-columns:1fr !important; gap:18px !important; } }
+</style>
+<script>
+(function(){
+  document.addEventListener('click',function(ev){
+    var btn=ev.target&&ev.target.closest?ev.target.closest('.pcms-archive-cat-btn'):null;
+    if(!btn)return;
+    var cat=btn.getAttribute('data-cat')||'__ALL__';
+    document.querySelectorAll('.pcms-archive-cat-btn').forEach(function(b){b.classList.toggle('is-active',b===btn);});
+    document.querySelectorAll('.pcms-archive-grid > *').forEach(function(card){
+      if(cat==='__ALL__'){card.style.display='';return;}
+      var text=(card.textContent||'').toLowerCase();
+      card.style.display=text.indexOf(cat.toLowerCase())!==-1?'':'none';
+    });
+  });
+})();
+</script>`;
+
+export const DEFAULT_ARCHIVE_TEMPLATE = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  {{SEO_HEAD}}
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#f8fafc;color:#1e293b}
+  </style>
+</head>
+<body>
+${DEFAULT_ARCHIVE_MAIN_HTML}
+</body>
+</html>`;
+
 export function getWebsiteTemplate(websiteId: string): WebsiteTemplateRecord {
   const row = db
     .prepare('SELECT * FROM website_templates WHERE website_id = ?')
     .get(websiteId) as unknown as WebsiteTemplateRecord | undefined;
 
-  if (row) return { ...row, active_template_id: row.active_template_id || 'TPL-NEWS01' };
+  if (row) {
+    return {
+      ...row,
+      active_template_id: row.active_template_id || 'TPL-NEWS01',
+      archive_path: row.archive_path ?? '/tin-tuc/',
+      archive_template_html: row.archive_template_html || DEFAULT_ARCHIVE_TEMPLATE,
+      archive_per_page: row.archive_per_page || 9
+    };
+  }
   return {
     website_id: websiteId,
     template_mode: 'NEWS01',
@@ -116,6 +186,9 @@ export function getWebsiteTemplate(websiteId: string): WebsiteTemplateRecord {
     post_template_html: DEFAULT_POST_TEMPLATE,
     card_template_html: DEFAULT_CARD_TEMPLATE,
     home_template_html: DEFAULT_HOME_TEMPLATE,
+    archive_path: '/tin-tuc/',
+    archive_template_html: DEFAULT_ARCHIVE_TEMPLATE,
+    archive_per_page: 9,
     home_grid_limit: 6,
     related_limit: 4,
     updated_at: ''
@@ -142,12 +215,14 @@ export function getWebsiteTemplateMeta(websiteId: string) {
 export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplateRecord {
   const now = new Date().toISOString();
   const activeId = tpl.active_template_id || 'CUSTOM';
+  const normArchivePath = (tpl.archive_path ?? '/tin-tuc/').trim();
   db.prepare(`
     INSERT INTO website_templates (
       website_id, template_mode, active_template_id, static_folder_path,
       post_template_html, card_template_html, home_template_html,
+      archive_path, archive_template_html, archive_per_page,
       home_grid_limit, related_limit, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(website_id) DO UPDATE SET
       template_mode = excluded.template_mode,
       active_template_id = excluded.active_template_id,
@@ -155,6 +230,9 @@ export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplate
       post_template_html = excluded.post_template_html,
       card_template_html = excluded.card_template_html,
       home_template_html = excluded.home_template_html,
+      archive_path = excluded.archive_path,
+      archive_template_html = excluded.archive_template_html,
+      archive_per_page = excluded.archive_per_page,
       home_grid_limit = excluded.home_grid_limit,
       related_limit = excluded.related_limit,
       updated_at = excluded.updated_at
@@ -166,6 +244,9 @@ export function saveWebsiteTemplate(tpl: WebsiteTemplateRecord): WebsiteTemplate
     tpl.post_template_html || DEFAULT_POST_TEMPLATE,
     tpl.card_template_html || DEFAULT_CARD_TEMPLATE,
     tpl.home_template_html || DEFAULT_HOME_TEMPLATE,
+    normArchivePath,
+    tpl.archive_template_html || DEFAULT_ARCHIVE_TEMPLATE,
+    tpl.archive_per_page || 9,
     tpl.home_grid_limit || 6,
     tpl.related_limit || 4,
     now
@@ -224,6 +305,9 @@ export function saveTemplateToLibrary(input: {
   post_template_html: string;
   card_template_html: string;
   home_template_html: string;
+  archive_path?: string;
+  archive_template_html?: string;
+  archive_per_page?: number;
   home_grid_limit?: number;
   related_limit?: number;
 }): SavedTemplateRecord {
@@ -237,8 +321,9 @@ export function saveTemplateToLibrary(input: {
     INSERT INTO saved_templates (
       id, name, description, source_website_id,
       post_template_html, card_template_html, home_template_html,
+      archive_path, archive_template_html, archive_per_page,
       home_grid_limit, related_limit, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
       description = excluded.description,
@@ -246,6 +331,9 @@ export function saveTemplateToLibrary(input: {
       post_template_html = excluded.post_template_html,
       card_template_html = excluded.card_template_html,
       home_template_html = excluded.home_template_html,
+      archive_path = excluded.archive_path,
+      archive_template_html = excluded.archive_template_html,
+      archive_per_page = excluded.archive_per_page,
       home_grid_limit = excluded.home_grid_limit,
       related_limit = excluded.related_limit,
       updated_at = excluded.updated_at
@@ -257,6 +345,9 @@ export function saveTemplateToLibrary(input: {
     input.post_template_html || DEFAULT_POST_TEMPLATE,
     input.card_template_html || DEFAULT_CARD_TEMPLATE,
     input.home_template_html || DEFAULT_HOME_TEMPLATE,
+    input.archive_path ?? '/tin-tuc/',
+    input.archive_template_html || DEFAULT_ARCHIVE_TEMPLATE,
+    input.archive_per_page || 9,
     input.home_grid_limit || 6,
     input.related_limit || 4,
     now
@@ -272,6 +363,9 @@ export function saveTemplateToLibrary(input: {
       post_template_html: input.post_template_html,
       card_template_html: input.card_template_html,
       home_template_html: input.home_template_html,
+      archive_path: input.archive_path ?? current.archive_path,
+      archive_template_html: input.archive_template_html || current.archive_template_html,
+      archive_per_page: input.archive_per_page || current.archive_per_page,
       home_grid_limit: input.home_grid_limit || current.home_grid_limit,
       related_limit: input.related_limit || current.related_limit
     });
@@ -303,6 +397,9 @@ export function assignSavedTemplateToWebsite(websiteId: string, templateId: stri
     post_template_html: saved.post_template_html,
     card_template_html: saved.card_template_html,
     home_template_html: saved.home_template_html,
+    archive_path: saved.archive_path ?? current.archive_path,
+    archive_template_html: saved.archive_template_html || current.archive_template_html,
+    archive_per_page: saved.archive_per_page || current.archive_per_page,
     home_grid_limit: saved.home_grid_limit,
     related_limit: saved.related_limit
   });
@@ -397,8 +494,156 @@ interface StaticPressManifest {
   seoPlugin?: string;
   routePattern?: string;
   samplePostPath?: string | null;
+  archivePath?: string | null;
   postCount?: number;
   postPaths?: string[];
+}
+
+function normalizeArchiveRoute(raw: string): string {
+  const clean = (raw || '').trim().replace(/^https?:\/\/[^/]+/i, '').replace(/index\.html$/i, '').replace(/^\/+|\/+$/g, '');
+  return clean ? `/${clean}/` : '';
+}
+
+/**
+ * Multi-signal Archive / News Listing page detector for ANY WordPress site (supports /tin-tuc/, /news/, /blog/,
+ * or any custom slug like /kien-thuc/, /su-kien/, /cap-nhat/!):
+ * 1. StaticPress manifest `archivePath`
+ * 2. Header navigation menu links matching news/blog keywords
+ * 3. Common archive slugs
+ * 4. Scanning top-level `slug/index.html` for `body.archive`/`body.blog`/`CollectionPage` or >=3 post cards
+ */
+export function detectArchivePageInStaticFolder(folder: string): { relFile: string; archivePath: string; reason: string } | null {
+  if (!folder || !fs.existsSync(folder)) return null;
+
+  // Signal 1: StaticPress manifest archivePath
+  const manifest = readStaticPressManifest(folder);
+  if (manifest?.archivePath) {
+    const rel = manifest.archivePath.replace(/^\/+/, '');
+    if (fs.existsSync(path.join(folder, rel))) {
+      return { relFile: rel, archivePath: normalizeArchiveRoute(rel), reason: 'StaticPress Manifest' };
+    }
+  }
+
+  // Signal 2: Header nav menu links in index.html
+  const homePath = path.join(folder, 'index.html');
+  if (fs.existsSync(homePath)) {
+    const rawHome = fs.readFileSync(homePath, 'utf8');
+    const hdrM = rawHome.match(/<(?:header|nav)\b[^>]*>[\s\S]*?<\/(?:header|nav)>/i);
+    if (hdrM) {
+      const linkRe = /<a\b[^>]*\bhref=["']([^"'#?]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = linkRe.exec(hdrM[0])) !== null) {
+        const href = m[1].trim();
+        const label = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+        if (/(tin\s*t[ưu]c|news|blog|b[aà]i\s*vi[eế]t|ki[eế]n\s*th[uứ]c|s[uự]\s*ki[eệ]n|t[aạ]p\s*ch[ií]|c[aậ]p\s*nh[aậ]t)/i.test(label)) {
+          const slug = href.replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+|\/+$/g, '');
+          if (slug && !slug.includes('/')) {
+            const rel = `${slug}/index.html`;
+            if (fs.existsSync(path.join(folder, rel))) {
+              return { relFile: rel, archivePath: `/${slug}/`, reason: `Header Menu ("${label}")` };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Signal 3: Common archive slugs
+  const commonSlugs = ['tin-tuc', 'news', 'blog', 'bai-viet', 'kien-thuc', 'su-kien', 'tin-tuc-su-kien', 'tap-chi', 'articles'];
+  for (const slug of commonSlugs) {
+    const rel = `${slug}/index.html`;
+    if (fs.existsSync(path.join(folder, rel))) {
+      return { relFile: rel, archivePath: `/${slug}/`, reason: `Đường dẫn chuẩn /${slug}/` };
+    }
+  }
+
+  // Signal 4: Scan top-level folders for archive/blog/CollectionPage or >=3 post cards
+  const skip = new Set(['assets', 'partials', 'media', 'wp-content', 'wp-includes', 'category', 'tag', 'author', 'page']);
+  for (const e of fs.readdirSync(folder, { withFileTypes: true })) {
+    if (!e.isDirectory() || skip.has(e.name.toLowerCase())) continue;
+    const rel = `${e.name}/index.html`;
+    const full = path.join(folder, rel);
+    if (!fs.existsSync(full)) continue;
+    const html = fs.readFileSync(full, 'utf8');
+    const isArchiveBody = /<body\b[^>]*class=["'][^"']*\b(?:archive|blog|post-type-archive)\b/i.test(html);
+    const isCollectionSchema = /"@type"\s*:\s*"CollectionPage"/i.test(html);
+    const cardCount = (html.match(/<(?:article\b|div\b[^>]*class=["'][^"']*\b(?:elementor-post|e-loop-item)\b)/gi) || []).length;
+    if (isArchiveBody || isCollectionSchema || cardCount >= 3) {
+      return { relFile: rel, archivePath: `/${e.name}/`, reason: 'Nhận diện DOM/Schema Archive' };
+    }
+  }
+
+  return null;
+}
+
+function buildArchiveFromSubpageShell(subpageHtml: string): string {
+  const shell = extractSiteShell(subpageHtml);
+  if (!shell.hasShell) return DEFAULT_ARCHIVE_TEMPLATE;
+  const responsiveHeaderOffsetSnippet = `<style>
+  .pcms-archive-shell {
+    padding-top: calc(var(--pcms-header-h, 0px) + 28px) !important;
+  }
+</style>
+<script>
+(function(){
+  function syncHeaderOffset(){
+    var hdr = document.querySelector('[data-elementor-type="header"], header');
+    if (!hdr) return;
+    var pos = window.getComputedStyle(hdr).position;
+    var h = (pos === 'fixed' || pos === 'absolute' || pos === 'sticky') ? Math.ceil(hdr.getBoundingClientRect().height) : 0;
+    document.documentElement.style.setProperty('--pcms-header-h', h + 'px');
+  }
+  syncHeaderOffset();
+  window.addEventListener('load', syncHeaderOffset);
+  window.addEventListener('resize', syncHeaderOffset);
+})();
+</script>`;
+  return `<!DOCTYPE html>
+<html lang="vi">
+${shell.headWithSeoSlot}
+${shell.bodyOpenTag}
+${shell.headerHtml}
+${DEFAULT_ARCHIVE_MAIN_HTML}
+${shell.footerHtml}
+${shell.trailingScripts}
+${responsiveHeaderOffsetSnippet}
+</body>
+</html>`;
+}
+
+function extractArchiveTemplateFromHtml(rawHtml: string, aiCardClass?: string) {
+  let html = rawHtml
+    .replace(/<title[^>]*>[\s\S]*?<\/title>/i, '{{SEO_HEAD}}')
+    .replace(/<meta[^>]+name=["']description["'][^>]*>/gi, '')
+    .replace(/<link[^>]+rel=["']canonical["'][^>]*>/gi, '')
+    .replace(/<meta[^>]+property=["']og:[^"']+["'][^>]*>/gi, '')
+    .replace(/<meta[^>]+name=["']twitter:[^"']+["'][^>]*>/gi, '')
+    .replace(/<script[^>]+type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, '');
+  if (!html.includes('{{SEO_HEAD}}')) {
+    html = html.replace(/<\/head>/i, '  {{SEO_HEAD}}\n</head>');
+  }
+
+  const grid = extractGridFromHtml(html, '{{ARCHIVE_GRID_CARDS}}', aiCardClass);
+  html = grid.templateHtml;
+
+  // Replace existing WP/Elementor pagination <nav> with {{ARCHIVE_PAGINATION}}
+  let replacedPagination = false;
+  const navSpan = findBalancedSpan(html, /<nav\b[^>]*class=["'][^"']*pagination[^"']*["'][^>]*>/i);
+  if (navSpan) {
+    const openEnd = html.indexOf('>', navSpan.start) + 1;
+    const closeStart = html.lastIndexOf('</', navSpan.end);
+    if (openEnd > navSpan.start && closeStart > openEnd) {
+      html = `${html.slice(0, openEnd)}\n{{ARCHIVE_PAGINATION}}\n${html.slice(closeStart)}`;
+      replacedPagination = true;
+    }
+  }
+
+  return {
+    templateHtml: html,
+    cardHtml: grid.cardHtml,
+    cardCount: grid.cardCount,
+    replacedPagination
+  };
 }
 
 function readStaticPressManifest(folder: string): StaticPressManifest | null {
@@ -434,6 +679,9 @@ export function extractTemplatesFromStaticFolder(
   let homeTemplate = DEFAULT_HOME_TEMPLATE;
   let cardTemplate = DEFAULT_CARD_TEMPLATE;
   let postTemplate = DEFAULT_POST_TEMPLATE;
+  let archiveTemplate = DEFAULT_ARCHIVE_TEMPLATE;
+  let archivePath = '/tin-tuc/';
+  let subpageRawForShell = '';
 
   // 1. Extract Home & Grid Card from index.html
   if (fs.existsSync(homePath)) {
@@ -460,6 +708,7 @@ export function extractTemplatesFromStaticFolder(
   }
   if (postRel && fs.existsSync(path.join(folder, postRel))) {
     const rawPost = fs.readFileSync(path.join(folder, postRel), 'utf8');
+    subpageRawForShell = rawPost;
     const extractedPost = extractPostTemplateFromHtml(rawPost, aiHint);
     postTemplate = extractedPost.templateHtml;
     if (extractedPost.relatedCardHtml && cardTemplate === DEFAULT_CARD_TEMPLATE) {
@@ -470,6 +719,30 @@ export function extractTemplatesFromStaticFolder(
     report.push('Chưa tìm thấy bài viết mẫu index.html trong thư mục con — hãy nhập đường dẫn bài mẫu hoặc sửa thủ công.');
   }
 
+  // 3. Auto-detect News Archive / Listing Page (/tin-tuc/, /news/, /blog/, or custom nav slug)
+  const detectedArchive = detectArchivePageInStaticFolder(folder);
+  if (detectedArchive && fs.existsSync(path.join(folder, detectedArchive.relFile))) {
+    const rawArchive = fs.readFileSync(path.join(folder, detectedArchive.relFile), 'utf8');
+    const extractedArchive = extractArchiveTemplateFromHtml(rawArchive, aiHint?.homeCardClass);
+    archivePath = detectedArchive.archivePath;
+    if (extractedArchive.cardCount >= 2) {
+      archiveTemplate = extractedArchive.templateHtml;
+      if (extractedArchive.cardHtml && cardTemplate === DEFAULT_CARD_TEMPLATE) {
+        cardTemplate = extractedArchive.cardHtml;
+      }
+      report.push(
+        `Trang Tin tức (${archivePath} — ${detectedArchive.reason}): Đã giữ nguyên giao diện gốc & tách Grid (${extractedArchive.cardCount} cards)${extractedArchive.replacedPagination ? ' + Phân trang' : ''}!`
+      );
+    } else {
+      archiveTemplate = buildArchiveFromSubpageShell(rawArchive);
+      report.push(`Trang Tin tức (${archivePath}): Đã ghép mẫu Archive chuẩn Elysian vào Header/Footer của trang này!`);
+    }
+  } else {
+    const shellFallback = subpageRawForShell || (fs.existsSync(homePath) ? fs.readFileSync(homePath, 'utf8') : '');
+    archiveTemplate = shellFallback ? buildArchiveFromSubpageShell(shellFallback) : DEFAULT_ARCHIVE_TEMPLATE;
+    report.push(`Trang Tin tức: Web gốc chưa có trang Tin tức riêng → tự dựng mẫu chuẩn Elysian tại "${archivePath}" dùng Header/Footer của web!`);
+  }
+
   const saved = saveWebsiteTemplate({
     website_id: websiteId,
     template_mode: 'custom_wp',
@@ -478,6 +751,9 @@ export function extractTemplatesFromStaticFolder(
     post_template_html: postTemplate,
     card_template_html: cardTemplate,
     home_template_html: homeTemplate,
+    archive_path: archivePath,
+    archive_template_html: archiveTemplate,
+    archive_per_page: 9,
     home_grid_limit: 6,
     related_limit: 4,
     updated_at: new Date().toISOString()
@@ -778,7 +1054,7 @@ export const LAYOUT_PRESETS: Record<
 export function applyPresetWithStaticShell(
   websiteId: string,
   presetId: LayoutPresetId,
-  scope: 'both' | 'post_only' | 'grid_only'
+  scope: 'both' | 'post_only' | 'grid_only' | 'archive_only'
 ) {
   const preset = LAYOUT_PRESETS[presetId];
   if (!preset) throw new Error(`Không tìm thấy preset: ${presetId}`);
@@ -815,6 +1091,7 @@ export function applyPresetWithStaticShell(
   let postHtml = tpl.post_template_html || DEFAULT_POST_TEMPLATE;
   let cardHtml = tpl.card_template_html || DEFAULT_CARD_TEMPLATE;
   let homeHtml = tpl.home_template_html || DEFAULT_HOME_TEMPLATE;
+  let archiveHtml = tpl.archive_template_html || DEFAULT_ARCHIVE_TEMPLATE;
   const notes: string[] = [];
 
   if (scope === 'both' || scope === 'grid_only') {
@@ -880,12 +1157,20 @@ ${responsiveHeaderOffsetSnippet}
     }
   }
 
+  if (scope === 'both' || scope === 'archive_only') {
+    archiveHtml = buildArchiveFromSubpageShell(postShellSourceHtml);
+    notes.push(
+      `Đã dựng Trang Tin tức tổng hợp (Archive chuẩn Elysian 3 cột + lọc Chuyên mục + Phân trang) với Header/Footer trang con!`
+    );
+  }
+
   const saved = saveWebsiteTemplate({
     ...tpl,
     template_mode: 'custom_wp',
     post_template_html: postHtml,
     card_template_html: cardHtml,
-    home_template_html: homeHtml
+    home_template_html: homeHtml,
+    archive_template_html: archiveHtml
   });
 
   return { template: saved, report: notes };
@@ -941,13 +1226,82 @@ function extractSiteShell(html: string) {
   };
 }
 
-export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'): string {
+function renderArchivePages(params: {
+  archiveTpl: string;
+  cardTpl: string;
+  items: IndexItem[];
+  site: WebsiteRecord | undefined;
+  websiteId: string;
+  archivePath: string;
+  perPage: number;
+}): Array<{ relFile: string; html: string; url: string }> {
+  const normArchive = normalizeArchiveRoute(params.archivePath);
+  if (!normArchive) return [];
+  const baseSlug = normArchive.replace(/^\/+|\/+$/g, '');
+  const perPage = Math.max(1, params.perPage || 9);
+  const totalPages = Math.max(1, Math.ceil(params.items.length / perPage));
+  const domain = (params.site?.domain || '').replace(/\/+$/, '');
+  const siteName = params.site?.website_name || params.websiteId;
+
+  // Build unique category filter pills
+  const cats = Array.from(new Set(params.items.map((i) => i.category).filter(Boolean)));
+  const catsHtml = [
+    `<button type="button" class="pcms-archive-cat-btn is-active" data-cat="__ALL__">Tất cả (${params.items.length})</button>`,
+    ...cats.map(
+      (c) => `<button type="button" class="pcms-archive-cat-btn" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`
+    )
+  ].join('\n');
+
+  const out: Array<{ relFile: string; html: string; url: string }> = [];
+  for (let p = 1; p <= totalPages; p++) {
+    const slice = params.items.slice((p - 1) * perPage, p * perPage);
+    const cardsHtml = slice.map((it) => renderCard(params.cardTpl, it)).join('\n');
+    const pageHref = (num: number) => (num === 1 ? `/${baseSlug}/` : `/${baseSlug}/${num}/`);
+
+    const pagParts: string[] = [];
+    if (totalPages > 1) {
+      if (p > 1) pagParts.push(`<a class="page-numbers pcms-page-link prev" href="${pageHref(p - 1)}">&laquo; Trước</a>`);
+      for (let i = 1; i <= totalPages; i++) {
+        if (i === p) {
+          pagParts.push(`<span aria-current="page" class="page-numbers current pcms-page-link is-current">${i}</span>`);
+        } else {
+          pagParts.push(`<a class="page-numbers pcms-page-link" href="${pageHref(i)}">${i}</a>`);
+        }
+      }
+      if (p < totalPages) pagParts.push(`<a class="page-numbers pcms-page-link next" href="${pageHref(p + 1)}">Sau &raquo;</a>`);
+    }
+
+    const pageTitle = p === 1 ? `Tin tức — ${siteName}` : `Tin tức (Trang ${p}) — ${siteName}`;
+    const canonical = domain ? `${domain}${pageHref(p)}` : pageHref(p);
+    const seoHead = [
+      `<title>${escapeHtml(pageTitle)}</title>`,
+      `<meta name="description" content="${escapeHtml(`Tổng hợp tin tức, cập nhật mới nhất từ ${siteName}`)}" />`,
+      `<link rel="canonical" href="${escapeHtml(canonical)}" />`
+    ].join('\n  ');
+
+    const rendered = params.archiveTpl
+      .replace(/\{\{SEO_HEAD\}\}/g, seoHead)
+      .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(siteName))
+      .replace(/\{\{ARCHIVE_TITLE\}\}/g, p === 1 ? 'Tin tức &amp; Cập nhật' : `Tin tức — Trang ${p}`)
+      .replace(/\{\{ARCHIVE_CATEGORIES\}\}/g, catsHtml)
+      .replace(/\{\{ARCHIVE_GRID_CARDS\}\}/g, cardsHtml)
+      .replace(/\{\{ARCHIVE_PAGINATION\}\}/g, pagParts.join('\n'));
+
+    const finalHtml = normalizeRootAssetUrls(injectBrandTypographySync(rendered));
+    const relFile = p === 1 ? `${baseSlug}/index.html` : `${baseSlug}/${p}/index.html`;
+    out.push({ relFile, html: finalHtml, url: canonical });
+  }
+  return out;
+}
+
+export function renderTemplatePreview(websiteId: string, target: 'post' | 'home' | 'archive'): string {
   const site = getWebsite(websiteId);
   const tpl = getWebsiteTemplate(websiteId);
   const isCustom = tpl.template_mode === 'custom_wp';
   const postTpl = isCustom && tpl.post_template_html ? tpl.post_template_html : DEFAULT_POST_TEMPLATE;
   const cardTpl = isCustom && tpl.card_template_html ? tpl.card_template_html : DEFAULT_CARD_TEMPLATE;
   const homeTpl = isCustom && tpl.home_template_html ? tpl.home_template_html : DEFAULT_HOME_TEMPLATE;
+  const archiveTpl = tpl.archive_template_html || DEFAULT_ARCHIVE_TEMPLATE;
 
   const articles = listArticles(websiteId);
   const realItems = articles.map((a) => articleToIndexItem(a, site));
@@ -962,6 +1316,20 @@ export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'
       ? `/api/templates/${encodeURIComponent(websiteId)}/static/`
       : '';
   const baseTag = staticPrefix ? `<base href="${staticPrefix}" />` : '';
+
+  if (target === 'archive') {
+    const pages = renderArchivePages({
+      archiveTpl,
+      cardTpl,
+      items: indexItems,
+      site,
+      websiteId,
+      archivePath: tpl.archive_path || '/tin-tuc/',
+      perPage: tpl.archive_per_page || 9
+    });
+    const firstHtml = pages[0]?.html || DEFAULT_ARCHIVE_TEMPLATE;
+    return rewritePreviewAssetUrls(injectBaseTag(firstHtml, baseTag), staticPrefix);
+  }
 
   if (target === 'home') {
     const cardsHtml = indexItems
@@ -1286,10 +1654,31 @@ export async function buildLocalStaticSite(websiteId: string) {
   fs.writeFileSync(path.join(outDir, 'index.html'), homeHtml, 'utf8');
   writtenFiles.push('index.html');
 
+  // 3b. Render News Archive / Listing Pages (e.g. /tin-tuc/index.html, /tin-tuc/2/index.html, ...)
+  const archivePages = renderArchivePages({
+    archiveTpl: tpl.archive_template_html || DEFAULT_ARCHIVE_TEMPLATE,
+    cardTpl,
+    items: indexItems,
+    site,
+    websiteId,
+    archivePath: tpl.archive_path || '',
+    perPage: tpl.archive_per_page || 9
+  });
+  for (const ap of archivePages) {
+    const fullArchiveFile = path.join(outDir, ap.relFile);
+    fs.mkdirSync(path.dirname(fullArchiveFile), { recursive: true });
+    fs.writeFileSync(fullArchiveFile, ap.html, 'utf8');
+    writtenFiles.push(ap.relFile);
+  }
+
   // 4. Write sitemap.xml & robots.txt
   const domain = (site.domain || '').replace(/\/+$/, '');
+  const archiveSitemapEntry = archivePages[0]
+    ? [`  <url>\n    <loc>${escapeHtml(archivePages[0].url)}</loc>\n    <changefreq>daily</changefreq>\n    <priority>0.9</priority>\n  </url>`]
+    : [];
   const sitemapItems = [
     `  <url>\n    <loc>${escapeHtml(domain)}/</loc>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>`,
+    ...archiveSitemapEntry,
     ...indexItems.map(
       (it) =>
         `  <url>\n    <loc>${escapeHtml(it.url)}</loc>\n    <lastmod>${escapeHtml(it.isoDate)}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`
@@ -1422,10 +1811,28 @@ export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: 
   );
   files.push({ path: 'index.html', content: homeHtml, contentType: 'text/html; charset=utf-8' });
 
+  // 3b. News Archive / Listing Pages (e.g. /tin-tuc/index.html, /tin-tuc/2/index.html, ...)
+  const archivePages = renderArchivePages({
+    archiveTpl: tpl.archive_template_html || DEFAULT_ARCHIVE_TEMPLATE,
+    cardTpl,
+    items: indexItems,
+    site,
+    websiteId,
+    archivePath: tpl.archive_path || '',
+    perPage: tpl.archive_per_page || 9
+  });
+  for (const ap of archivePages) {
+    files.push({ path: ap.relFile, content: ap.html, contentType: 'text/html; charset=utf-8' });
+  }
+
   // 4. sitemap.xml & robots.txt
   const domain = (site.domain || '').replace(/\/+$/, '');
+  const archiveSitemapEntry = archivePages[0]
+    ? [`  <url>\n    <loc>${escapeHtml(archivePages[0].url)}</loc>\n    <changefreq>daily</changefreq>\n    <priority>0.9</priority>\n  </url>`]
+    : [];
   const sitemapItems = [
     `  <url>\n    <loc>${escapeHtml(domain)}/</loc>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>`,
+    ...archiveSitemapEntry,
     ...indexItems.map(
       (it) =>
         `  <url>\n    <loc>${escapeHtml(it.url)}</loc>\n    <lastmod>${escapeHtml(it.isoDate)}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`

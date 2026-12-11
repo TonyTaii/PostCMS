@@ -24,7 +24,7 @@ interface Props {
 }
 
 type StudioTab = 'library' | 'preview' | 'source';
-type SourceFileTab = 'post' | 'card' | 'home';
+type SourceFileTab = 'post' | 'card' | 'home' | 'archive';
 
 const PLACEHOLDERS: Record<SourceFileTab, Array<{ tag: string; desc: string }>> = {
   post: [
@@ -50,6 +50,14 @@ const PLACEHOLDERS: Record<SourceFileTab, Array<{ tag: string; desc: string }>> 
   home: [
     { tag: '{{SITE_NAME}}', desc: 'Tên website' },
     { tag: '{{NEWS_GRID_CARDS}}', desc: 'Vị trí chèn Grid Loop Cards tin mới nhất' }
+  ],
+  archive: [
+    { tag: '{{SEO_HEAD}}', desc: 'Title, Meta, Canonical trang Tin tức' },
+    { tag: '{{SITE_NAME}}', desc: 'Tên website' },
+    { tag: '{{ARCHIVE_TITLE}}', desc: 'Tiêu đề H1 trang Tin tức (vd: Tin tức & Cập nhật)' },
+    { tag: '{{ARCHIVE_CATEGORIES}}', desc: 'Nút lọc Chuyên mục tức thì' },
+    { tag: '{{ARCHIVE_GRID_CARDS}}', desc: 'Lưới danh sách bài viết của trang hiện tại' },
+    { tag: '{{ARCHIVE_PAGINATION}}', desc: 'Thanh phân trang (1, 2, 3...)' }
   ]
 };
 
@@ -62,10 +70,10 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
   >([]);
 
   const [samplePostPath, setSamplePostPath] = useState('');
-  const [presetId, setPresetId] = useState('modern_magazine');
-  const [presetScope, setPresetScope] = useState<'both' | 'post_only' | 'grid_only'>('both');
+  const [presetId, setPresetId] = useState('elysian_biophilic');
+  const [presetScope, setPresetScope] = useState<'both' | 'post_only' | 'grid_only' | 'archive_only'>('both');
   const [studioTab, setStudioTab] = useState<StudioTab>('library');
-  const [previewTarget, setPreviewTarget] = useState<'post' | 'home'>('post');
+  const [previewTarget, setPreviewTarget] = useState<'post' | 'home' | 'archive'>('post');
   const [sourceTab, setSourceTab] = useState<SourceFileTab>('post');
   const [previewNonce, setPreviewNonce] = useState(1);
 
@@ -132,6 +140,9 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
         post_template_html: tpl.post_template_html,
         card_template_html: tpl.card_template_html,
         home_template_html: tpl.home_template_html,
+        archive_path: tpl.archive_path,
+        archive_template_html: tpl.archive_template_html,
+        archive_per_page: tpl.archive_per_page,
         home_grid_limit: tpl.home_grid_limit,
         related_limit: tpl.related_limit
       });
@@ -280,12 +291,19 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
   }
 
   const activeSourceValue =
-    sourceTab === 'post' ? tpl.post_template_html : sourceTab === 'card' ? tpl.card_template_html : tpl.home_template_html;
+    sourceTab === 'post'
+      ? tpl.post_template_html
+      : sourceTab === 'card'
+        ? tpl.card_template_html
+        : sourceTab === 'archive'
+          ? tpl.archive_template_html
+          : tpl.home_template_html;
 
   function updateActiveSource(val: string) {
     if (!tpl) return;
     if (sourceTab === 'post') setTpl({ ...tpl, post_template_html: val });
     else if (sourceTab === 'card') setTpl({ ...tpl, card_template_html: val });
+    else if (sourceTab === 'archive') setTpl({ ...tpl, archive_template_html: val });
     else setTpl({ ...tpl, home_template_html: val });
   }
 
@@ -622,6 +640,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
                     onChange={(e) => setPresetId(e.target.value)}
                     className="flex-1 rounded-lg border bg-white px-2.5 py-1.5 text-xs font-semibold"
                   >
+                    <option value="elysian_biophilic">Elysian Biophilic Luxury (Chuẩn Elysian)</option>
                     <option value="modern_magazine">Modern Magazine (3 cột bo tròn)</option>
                     <option value="real_estate_luxury">Real Estate Luxury (BĐS sang trọng)</option>
                     <option value="editorial_classic">Editorial Classic (Báo điện tử ngang)</option>
@@ -629,12 +648,13 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
                   </select>
                   <select
                     value={presetScope}
-                    onChange={(e) => setPresetScope(e.target.value as 'both' | 'post_only' | 'grid_only')}
+                    onChange={(e) => setPresetScope(e.target.value as 'both' | 'post_only' | 'grid_only' | 'archive_only')}
                     className="rounded-lg border bg-white px-2 py-1.5 text-xs font-semibold"
                   >
-                    <option value="both">Bài viết + Grid</option>
+                    <option value="both">Tất cả (Post + Grid + Trang Tin tức)</option>
                     <option value="post_only">Chỉ Bài viết</option>
                     <option value="grid_only">Chỉ Grid Card</option>
+                    <option value="archive_only">Chỉ Trang Tin tức (Archive)</option>
                   </select>
                   <button
                     disabled={Boolean(busy)}
@@ -643,6 +663,30 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
                   >
                     🎨 Áp dụng Preset
                   </button>
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label className="text-[10px] font-bold text-slate-600">
+                      Đường dẫn Trang Tin tức (vd <code>/tin-tuc/</code>, <code>/news/</code>, <code>/blog/</code> — để trống để tắt)
+                    </label>
+                    <input
+                      value={tpl.archive_path}
+                      onChange={(e) => setTpl({ ...tpl, archive_path: e.target.value })}
+                      placeholder="/tin-tuc/"
+                      className="mt-0.5 w-full rounded-lg border bg-white px-2.5 py-1 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-600">Số bài / trang Archive</label>
+                    <input
+                      type="number"
+                      min={3}
+                      max={30}
+                      value={tpl.archive_per_page || 9}
+                      onChange={(e) => setTpl({ ...tpl, archive_per_page: Number(e.target.value) || 9 })}
+                      className="mt-0.5 w-full rounded-lg border bg-white px-2 py-1 text-xs font-semibold"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -704,6 +748,14 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
                 >
                   Trang Chủ (+ Grid Loop Cards)
                 </button>
+                <button
+                  onClick={() => setPreviewTarget('archive')}
+                  className={`rounded-lg px-3 py-1 font-semibold ${
+                    previewTarget === 'archive' ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  Trang Tin Tức tổng hợp ({tpl.archive_path || '/tin-tuc/'})
+                </button>
               </div>
               <button
                 onClick={() => setPreviewNonce((n) => n + 1)}
@@ -726,7 +778,8 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
                 [
                   ['post', 'post.template.html'],
                   ['card', 'card.template.html'],
-                  ['home', 'home.template.html']
+                  ['home', 'home.template.html'],
+                  ['archive', 'archive.template.html']
                 ] as Array<[SourceFileTab, string]>
               ).map(([k, lbl]) => (
                 <button

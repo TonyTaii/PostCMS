@@ -229,7 +229,7 @@ export const api = {
       `/api/templates/${encodeURIComponent(websiteId)}/auto-fix`,
       { method: 'POST' }
     ),
-  applyTemplatePreset: (websiteId: string, presetId: string, scope: 'both' | 'post_only' | 'grid_only') =>
+  applyTemplatePreset: (websiteId: string, presetId: string, scope: 'both' | 'post_only' | 'grid_only' | 'archive_only') =>
     req<{ template: WebsiteTemplateRecord; report: string[] }>(
       `/api/templates/${encodeURIComponent(websiteId)}/apply-preset`,
       { method: 'POST', body: JSON.stringify({ presetId, scope }) }
@@ -248,6 +248,9 @@ export const api = {
     post_template_html: string;
     card_template_html: string;
     home_template_html: string;
+    archive_path?: string;
+    archive_template_html?: string;
+    archive_per_page?: number;
     home_grid_limit?: number;
     related_limit?: number;
   }) =>
