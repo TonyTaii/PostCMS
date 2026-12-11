@@ -291,6 +291,231 @@ export async function provisionBunnyForWebsite(
   };
 }
 
+export interface BunnyPullZoneHostname {
+  id: number;
+  value: string;
+  isSystemHostname: boolean;
+  hasCertificate: boolean;
+  forceSSL: boolean;
+}
+
+export interface BunnyPullZoneDomainInfo {
+  websiteId: string;
+  pullZoneId: string;
+  pullZoneName: string;
+  defaultHostname: string;
+  defaultUrl: string;
+  hostnames: BunnyPullZoneHostname[];
+  customDomains: BunnyPullZoneHostname[];
+  usingCustomDomain: boolean;
+  primaryDomain: string;
+}
+
+function getBunnyAccountKeyOrThrow(): string {
+  const key = getSetting('BUNNY_ACCOUNT_KEY').trim();
+  if (!key) {
+    throw new Error('Chưa cấu hình "Bunny Account API Key" trong tab Cài đặt & Keys → Mục 3.');
+  }
+  return key;
+}
+
+async function bunnyAccountRequest<T>(method: string, apiPath: string, body?: unknown) {
+  const accountKey = getBunnyAccountKeyOrThrow();
+  const resp = await fetch(`https://api.bunny.net${apiPath}`, {
+    method,
+    headers: {
+      AccessKey: accountKey,
+      Accept: 'application/json',
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {})
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+  });
+  const text = await resp.text();
+  let data = {} as T;
+  try {
+    data = JSON.parse(text) as T;
+  } catch {
+    // non-json response
+  }
+  return { status: resp.status, data, text };
+}
+
+export async function getBunnyPullZoneInfo(websiteId: string): Promise<BunnyPullZoneDomainInfo> {
+  const site = getWebsite(websiteId);
+  if (!site || site.storage_type !== 'bunny') {
+    throw new Error('Chỉ áp dụng cho website dùng Bunny.');
+  }
+  const pullZoneId = (site.bunny_pull_zone_id || '').trim();
+  if (!pullZoneId) {
+    throw new Error(`Website "${websiteId}" chưa có Bunny Pull Zone ID. Hãy bấm "Tạo Bunny Auto" trước.`);
+  }
+
+  type RawPz = {
+    Id: number;
+    Name: string;
+    Hostnames?: Array<{
+      Id: number;
+      Value: string;
+      IsSystemHostname?: boolean;
+      HasCertificate?: boolean;
+      ForceSSL?: boolean;
+    }>;
+    Message?: string;
+  };
+  const res = await bunnyAccountRequest<RawPz>('GET', `/pullzone/${encodeURIComponent(pullZoneId)}`);
+  if (res.status !== 200) {
+    throw new Error(`Không đọc được Bunny Pull Zone ${pullZoneId} (HTTP ${res.status}): ${res.data?.Message || res.text.slice(0, 200)}`);
+  }
+
+  const hostnames: BunnyPullZoneHostname[] = (res.data.Hostnames || []).map((h) => ({
+    id: h.Id,
+    value: h.Value,
+    isSystemHostname: Boolean(h.IsSystemHostname || h.Value.endsWith('.b-cdn.net')),
+    hasCertificate: Boolean(h.HasCertificate),
+    forceSSL: Boolean(h.ForceSSL)
+  }));
+  const defaultHostObj = hostnames.find((h) => h.isSystemHostname) || hostnames[0];
+  const defaultHostname = defaultHostObj?.value || `${res.data.Name || site.bunny_storage_zone || websiteId}.b-cdn.net`;
+  const defaultUrl = `https://${defaultHostname}`;
+  const customDomains = hostnames.filter((h) => !h.isSystemHostname);
+
+  // Auto-sync preview_url to the authoritative Bunny default hostname
+  if (site.preview_url !== defaultUrl) {
+    upsertWebsite({ ...site, preview_url: defaultUrl });
+  }
+
+  const primaryClean = (site.domain || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+  const usingCustomDomain = Boolean(
+    customDomains.length > 0 && primaryClean && !primaryClean.endsWith('.b-cdn.net')
+  );
+
+  return {
+    websiteId,
+    pullZoneId: String(res.data.Id || pullZoneId),
+    pullZoneName: res.data.Name || '',
+    defaultHostname,
+    defaultUrl,
+    hostnames,
+    customDomains,
+    usingCustomDomain,
+    primaryDomain: site.domain || defaultUrl
+  };
+}
+
+export async function addBunnyCustomDomain(
+  websiteId: string,
+  opts: { hostname: string; enableSsl: boolean; setAsPrimaryDomain?: boolean }
+) {
+  const site = getWebsite(websiteId);
+  if (!site || site.storage_type !== 'bunny') {
+    throw new Error('Chỉ áp dụng cho website dùng Bunny.');
+  }
+  const pullZoneId = (site.bunny_pull_zone_id || '').trim();
+  if (!pullZoneId) {
+    throw new Error(`Website "${websiteId}" chưa có Bunny Pull Zone ID.`);
+  }
+  const cleanHost = (opts.hostname || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+  if (!cleanHost || !cleanHost.includes('.')) {
+    throw new Error('Tên miền Custom Domain không hợp lệ (ví dụ: elysian.vn hoặc www.elysian.vn).');
+  }
+
+  const addRes = await bunnyAccountRequest<{ Message?: string }>(
+    'POST',
+    `/pullzone/${encodeURIComponent(pullZoneId)}/addHostname`,
+    { Hostname: cleanHost }
+  );
+  if (addRes.status !== 200 && addRes.status !== 204 && !String(addRes.data?.Message || '').toLowerCase().includes('already')) {
+    throw new Error(`Không thêm được hostname "${cleanHost}" (HTTP ${addRes.status}): ${addRes.data?.Message || addRes.text.slice(0, 200)}`);
+  }
+
+  let sslNote = 'Chưa bật SSL/HTTPS (theo lựa chọn của bạn).';
+  if (opts.enableSsl) {
+    const certRes = await bunnyAccountRequest<{ Message?: string }>(
+      'GET',
+      `/pullzone/loadFreeCertificate?hostname=${encodeURIComponent(cleanHost)}`
+    );
+    const forceRes = await bunnyAccountRequest<{ Message?: string }>(
+      'POST',
+      `/pullzone/${encodeURIComponent(pullZoneId)}/setForceSSL`,
+      { Hostname: cleanHost, ForceSSL: true }
+    );
+    if (certRes.status === 200 || certRes.status === 204) {
+      sslNote = `Đã cấp chứng chỉ SSL/HTTPS miễn phí & bật Force SSL (${forceRes.status === 200 || forceRes.status === 204 ? 'OK' : 'chờ kích hoạt'}).`;
+    } else {
+      sslNote = `Đã gắn domain, nhưng cấp Free SSL báo HTTP ${certRes.status}: ${certRes.data?.Message || 'Hãy trỏ DNS CNAME về trang gốc .b-cdn.net trước rồi bấm Cấp SSL lại.'}`;
+    }
+  }
+
+  if (opts.setAsPrimaryDomain !== false) {
+    const nextDomain = `${opts.enableSsl ? 'https' : 'http'}://${cleanHost}`;
+    const updated: WebsiteRecord = {
+      ...site,
+      domain: nextDomain,
+      image_public_base_url: `${nextDomain}/media`
+    };
+    upsertWebsite(updated);
+    try {
+      await syncWebsiteConfigToWorker(updated);
+    } catch {
+      // non-fatal
+    }
+  }
+
+  const info = await getBunnyPullZoneInfo(websiteId);
+  return { info, hostname: cleanHost, sslNote };
+}
+
+export async function removeBunnyCustomDomain(websiteId: string, hostname: string) {
+  const site = getWebsite(websiteId);
+  if (!site || !site.bunny_pull_zone_id) {
+    throw new Error('Website chưa có Bunny Pull Zone ID.');
+  }
+  const cleanHost = (hostname || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  const res = await bunnyAccountRequest<{ Message?: string }>(
+    'DELETE',
+    `/pullzone/${encodeURIComponent(site.bunny_pull_zone_id)}/removeHostname`,
+    { Hostname: cleanHost }
+  );
+  if (res.status !== 200 && res.status !== 204) {
+    throw new Error(`Không xóa được hostname "${cleanHost}" (HTTP ${res.status}): ${res.data?.Message || res.text.slice(0, 200)}`);
+  }
+  const info = await getBunnyPullZoneInfo(websiteId);
+  return { info };
+}
+
+export async function updateBunnyDomainSsl(
+  websiteId: string,
+  opts: { hostname: string; forceSsl: boolean; requestFreeCert?: boolean }
+) {
+  const site = getWebsite(websiteId);
+  if (!site || !site.bunny_pull_zone_id) {
+    throw new Error('Website chưa có Bunny Pull Zone ID.');
+  }
+  const cleanHost = (opts.hostname || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  let certMsg = '';
+  if (opts.requestFreeCert) {
+    const certRes = await bunnyAccountRequest<{ Message?: string }>(
+      'GET',
+      `/pullzone/loadFreeCertificate?hostname=${encodeURIComponent(cleanHost)}`
+    );
+    if (certRes.status === 200 || certRes.status === 204) {
+      certMsg = 'Đã cấp chứng chỉ SSL miễn phí thành công.';
+    } else {
+      certMsg = `Cấp SSL báo HTTP ${certRes.status}: ${certRes.data?.Message || 'Kiểm tra lại DNS CNAME.'}`;
+    }
+  }
+  const forceRes = await bunnyAccountRequest<{ Message?: string }>(
+    'POST',
+    `/pullzone/${encodeURIComponent(site.bunny_pull_zone_id)}/setForceSSL`,
+    { Hostname: cleanHost, ForceSSL: Boolean(opts.forceSsl) }
+  );
+  if (forceRes.status !== 200 && forceRes.status !== 204) {
+    throw new Error(`Cập nhật Force SSL thất bại (HTTP ${forceRes.status}): ${forceRes.data?.Message || forceRes.text.slice(0, 200)}`);
+  }
+  const info = await getBunnyPullZoneInfo(websiteId);
+  return { info, certMsg };
+}
+
 export async function purgeWebsiteCache(websiteId: string) {
   const site = getWebsite(websiteId);
   if (!site || site.storage_type !== 'bunny') {

@@ -1256,10 +1256,90 @@ function renderArchivePages(params: {
     )
   ].join('\n');
 
+  const archiveGridFixStyle = `<style id="pcms-archive-grid-fix">
+.elementor-posts-container.elementor-grid,
+.elementor-loop-container.elementor-grid,
+.pcms-archive-grid {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 24px !important;
+  align-items: stretch !important;
+  position: static !important;
+  height: auto !important;
+  padding-bottom: 0 !important;
+}
+.elementor-posts-container.elementor-grid > *,
+.elementor-loop-container.elementor-grid > *,
+.pcms-archive-grid > * {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  margin: 0 !important;
+  position: static !important;
+  top: auto !important;
+  left: auto !important;
+  transform: none !important;
+  box-sizing: border-box !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 12px;
+  overflow: hidden;
+  padding: 14px;
+  gap: 10px;
+}
+.elementor-posts-container.elementor-grid img,
+.elementor-loop-container.elementor-grid img,
+.pcms-archive-grid img {
+  width: 100% !important;
+  height: 210px !important;
+  object-fit: cover !important;
+  border-radius: 8px !important;
+  display: block !important;
+}
+.elementor-posts-container.elementor-grid h2,
+.elementor-posts-container.elementor-grid h3,
+.elementor-posts-container.elementor-grid h4,
+.elementor-posts-container.elementor-grid h5 {
+  margin: 6px 0 4px !important;
+  line-height: 1.4 !important;
+}
+.elementor-posts-container.elementor-grid .elementor-pagination,
+nav.elementor-pagination {
+  display: flex !important;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 32px !important;
+}
+@media (max-width: 1024px) {
+  .elementor-posts-container.elementor-grid,
+  .elementor-loop-container.elementor-grid,
+  .pcms-archive-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+@media (max-width: 640px) {
+  .elementor-posts-container.elementor-grid,
+  .elementor-loop-container.elementor-grid,
+  .pcms-archive-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+</style>`;
+
   const out: Array<{ relFile: string; html: string; url: string }> = [];
   for (let p = 1; p <= totalPages; p++) {
     const slice = params.items.slice((p - 1) * perPage, p * perPage);
-    const cardsHtml = slice.map((it) => renderCard(params.cardTpl, it)).join('\n');
+    // Strip Swiper-only slide classes/inline widths when rendering cards inside a CSS Grid Archive page
+    const cardsHtml = slice
+      .map((it) =>
+        renderCard(params.cardTpl, it)
+          .replace(/\bswiper-slide(?:-[a-z0-9_-]+)?\b/gi, '')
+          .replace(/\sstyle="[^"]*width\s*:[^"]*"/gi, '')
+      )
+      .join('\n');
     const pageHref = (num: number) => (num === 1 ? `/${baseSlug}/` : `/${baseSlug}/${num}/`);
 
     const pagParts: string[] = [];
@@ -1283,13 +1363,20 @@ function renderArchivePages(params: {
       `<link rel="canonical" href="${escapeHtml(canonical)}" />`
     ].join('\n  ');
 
-    const rendered = params.archiveTpl
+    let rendered = params.archiveTpl
+      .replace(/\belementor-posts-masonry\b/gi, '')
       .replace(/\{\{SEO_HEAD\}\}/g, seoHead)
       .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(siteName))
       .replace(/\{\{ARCHIVE_TITLE\}\}/g, p === 1 ? 'Tin tức &amp; Cập nhật' : `Tin tức — Trang ${p}`)
       .replace(/\{\{ARCHIVE_CATEGORIES\}\}/g, catsHtml)
       .replace(/\{\{ARCHIVE_GRID_CARDS\}\}/g, cardsHtml)
       .replace(/\{\{ARCHIVE_PAGINATION\}\}/g, pagParts.join('\n'));
+
+    if (!rendered.includes('id="pcms-archive-grid-fix"')) {
+      rendered = /<\/head>/i.test(rendered)
+        ? rendered.replace(/<\/head>/i, `${archiveGridFixStyle}\n</head>`)
+        : `${archiveGridFixStyle}\n${rendered}`;
+    }
 
     const finalHtml = normalizeRootAssetUrls(injectBrandTypographySync(rendered));
     const relFile = p === 1 ? `${baseSlug}/index.html` : `${baseSlug}/${p}/index.html`;

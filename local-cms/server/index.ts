@@ -32,17 +32,21 @@ import { generateArticle, generateSeo, rewriteDraftInMemory, type RewriteDraftIn
 import { assertSafeUrl, extractSourceForArticle } from './services/extractor.js';
 import { executeMigration, scanMigration, type ExecuteMigrationRequest, type ScanMigrationRequest } from './services/migration.js';
 import {
+  addBunnyCustomDomain,
   cancelPendingJobs,
   checkWorkerHealth,
   createBatch,
   deleteWebsiteConfigOnWorker,
+  getBunnyPullZoneInfo,
   processBatch,
   provisionBunnyForWebsite,
   publishWebsiteTemplateToBunny,
   purgeWebsiteCache,
   rebuildWebsite,
+  removeBunnyCustomDomain,
   retryFailedJobs,
-  syncWebsiteConfigToWorker
+  syncWebsiteConfigToWorker,
+  updateBunnyDomainSsl
 } from './services/publisher.js';
 import {
   cancelStaticPressJob,
@@ -218,6 +222,40 @@ app.post('/api/websites/:websiteId/provision-bunny', async (c) => {
   };
   const res = await provisionBunnyForWebsite(websiteId, body);
   return c.json({ ok: true, provision: res });
+});
+
+app.get('/api/websites/:websiteId/bunny/domains', async (c) => {
+  const info = await getBunnyPullZoneInfo(c.req.param('websiteId'));
+  return c.json({ ok: true, info });
+});
+
+app.post('/api/websites/:websiteId/bunny/domains', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as {
+    hostname: string;
+    enableSsl?: boolean;
+    setAsPrimaryDomain?: boolean;
+  };
+  const result = await addBunnyCustomDomain(websiteId, {
+    hostname: body.hostname || '',
+    enableSsl: body.enableSsl !== false,
+    setAsPrimaryDomain: body.setAsPrimaryDomain !== false
+  });
+  return c.json({ ok: true, ...result });
+});
+
+app.delete('/api/websites/:websiteId/bunny/domains', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as { hostname: string };
+  const result = await removeBunnyCustomDomain(websiteId, body.hostname || '');
+  return c.json({ ok: true, ...result });
+});
+
+app.post('/api/websites/:websiteId/bunny/domains/ssl', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as { hostname: string; forceSsl: boolean; requestFreeCert?: boolean };
+  const result = await updateBunnyDomainSsl(websiteId, body);
+  return c.json({ ok: true, ...result });
 });
 
 // --- ARTICLES ---

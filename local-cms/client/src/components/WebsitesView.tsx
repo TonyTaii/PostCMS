@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Cloud, Globe, Loader2, Plus, Trash2, Zap } from 'lucide-react';
+import { Cloud, ExternalLink, Globe, Loader2, Lock, Plus, RefreshCw, ShieldCheck, Trash2, X, Zap } from 'lucide-react';
 import type { WebsiteRecord } from '../../../server/types.js';
 import { api, type WebsiteWithStats } from '../api.js';
 
@@ -36,6 +36,85 @@ export function WebsitesView({ websites, onChanged }: Props) {
   const [bunnyKey, setBunnyKey] = useState('');
   const [provisioningId, setProvisioningId] = useState('');
   const [msg, setMsg] = useState('');
+
+  // Bunny Custom Domain & SSL/HTTPS panel state
+  type BunnyDomainInfo = Awaited<ReturnType<typeof api.getBunnyDomains>>['info'];
+  const [domainPanelSiteId, setDomainPanelSiteId] = useState('');
+  const [domainInfo, setDomainInfo] = useState<BunnyDomainInfo | null>(null);
+  const [domainBusy, setDomainBusy] = useState(false);
+  const [newCustomDomain, setNewCustomDomain] = useState('');
+  const [newDomainEnableSsl, setNewDomainEnableSsl] = useState<boolean>(true);
+  const [newDomainSetPrimary, setNewDomainSetPrimary] = useState<boolean>(true);
+
+  async function openBunnyDomainsPanel(websiteId: string) {
+    setDomainPanelSiteId(websiteId);
+    setDomainInfo(null);
+    setNewCustomDomain('');
+    setNewDomainEnableSsl(true);
+    setNewDomainSetPrimary(true);
+    setDomainBusy(true);
+    try {
+      const res = await api.getBunnyDomains(websiteId);
+      setDomainInfo(res.info);
+      onChanged();
+    } catch (err) {
+      setMsg(`Lỗi tải thông tin Bunny Domain: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setDomainBusy(false);
+    }
+  }
+
+  async function handleAddCustomDomain() {
+    if (!domainPanelSiteId || !newCustomDomain.trim()) {
+      setMsg('Hãy nhập Custom Domain (ví dụ: elysian.vn).');
+      return;
+    }
+    setDomainBusy(true);
+    try {
+      const res = await api.addBunnyCustomDomain(domainPanelSiteId, {
+        hostname: newCustomDomain.trim(),
+        enableSsl: newDomainEnableSsl,
+        setAsPrimaryDomain: newDomainSetPrimary
+      });
+      setDomainInfo(res.info);
+      setNewCustomDomain('');
+      setMsg(`✅ Đã gắn "${res.hostname}" lên Bunny Pull Zone! ${res.sslNote}`);
+      onChanged();
+    } catch (err) {
+      setMsg(`Lỗi gắn Custom Domain: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setDomainBusy(false);
+    }
+  }
+
+  async function handleRemoveCustomDomain(hostname: string) {
+    if (!domainPanelSiteId || !confirm(`Gỡ Custom Domain "${hostname}" khỏi Bunny Pull Zone?`)) return;
+    setDomainBusy(true);
+    try {
+      const res = await api.removeBunnyCustomDomain(domainPanelSiteId, hostname);
+      setDomainInfo(res.info);
+      setMsg(`Đã gỡ Custom Domain "${hostname}" khỏi Bunny.`);
+      onChanged();
+    } catch (err) {
+      setMsg(`Lỗi gỡ domain: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setDomainBusy(false);
+    }
+  }
+
+  async function handleUpdateSsl(hostname: string, forceSsl: boolean, requestFreeCert = false) {
+    if (!domainPanelSiteId) return;
+    setDomainBusy(true);
+    try {
+      const res = await api.updateBunnyDomainSsl(domainPanelSiteId, { hostname, forceSsl, requestFreeCert });
+      setDomainInfo(res.info);
+      setMsg(res.certMsg || `Đã ${forceSsl ? 'bật' : 'tắt'} Force HTTPS (SSL) cho "${hostname}".`);
+    } catch (err) {
+      setMsg(`Lỗi cập nhật SSL: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setDomainBusy(false);
+    }
+  }
 
   async function handleSave() {
     if (!editing) return;
@@ -123,6 +202,234 @@ export function WebsitesView({ websites, onChanged }: Props) {
 
       {msg && <div className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">{msg}</div>}
 
+      {/* Bunny Custom Domain & SSL/HTTPS Management Panel */}
+      {domainPanelSiteId && (
+        <div className="space-y-4 rounded-xl border border-indigo-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-indigo-600" />
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Cài đặt Bunny Domain &amp; Chứng chỉ HTTPS (SSL/TLS) — <span className="font-mono text-indigo-700">{domainPanelSiteId}</span>
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Quản lý trang gốc <code>.b-cdn.net</code>, gắn Custom Domain riêng và bật/cấp chứng chỉ HTTPS trực tiếp qua Bunny API.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={domainBusy}
+                onClick={() => void openBunnyDomainsPanel(domainPanelSiteId)}
+                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${domainBusy ? 'animate-spin' : ''}`} /> Tải lại từ Bunny
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDomainPanelSiteId('');
+                  setDomainInfo(null);
+                }}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {domainBusy && !domainInfo ? (
+            <div className="flex items-center gap-2 py-4 text-xs text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin text-indigo-600" /> Đang tải cấu hình Pull Zone từ Bunny.net...
+            </div>
+          ) : domainInfo ? (
+            <div className="space-y-4">
+              {/* Default Bunny URL & Mode Status */}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
+                  <div className="font-semibold text-slate-600">Trang gốc Bunny CDN (tự cập nhật)</div>
+                  <div className="mt-1 flex items-center gap-2">
+                    <a
+                      href={domainInfo.defaultUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono font-bold text-indigo-700 hover:underline"
+                    >
+                      {domainInfo.defaultUrl}
+                    </a>
+                    <ExternalLink className="h-3 w-3 text-slate-400" />
+                  </div>
+                  <div className="mt-1.5 text-[11px] text-slate-500">
+                    Trạng thái:{' '}
+                    {domainInfo.usingCustomDomain ? (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">
+                        Đang dùng Custom Domain ({domainInfo.primaryDomain}) · b-cdn.net làm link gốc dự phòng
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-sky-100 px-2 py-0.5 font-semibold text-sky-800">
+                        Đang dùng trực tiếp link gốc .b-cdn.net
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900">
+                  <div className="font-bold">Hướng dẫn trỏ DNS cho Custom Domain</div>
+                  <p className="mt-1 text-[11px] leading-relaxed">
+                    Tại nhà cung cấp tên miền (Cloudflare DNS / GoDaddy / Mắt Bão...), tạo bản ghi{' '}
+                    <strong>CNAME</strong> trỏ về{' '}
+                    <code className="rounded bg-white px-1.5 py-0.5 font-bold text-slate-900">{domainInfo.defaultHostname}</code>{' '}
+                    rồi bấm cấp chứng chỉ HTTPS (Free SSL) bên dưới.
+                  </p>
+                </div>
+              </div>
+
+              {/* Existing Hostnames List */}
+              <div className="overflow-hidden rounded-lg border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                    <tr>
+                      <th className="px-3 py-2">Hostname</th>
+                      <th className="px-3 py-2">Loại</th>
+                      <th className="px-3 py-2">Chứng chỉ HTTPS (SSL)</th>
+                      <th className="px-3 py-2 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {domainInfo.hostnames.map((h) => (
+                      <tr key={h.value} className="hover:bg-slate-50/60">
+                        <td className="px-3 py-2 font-mono font-semibold text-slate-900">{h.value}</td>
+                        <td className="px-3 py-2">
+                          {h.isSystemHostname ? (
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                              Bunny mặc định
+                            </span>
+                          ) : (
+                            <span className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                              Custom Domain
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex items-center gap-1.5">
+                            {h.hasCertificate ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                <Lock className="h-2.5 w-2.5" /> Đã có SSL
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                                Chưa có SSL
+                              </span>
+                            )}
+                            {h.forceSSL && (
+                              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                                Force HTTPS
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right whitespace-nowrap">
+                          {!h.isSystemHostname && (
+                            <div className="inline-flex items-center gap-1.5">
+                              {!h.hasCertificate && (
+                                <button
+                                  type="button"
+                                  disabled={domainBusy}
+                                  onClick={() => void handleUpdateSsl(h.value, true, true)}
+                                  className="rounded bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                                >
+                                  Cấp Free SSL
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={domainBusy}
+                                onClick={() => void handleUpdateSsl(h.value, !h.forceSSL, false)}
+                                className="rounded border px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                {h.forceSSL ? 'Tắt Force HTTPS' : 'Bật Force HTTPS'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={domainBusy}
+                                onClick={() => void handleRemoveCustomDomain(h.value)}
+                                className="rounded bg-rose-50 p-1 text-rose-600 hover:bg-rose-100"
+                                title="Gỡ Custom Domain"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Add New Custom Domain Form + SSL/TLS Radio */}
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-3 text-xs">
+                <div className="font-bold text-indigo-950">+ Thêm Custom Domain mới vào Bunny Pull Zone</div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-12 items-end">
+                  <div className="md:col-span-5">
+                    <label className="text-[11px] font-semibold text-slate-700">Tên miền (Custom Domain)</label>
+                    <input
+                      value={newCustomDomain}
+                      onChange={(e) => setNewCustomDomain(e.target.value)}
+                      placeholder="vd: elysian.vn hoặc www.elysian.vn"
+                      className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 font-mono text-xs"
+                    />
+                  </div>
+                  <div className="md:col-span-5">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Cài đặt Chứng chỉ HTTPS (SSL/TLS) cho Custom Domain này
+                    </label>
+                    <div className="flex flex-wrap items-center gap-4 rounded-lg border bg-white px-3 py-1.5">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-emerald-800">
+                        <input
+                          type="radio"
+                          name="bunny-ssl-radio"
+                          checked={newDomainEnableSsl}
+                          onChange={() => setNewDomainEnableSsl(true)}
+                        />
+                        Có (Cấp Free SSL &amp; bật Force HTTPS)
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-slate-600">
+                        <input
+                          type="radio"
+                          name="bunny-ssl-radio"
+                          checked={!newDomainEnableSsl}
+                          onChange={() => setNewDomainEnableSsl(false)}
+                        />
+                        Không (Chỉ gắn domain)
+                      </label>
+                    </div>
+                  </div>
+                  <div className="md:col-span-2">
+                    <button
+                      type="button"
+                      disabled={domainBusy || !newCustomDomain.trim()}
+                      onClick={() => void handleAddCustomDomain()}
+                      className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {domainBusy ? 'Đang xử lý...' : '+ Gắn Domain'}
+                    </button>
+                  </div>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={newDomainSetPrimary}
+                    onChange={(e) => setNewDomainSetPrimary(e.target.checked)}
+                  />
+                  Tự động cập nhật làm <strong>Domain chính</strong> của Website trong PostCMS (đồng bộ Canonical &amp; Sitemap)
+                </label>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+
       {editing && (
         <div className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
           <h3 className="text-sm font-bold text-slate-800">Thông tin Website</h3>
@@ -186,6 +493,11 @@ export function WebsitesView({ websites, onChanged }: Props) {
                 </div>
                 <Input label="Bunny Pull Zone ID" value={editing.bunny_pull_zone_id} onChange={(v) => setEditing({ ...editing, bunny_pull_zone_id: v })} />
                 <Input
+                  label="Trang gốc Bunny (xxxx.b-cdn.net — tự cập nhật)"
+                  value={editing.preview_url}
+                  onChange={(v) => setEditing({ ...editing, preview_url: v })}
+                />
+                <Input
                   label="Image Public Base URL"
                   value={editing.image_public_base_url}
                   onChange={(v) => setEditing({ ...editing, image_public_base_url: v })}
@@ -228,7 +540,29 @@ export function WebsitesView({ websites, onChanged }: Props) {
                 <td className="px-4 py-3 font-mono font-bold text-slate-900">{w.website_id}</td>
                 <td className="px-4 py-3">
                   <div className="font-semibold text-slate-800">{w.website_name}</div>
-                  <div className="text-[11px] text-slate-500">{w.domain}</div>
+                  <div className="text-[11px] text-slate-600">{w.domain || '(Chưa có domain)'}</div>
+                  {w.storage_type === 'bunny' && (() => {
+                    const bcdn =
+                      (w.preview_url && w.preview_url.includes('.b-cdn.net') ? w.preview_url : '') ||
+                      (w.bunny_storage_zone ? `https://${w.bunny_storage_zone}.b-cdn.net` : '');
+                    const usingCustom = Boolean(
+                      w.domain && !w.domain.toLowerCase().includes('.b-cdn.net')
+                    );
+                    return bcdn ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                        <span className="font-mono text-slate-400">Gốc: {bcdn.replace(/^https?:\/\//, '')}</span>
+                        {usingCustom ? (
+                          <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                            Đang dùng Custom Domain
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-sky-50 px-1.5 py-0.5 font-semibold text-sky-700 ring-1 ring-sky-200">
+                            Đang dùng .b-cdn.net
+                          </span>
+                        )}
+                      </div>
+                    ) : null;
+                  })()}
                 </td>
                 <td className="px-4 py-3">
                   <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold uppercase">
@@ -263,6 +597,15 @@ export function WebsitesView({ websites, onChanged }: Props) {
                         <Cloud className="mr-1 inline h-3.5 w-3.5" />
                       )}
                       {w.bunny_pull_zone_id ? 'Đồng bộ Bunny' : 'Tạo Bunny Auto'}
+                    </button>
+                  )}
+                  {w.storage_type === 'bunny' && (
+                    <button
+                      onClick={() => void openBunnyDomainsPanel(w.website_id)}
+                      title="Quản lý trang gốc .b-cdn.net, gắn Custom Domain riêng và cài đặt chứng chỉ SSL/HTTPS trên Bunny"
+                      className="mr-2 rounded bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      <ShieldCheck className="mr-1 inline h-3.5 w-3.5" /> Domain &amp; SSL
                     </button>
                   )}
                   {w.storage_type === 'bunny' && (

@@ -447,5 +447,64 @@ export const api = {
         lastError: string;
         remoteChangeVersion: number;
       };
-    }>('/api/d1-sync/push-all', { method: 'POST' })
+    }>('/api/d1-sync/push-all', { method: 'POST' }),
+
+  // Bunny Pull Zone Hostnames & SSL/TLS
+  getBunnyDomains: (websiteId: string) =>
+    req<{
+      info: {
+        websiteId: string;
+        pullZoneId: string;
+        pullZoneName: string;
+        defaultHostname: string;
+        defaultUrl: string;
+        hostnames: Array<{
+          id: number;
+          value: string;
+          isSystemHostname: boolean;
+          hasCertificate: boolean;
+          forceSSL: boolean;
+        }>;
+        customDomains: Array<{
+          id: number;
+          value: string;
+          isSystemHostname: boolean;
+          hasCertificate: boolean;
+          forceSSL: boolean;
+        }>;
+        usingCustomDomain: boolean;
+        primaryDomain: string;
+      };
+    }>(`/api/websites/${encodeURIComponent(websiteId)}/bunny/domains`),
+  addBunnyCustomDomain: (
+    websiteId: string,
+    payload: { hostname: string; enableSsl: boolean; setAsPrimaryDomain?: boolean }
+  ) =>
+    req<{
+      info: Awaited<ReturnType<typeof api.getBunnyDomains>>['info'];
+      hostname: string;
+      sslNote: string;
+    }>(`/api/websites/${encodeURIComponent(websiteId)}/bunny/domains`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  removeBunnyCustomDomain: (websiteId: string, hostname: string) =>
+    req<{ info: Awaited<ReturnType<typeof api.getBunnyDomains>>['info'] }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/bunny/domains`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify({ hostname })
+      }
+    ),
+  updateBunnyDomainSsl: (
+    websiteId: string,
+    payload: { hostname: string; forceSsl: boolean; requestFreeCert?: boolean }
+  ) =>
+    req<{
+      info: Awaited<ReturnType<typeof api.getBunnyDomains>>['info'];
+      certMsg: string;
+    }>(`/api/websites/${encodeURIComponent(websiteId)}/bunny/domains/ssl`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
 };
