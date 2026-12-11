@@ -56,6 +56,27 @@ export const api = {
       `/api/websites/${encodeURIComponent(websiteId)}/purge-cache`,
       { method: 'POST' }
     ),
+  provisionBunny: (
+    websiteId: string,
+    opts?: { zoneName?: string; region?: string; customHostname?: string }
+  ) =>
+    req<{
+      provision: {
+        websiteId: string;
+        storageZone: string;
+        storageRegion: string;
+        createdStorage: boolean;
+        pullZoneId: string;
+        createdPullZone: boolean;
+        cdnUrl: string;
+        customHostnameAttached: string;
+        customHostnameNote: string;
+        workerSync: { synced: boolean; hasKey?: boolean; warning?: string };
+      };
+    }>(`/api/websites/${encodeURIComponent(websiteId)}/provision-bunny`, {
+      method: 'POST',
+      body: JSON.stringify(opts || {})
+    }),
 
   listArticles: (websiteId: string) =>
     req<{ articles: ArticleRecord[] }>(`/api/websites/${encodeURIComponent(websiteId)}/articles`),

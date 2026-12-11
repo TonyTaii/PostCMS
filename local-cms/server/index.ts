@@ -30,6 +30,7 @@ import {
   createBatch,
   deleteWebsiteConfigOnWorker,
   processBatch,
+  provisionBunnyForWebsite,
   publishWebsiteTemplateToBunny,
   purgeWebsiteCache,
   rebuildWebsite,
@@ -179,6 +180,17 @@ app.post('/api/websites/:websiteId/rebuild', async (c) => {
 app.post('/api/websites/:websiteId/purge-cache', async (c) => {
   const res = await purgeWebsiteCache(c.req.param('websiteId'));
   return c.json({ ok: true, purge: res });
+});
+
+app.post('/api/websites/:websiteId/provision-bunny', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json().catch(() => ({}))) as {
+    zoneName?: string;
+    region?: string;
+    customHostname?: string;
+  };
+  const res = await provisionBunnyForWebsite(websiteId, body);
+  return c.json({ ok: true, provision: res });
 });
 
 // --- ARTICLES ---

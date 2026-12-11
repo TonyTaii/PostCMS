@@ -7,7 +7,9 @@ import {
   getWebsite,
   listQueueJobs,
   recalculateBatchStats,
-  updateArticleFields
+  setSetting,
+  updateArticleFields,
+  upsertWebsite
 } from '../db.js';
 import type { PublishQueueRecord, WebsiteRecord } from '../types.js';
 import { getWebsiteTemplate, renderWebsiteBundleForBunny } from './templates.js';
@@ -117,6 +119,172 @@ export async function rebuildWebsite(websiteId: string) {
     `/api/v1/websites/${encodeURIComponent(websiteId)}/rebuild`,
     { website_id: websiteId, website: buildWorkerWebsitePayload(site) }
   );
+}
+
+/**
+ * 1-Click Bunny Provisioning using Bunny Account API Key:
+ * 1. Creates (or reuses existing) Bunny Storage Zone -> gets Password (AccessKey) directly from API
+ * 2. Creates (or reuses existing) Bunny Pull Zone (CDN) linked to that Storage Zone -> gets PullZoneId & *.b-cdn.net
+ * 3. Optionally attaches custom hostname
+ * 4. Saves Storage AccessKey locally for StaticPress upload AND encrypts/syncs it straight to Cloudflare Worker D1!
+ */
+export async function provisionBunnyForWebsite(
+  websiteId: string,
+  opts?: { zoneName?: string; region?: string; customHostname?: string }
+) {
+  const site = getWebsite(websiteId);
+  if (!site) throw new Error(`Không tìm thấy website "${websiteId}".`);
+
+  const accountKey = getSetting('BUNNY_ACCOUNT_KEY').trim();
+  if (!accountKey) {
+    throw new Error(
+      'Chưa cấu hình "Bunny Account API Key" trong tab Cài đặt & Keys. Hãy dán Account API Key (từ Bunny Dashboard → Account Settings → API) để tạo tự động.'
+    );
+  }
+
+  const rawZone = (opts?.zoneName || site.bunny_storage_zone || site.website_id)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (rawZone.length < 4) {
+    throw new Error(`Tên Storage Zone "${rawZone}" quá ngắn (Bunny yêu cầu tối thiểu 4 ký tự a-z, 0-9, -).`);
+  }
+  const regionCode = (opts?.region || site.bunny_region || 'sg').trim().toUpperCase();
+
+  const bunnyFetch = async <T>(method: string, urlPath: string, body?: unknown): Promise<{ status: number; data: T; text: string }> => {
+    const resp = await fetch(`https://api.bunny.net${urlPath}`, {
+      method,
+      headers: {
+        AccessKey: accountKey,
+        Accept: 'application/json',
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {})
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+    });
+    const text = await resp.text();
+    let data = {} as T;
+    try {
+      data = JSON.parse(text) as T;
+    } catch {
+      // keep empty
+    }
+    return { status: resp.status, data, text };
+  };
+
+  // 1. Check existing Storage Zones first (idempotent!)
+  type BunnyStorageZone = { Id: number; Name: string; Password: string; Region: string };
+  let storageZone: BunnyStorageZone | undefined;
+  let createdStorage = false;
+
+  const listSz = await bunnyFetch<BunnyStorageZone[]>('GET', '/storagezone');
+  if (listSz.status === 200 && Array.isArray(listSz.data)) {
+    storageZone = listSz.data.find((z) => z.Name?.toLowerCase() === rawZone);
+  } else if (listSz.status === 401) {
+    throw new Error('Bunny Account API Key không hợp lệ (HTTP 401). Hãy kiểm tra lại trong tab Cài đặt & Keys.');
+  }
+
+  if (!storageZone) {
+    const createSz = await bunnyFetch<BunnyStorageZone & { Message?: string }>('POST', '/storagezone', {
+      Name: rawZone,
+      Region: regionCode,
+      ReplicationRegions: []
+    });
+    if (createSz.status !== 200 && createSz.status !== 201) {
+      throw new Error(
+        `Không tạo được Storage Zone "${rawZone}" (HTTP ${createSz.status}): ${createSz.data?.Message || createSz.text.slice(0, 250)}`
+      );
+    }
+    storageZone = createSz.data;
+    createdStorage = true;
+  }
+
+  if (!storageZone?.Id || !storageZone?.Password) {
+    throw new Error('Bunny API không trả về Id/Password của Storage Zone.');
+  }
+
+  // 2. Check existing Pull Zones linked to this StorageZoneId or Name
+  type BunnyPullZone = { Id: number; Name: string; StorageZoneId?: number; Hostnames?: Array<{ Value: string }> };
+  let pullZone: BunnyPullZone | undefined;
+  let createdPullZone = false;
+
+  const listPz = await bunnyFetch<BunnyPullZone[]>('GET', '/pullzone');
+  if (listPz.status === 200 && Array.isArray(listPz.data)) {
+    pullZone =
+      listPz.data.find((p) => p.StorageZoneId === storageZone!.Id) ||
+      listPz.data.find((p) => p.Name?.toLowerCase() === rawZone);
+  }
+
+  if (!pullZone) {
+    const createPz = await bunnyFetch<BunnyPullZone & { Message?: string }>('POST', '/pullzone', {
+      Name: rawZone,
+      OriginType: 2,
+      StorageZoneId: storageZone.Id
+    });
+    if (createPz.status !== 200 && createPz.status !== 201) {
+      throw new Error(
+        `Đã tạo Storage Zone "${rawZone}" nhưng lỗi tạo Pull Zone (HTTP ${createPz.status}): ${createPz.data?.Message || createPz.text.slice(0, 250)}`
+      );
+    }
+    pullZone = createPz.data;
+    createdPullZone = true;
+  }
+
+  const cdnHost =
+    pullZone.Hostnames?.find((h) => h.Value.endsWith('.b-cdn.net'))?.Value || `${pullZone.Name || rawZone}.b-cdn.net`;
+  const cdnUrl = `https://${cdnHost}`;
+
+  // 3. Optionally attach custom hostname if provided and not a .b-cdn.net domain
+  let customHostnameAttached = '';
+  let customHostnameNote = '';
+  const candidateHost = (opts?.customHostname || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  if (candidateHost && !candidateHost.endsWith('.b-cdn.net')) {
+    const addHost = await bunnyFetch<{ Message?: string }>('POST', `/pullzone/${pullZone.Id}/addHostname`, {
+      Hostname: candidateHost
+    });
+    if (addHost.status === 200 || addHost.status === 204) {
+      customHostnameAttached = candidateHost;
+    } else {
+      customHostnameNote = `Hostname ${candidateHost}: ${addHost.data?.Message || `HTTP ${addHost.status}`}`;
+    }
+  }
+
+  // 4. Persist Storage Password locally (for StaticPress full upload) + update Website record + sync encrypted key to Worker D1!
+  setSetting(`BUNNY_STORAGE_KEY_${site.website_id}`, storageZone.Password);
+
+  const updatedSite: WebsiteRecord = {
+    ...site,
+    framework: 'static',
+    storage_type: 'bunny',
+    bunny_storage_zone: storageZone.Name,
+    bunny_region: (storageZone.Region || regionCode).toLowerCase(),
+    bunny_pull_zone_id: String(pullZone.Id),
+    domain: site.domain || cdnUrl,
+    preview_url: site.preview_url || cdnUrl,
+    image_public_base_url: site.image_public_base_url || `${(site.domain || cdnUrl).replace(/\/+$/, '')}/media`
+  };
+  upsertWebsite(updatedSite);
+
+  let workerSync: { synced: boolean; hasKey?: boolean; warning?: string } = { synced: false };
+  try {
+    const syncRes = await syncWebsiteConfigToWorker(updatedSite, storageZone.Password);
+    workerSync = { synced: syncRes.synced, hasKey: syncRes.hasKey };
+  } catch (err) {
+    workerSync = { synced: false, warning: err instanceof Error ? err.message : String(err) };
+  }
+
+  return {
+    websiteId: site.website_id,
+    storageZone: storageZone.Name,
+    storageRegion: updatedSite.bunny_region,
+    createdStorage,
+    pullZoneId: String(pullZone.Id),
+    createdPullZone,
+    cdnUrl,
+    customHostnameAttached,
+    customHostnameNote,
+    workerSync
+  };
 }
 
 export async function purgeWebsiteCache(websiteId: string) {

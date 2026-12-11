@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Globe, Plus, Trash2, Zap } from 'lucide-react';
+import { Cloud, Globe, Loader2, Plus, Trash2, Zap } from 'lucide-react';
 import type { WebsiteRecord } from '../../../server/types.js';
 import { api, type WebsiteWithStats } from '../api.js';
 
@@ -34,6 +34,7 @@ const EMPTY_SITE: WebsiteRecord = {
 export function WebsitesView({ websites, onChanged }: Props) {
   const [editing, setEditing] = useState<WebsiteRecord | null>(null);
   const [bunnyKey, setBunnyKey] = useState('');
+  const [provisioningId, setProvisioningId] = useState('');
   const [msg, setMsg] = useState('');
 
   async function handleSave() {
@@ -70,6 +71,38 @@ export function WebsitesView({ websites, onChanged }: Props) {
       setMsg(`Đã Purge Cache thành công cho "${websiteId}" (Pull Zone ID: ${res.purge.pull_zone_id})!`);
     } catch (err) {
       setMsg(`Lỗi Purge Cache: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async function handleProvisionBunny(w: WebsiteWithStats) {
+    if (
+      !confirm(
+        `Tự động tạo (hoặc kết nối) Bunny Storage Zone + Pull Zone CDN cho "${w.website_id}" bằng Bunny Account API Key?\n\nHệ thống sẽ tự lấy Storage Password & Pull Zone ID, lưu cục bộ và mã hóa đẩy thẳng lên Cloudflare Worker D1!`
+      )
+    ) {
+      return;
+    }
+    setProvisioningId(w.website_id);
+    setMsg(`Đang gọi Bunny API khởi tạo Storage Zone + Pull Zone CDN cho "${w.website_id}"...`);
+    try {
+      const res = await api.provisionBunny(w.website_id, {
+        zoneName: w.bunny_storage_zone || w.website_id,
+        region: w.bunny_region || 'sg'
+      });
+      const p = res.provision;
+      const syncNote = p.workerSync.synced
+        ? 'Đã mã hóa Password & đồng bộ D1!'
+        : p.workerSync.warning
+          ? `Lưu local OK (Worker D1: ${p.workerSync.warning})`
+          : 'Đã lưu Password cục bộ!';
+      setMsg(
+        `✅ Bunny sẵn sàng cho "${w.website_id}": Storage="${p.storageZone}" (${p.createdStorage ? 'tạo mới' : 'đã có'}) · PullZone ID=${p.pullZoneId} (${p.createdPullZone ? 'tạo mới' : 'đã có'}) · CDN: ${p.cdnUrl} · ${syncNote}`
+      );
+      onChanged();
+    } catch (err) {
+      setMsg(`Lỗi tạo Bunny tự động: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setProvisioningId('');
     }
   }
 
@@ -216,7 +249,22 @@ export function WebsitesView({ websites, onChanged }: Props) {
                     </div>
                   )}
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="px-4 py-3 text-right whitespace-nowrap">
+                  {w.storage_type === 'bunny' && (
+                    <button
+                      disabled={provisioningId === w.website_id}
+                      onClick={() => void handleProvisionBunny(w)}
+                      title="Tự động tạo Storage Zone + Pull Zone CDN trên Bunny, tự lấy Password và đồng bộ lên D1 (không cần vào Bunny Dashboard)"
+                      className="mr-2 rounded bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      {provisioningId === w.website_id ? (
+                        <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Cloud className="mr-1 inline h-3.5 w-3.5" />
+                      )}
+                      {w.bunny_pull_zone_id ? 'Đồng bộ Bunny' : 'Tạo Bunny Auto'}
+                    </button>
+                  )}
                   {w.storage_type === 'bunny' && (
                     <button
                       onClick={() => void handlePurge(w.website_id)}
