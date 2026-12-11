@@ -595,12 +595,54 @@ export function autoFillMissingTemplateSlots(websiteId: string) {
   };
 }
 
-export type LayoutPresetId = 'modern_magazine' | 'real_estate_luxury' | 'editorial_classic' | 'compact_news';
+export type LayoutPresetId = 'elysian_biophilic' | 'modern_magazine' | 'real_estate_luxury' | 'editorial_classic' | 'compact_news';
 
 export const LAYOUT_PRESETS: Record<
   LayoutPresetId,
   { name: string; description: string; cardHtml: string; postMainHtml: string; gridWrapperHtml: string }
 > = {
+  elysian_biophilic: {
+    name: 'Elysian Biophilic Luxury (Chuẩn Elysian — BĐS cao cấp)',
+    description: 'Phong cách Elysian: Card ảnh 16:10 sắc nét, badge chuyên mục nổi, meta tác giả + ngày gọn đẹp, bài viết thoáng + Related Posts 3 cột.',
+    cardHtml: `<article class="pcms-card-elysian pcms-card-mag" style="background:#fff;border:1px solid rgba(15,23,42,.08);border-radius:12px;overflow:hidden;box-shadow:0 6px 20px rgba(15,23,42,.05);display:flex;flex-direction:column;height:100%;">
+  <a href="{{CARD_URL}}" style="display:flex;flex-direction:column;height:100%;text-decoration:none;color:inherit;">
+    <div style="position:relative;aspect-ratio:16/10;overflow:hidden;background:#e2e8f0;">
+      <img src="{{CARD_IMAGE}}" alt="{{CARD_ALT}}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;" />
+      <span style="position:absolute;top:12px;left:12px;background:var(--e-global-color-primary,var(--wp--preset--color--primary,#1f4e3d));color:#fff;font-size:11px;font-weight:600;padding:4px 10px;border-radius:999px;letter-spacing:.02em;">{{CARD_CATEGORY}}</span>
+    </div>
+    <div style="padding:18px 20px 14px;flex:1;display:flex;flex-direction:column;">
+      <h3 style="margin:0 0 10px;font-size:17px;line-height:1.42;font-weight:700;color:inherit;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">{{CARD_TITLE}}</h3>
+      <p style="margin:0 0 14px;font-size:13.5px;opacity:.76;line-height:1.6;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;flex:1;">{{CARD_EXCERPT}}</p>
+      <div style="padding-top:10px;border-top:1px solid rgba(15,23,42,.08);display:flex;align-items:center;justify-content:space-between;font-size:12px;opacity:.62;">
+        <span>{{CARD_CATEGORY}}</span>
+        <time>{{CARD_DATE}}</time>
+      </div>
+    </div>
+  </a>
+</article>`,
+    postMainHtml: `<main class="pcms-post-shell" style="max-width:920px;margin:36px auto 56px;padding:0 20px;">
+  <header style="margin-bottom:26px;">
+    <div style="display:inline-block;padding:4px 12px;border-radius:999px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;background:var(--e-global-color-primary,var(--wp--preset--color--primary,#1f4e3d));color:#fff;">{{POST_CATEGORY}}</div>
+    <h1 style="margin:14px 0 12px;font-size:clamp(26px,3.4vw,38px);line-height:1.26;font-weight:800;">{{POST_TITLE}}</h1>
+    <div style="font-size:13px;opacity:.68;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+      <span>Tác giả: <strong>{{POST_AUTHOR}}</strong></span>
+      <span>&middot;</span>
+      <time>{{POST_DATE}}</time>
+    </div>
+  </header>
+  <p style="font-size:17px;line-height:1.68;font-weight:500;opacity:.88;margin:0 0 24px;padding-left:14px;border-left:3px solid var(--e-global-color-primary,var(--wp--preset--color--primary,#1f4e3d));">{{POST_EXCERPT}}</p>
+  <figure style="margin:0 0 30px;"><img src="{{POST_IMAGE}}" alt="{{POST_TITLE}}" style="width:100%;border-radius:12px;display:block;" /></figure>
+  <article class="pcms-article-body" style="font-size:16.5px;line-height:1.82;">{{POST_CONTENT}}</article>
+  <section style="margin-top:56px;padding-top:28px;border-top:1px solid rgba(15,23,42,.12);">
+    <h2 style="font-size:22px;font-weight:800;margin:0 0 22px;">Bài viết liên quan</h2>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:22px;">{{RELATED_POSTS}}</div>
+  </section>
+</main>`,
+    gridWrapperHtml: `<section class="pcms-grid-section" style="max-width:1240px;margin:48px auto;padding:0 20px;">
+  <h2 style="font-size:28px;font-weight:800;margin:0 0 24px;">Tin tức &amp; Tiến độ mới nhất</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:24px;">{{NEWS_GRID_CARDS}}</div>
+</section>`
+  },
   modern_magazine: {
     name: 'Modern Magazine (Tạp chí hiện đại — 3 cột)',
     description: 'Card bo tròn đổ bóng nhẹ, ảnh 16:9, bài viết 860px sắc nét — tự thừa hưởng font & màu chủ đạo của web.',
@@ -1236,9 +1278,11 @@ export async function buildLocalStaticSite(websiteId: string) {
     .slice(0, tpl.home_grid_limit || 6)
     .map((item) => renderCard(cardTpl, item))
     .join('\n');
-  const homeHtml = homeTpl
-    .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site.website_name || websiteId))
-    .replace(/\{\{NEWS_GRID_CARDS\}\}/g, homeCardsHtml);
+  const homeHtml = sanitizeStaticDateScripts(
+    homeTpl
+      .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site.website_name || websiteId))
+      .replace(/\{\{NEWS_GRID_CARDS\}\}/g, homeCardsHtml)
+  );
   fs.writeFileSync(path.join(outDir, 'index.html'), homeHtml, 'utf8');
   writtenFiles.push('index.html');
 
@@ -1371,9 +1415,11 @@ export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: 
     .slice(0, tpl.home_grid_limit || 6)
     .map((item) => renderCard(cardTpl, item))
     .join('\n');
-  const homeHtml = homeTpl
-    .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site.website_name || websiteId))
-    .replace(/\{\{NEWS_GRID_CARDS\}\}/g, homeCardsHtml);
+  const homeHtml = sanitizeStaticDateScripts(
+    homeTpl
+      .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site.website_name || websiteId))
+      .replace(/\{\{NEWS_GRID_CARDS\}\}/g, homeCardsHtml)
+  );
   files.push({ path: 'index.html', content: homeHtml, contentType: 'text/html; charset=utf-8' });
 
   // 4. sitemap.xml & robots.txt
@@ -1683,12 +1729,23 @@ const POST_POLISH_SNIPPET = `<style id="pcms-brand-typography">
 </script>`;
 
 /**
+ * Guards inline date-formatter scripts (e.g. Elementor `.elementor-post-date` calling `new Date(el.textContent.trim())`)
+ * that already ran during static capture and would otherwise overwrite Vietnamese dates with `Tháng NaN, NaN`.
+ */
+function sanitizeStaticDateScripts(html: string): string {
+  return html.replace(
+    /(const|let|var)\s+(\w+)\s*=\s*new\s+Date\s*\(\s*el\.textContent\.trim\(\)\s*\)\s*;/g,
+    '$1 $2 = new Date(el.textContent.trim()); if (isNaN($2.getTime())) return;'
+  );
+}
+
+/**
  * Cleans homepage-only inline scripts (BreakdanceEntrance, BreakdanceSwiper, unguarded checkOverlap,
- * and broken extensionless proxy <script src="/xxx/">) from child post pages so console stays 100% clean
- * while preserving header menus and footer forms.
+ * broken extensionless proxy <script src="/xxx/">, and double-run Vietnamese date scripts)
+ * from child post pages so console stays 100% clean while preserving header menus and footer forms.
  */
 function sanitizePostPageScripts(html: string): string {
-  let out = html;
+  let out = sanitizeStaticDateScripts(html);
 
   // 1. Remove BreakdanceEntrance / BreakdanceSwiper init scripts targeting homepage elements not present in this post
   out = out.replace(/<script\b[^>]*>([\s\S]*?)<\/script>/gi, (full, body: string) => {
@@ -1711,6 +1768,9 @@ function sanitizePostPageScripts(html: string): string {
 
   // 3. Remove broken internal extensionless proxy <script src="/xxx/"> (e.g. server-side GTM /sdo8/ saved as HTML)
   out = out.replace(/<script\b[^>]*\bsrc=["']\/[^"']*\/["'][^>]*>\s*<\/script>/gi, '');
+
+  // 4. Remove dead WordPress comment forms pointing to wp-comments-post.php (non-functional on static sites)
+  out = out.replace(/<div\b[^>]*\bid=["']respond["'][^>]*class=["'][^"']*comment-respond[^"']*["'][^>]*>[\s\S]*?<\/form>\s*<\/div>/gi, '');
 
   return out;
 }
