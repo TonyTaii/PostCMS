@@ -267,6 +267,34 @@ function applyRemoteRecord(rec: RemoteSyncRecord): void {
   }
 }
 
+function chunkRecordsByBytes<T extends { payload_json: string }>(
+  records: T[],
+  maxBytes = 240_000,
+  maxItems = 25
+): T[][] {
+  const chunks: T[][] = [];
+  let current: T[] = [];
+  let currentBytes = 0;
+
+  for (const rec of records) {
+    const recBytes = Buffer.byteLength(rec.payload_json || '', 'utf8') + 256;
+    if (current.length > 0 && (current.length >= maxItems || currentBytes + recBytes > maxBytes)) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(rec);
+    currentBytes += recBytes;
+    if (currentBytes >= maxBytes) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
 export async function flushD1Outbox(): Promise<number> {
   if (!isD1SyncConfigured() || outbox.size === 0) return 0;
 
@@ -308,8 +336,7 @@ export async function flushD1Outbox(): Promise<number> {
 
   const clientId = getOrCreateClientId();
   let totalAccepted = 0;
-  for (let i = 0; i < payloadRecords.length; i += 40) {
-    const chunk = payloadRecords.slice(i, i + 40);
+  for (const chunk of chunkRecordsByBytes(payloadRecords)) {
     const res = await callPublisherWorker<{ accepted: number; server_time: string }>('POST', '/api/v1/cms/sync/push', {
       client_id: clientId,
       records: chunk
@@ -479,8 +506,7 @@ export async function pushAllLocalToD1(): Promise<{ pushed: number; status: D1Sy
     const clientId = getOrCreateClientId();
     let pushed = 0;
     let lastServerTime = '';
-    for (let i = 0; i < records.length; i += 40) {
-      const chunk = records.slice(i, i + 40);
+    for (const chunk of chunkRecordsByBytes(records)) {
       const res = await callPublisherWorker<{ accepted: number; server_time: string }>('POST', '/api/v1/cms/sync/push', {
         client_id: clientId,
         records: chunk

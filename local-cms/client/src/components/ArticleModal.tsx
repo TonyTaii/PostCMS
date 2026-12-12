@@ -217,14 +217,16 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
     commitBlocks(next);
   }
 
-  async function saveChanges(overrideStatus?: ArticleRecord['editorial_status']) {
-    const baseTarget = overrideStatus ? { ...form, editorial_status: overrideStatus } : form;
-    const parsedBlocks = safeParse<Array<Record<string, unknown>>>(baseTarget.blocks_json, []);
-    const syncedTarget = syncDerivedFields(baseTarget, parsedBlocks, { cleanEmpty: true });
+  async function saveChanges(forceDraft = false) {
+    const parsedBlocks = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
+    const syncedTarget = syncDerivedFields(form, parsedBlocks, { cleanEmpty: true });
     setForm(syncedTarget);
 
-    await runAction(overrideStatus === 'approved' ? 'Lưu & Duyệt bài (Approved)' : 'Lưu bài viết vào Database', async () => {
-      const payload = buildPersistPayload(syncedTarget);
+    await runAction(forceDraft ? 'Đưa bài về Nháp (draft)' : 'Lưu & tự động kiểm tra trạng thái', async () => {
+      const payload = buildPersistPayload({
+        ...syncedTarget,
+        ...(forceDraft ? { editorial_status: 'draft' as const } : {})
+      });
       let saved: ArticleRecord;
       if (!syncedTarget.article_id) {
         const created = await api.createManualArticle(syncedTarget.website_id, payload);
@@ -233,13 +235,34 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
         const updated = await api.updateArticle(syncedTarget.website_id, syncedTarget.article_id, payload);
         saved = updated.article;
       }
-      // Run validation right after save so status pill is always accurate
+      // Run validation right after save
       try {
         const val = await api.validateArticle(saved.website_id, saved.article_id);
         saved = val.article;
       } catch {
         // non-fatal
       }
+
+      // Auto-transition editorial_status based on content completeness & validation result
+      const savedBlocks = safeParse<Array<Record<string, unknown>>>(saved.blocks_json, []);
+      const hasContent = Boolean(saved.title.trim() && savedBlocks.length > 0);
+      const isValid = saved.validation_status === 'PASS' || saved.validation_status === 'WARNING';
+      let autoStatus: ArticleRecord['editorial_status'] = saved.editorial_status;
+      if (forceDraft) {
+        autoStatus = 'draft';
+      } else if (!hasContent || saved.validation_status === 'ERROR') {
+        autoStatus = 'draft';
+      } else if (saved.editorial_status === 'published' && !hasUnsaved) {
+        autoStatus = 'published';
+      } else if (isValid) {
+        autoStatus = 'approved';
+      }
+
+      if (autoStatus !== saved.editorial_status) {
+        const stUpd = await api.updateArticle(saved.website_id, saved.article_id, { editorial_status: autoStatus });
+        saved = stUpd.article;
+      }
+
       // Refresh Universal JSON right after save so JSON tab always reflects latest edits
       try {
         const jsonRes = await api.getUniversalJson(saved.website_id, saved.article_id);
@@ -253,7 +276,11 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
   }
 
   async function runInMemoryRewrite(mode: 'rewrite' | 'keep_source', isReRewrite: boolean) {
-    setBusy(mode === 'rewrite' ? 'Đang Rewrite & tạo SEO (chưa lưu DB)...' : 'Đang chuẩn hóa nội dung & SEO (chưa lưu DB)...');
+    setBusy(
+      mode === 'rewrite'
+        ? 'AI đang Rewrite nội dung & cập nhật SEO (chưa lưu DB)...'
+        : 'AI đang giữ nguyên nội dung & tự điền SEO / Slug / Excerpt / Category...'
+    );
     setMsg('');
     try {
       const currentBlocks = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
@@ -290,12 +317,14 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
         image_caption: d.image_caption || prev.image_caption,
         original_image_url: prev.original_image_url || d.original_image_url,
         candidate_images_json: JSON.stringify(d.candidate_images),
-        rewrite_mode: mode,
+        rewrite_mode: prev.rewrite_mode,
         rewrite_count: mode === 'rewrite' ? (prev.rewrite_count || 0) + 1 : prev.rewrite_count || 0
       }));
       setHasUnsaved(true);
       setMsg(
-        '✨ Đã Rewrite & cập nhật nội dung trực tiếp vào khung bên dưới (CHƯA lưu vào Database). Kiểm tra xong hãy bấm nút "Lưu"!'
+        mode === 'keep_source'
+          ? '✨ AI đã giữ nguyên 100% nội dung bài viết và cập nhật chuẩn xác Tiêu đề, Slug, Excerpt, Chuyên mục, Tags & SEO! Bấm "Lưu" để hoàn tất.'
+          : '✨ AI đã Rewrite nội dung & cập nhật toàn bộ SEO vào khung bên dưới (CHƯA lưu DB). Kiểm tra xong hãy bấm "Lưu"!'
       );
     } catch (err) {
       setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
@@ -438,54 +467,74 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
           <button
             disabled={Boolean(busy)}
             onClick={() => {
-              if (isUnsavedNew || form.source_type === 'manual' || hasUnsaved) {
-                void runInMemoryRewrite('rewrite', (form.rewrite_count || 0) > 0);
+              if (form.rewrite_mode === 'keep_source') {
+                void runInMemoryRewrite('keep_source', false);
               } else {
-                void runAction('Rewrite lại + SEO + Validate', async () => {
-                  setBusy('Đang Rewrite lại...');
-                  await api.generateArticle(form.website_id, form.article_id, {
-                    rewriteMode: 'rewrite',
-                    tone: form.rewrite_tone,
-                    isReRewrite: true
-                  });
-                  setBusy('Cập nhật SEO & Validate...');
-                  await api.generateSeo(form.website_id, form.article_id);
-                  setHasUnsaved(false);
-                  return (await api.validateArticle(form.website_id, form.article_id)).article;
-                });
+                void runInMemoryRewrite('rewrite', (form.rewrite_count || 0) > 0);
               }
             }}
-            className="flex items-center gap-1 rounded bg-amber-600 px-2.5 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+            className={`flex items-center gap-1 rounded px-3 py-1.5 font-semibold text-white disabled:opacity-50 ${
+              form.rewrite_mode === 'keep_source'
+                ? 'bg-indigo-600 hover:bg-indigo-700'
+                : 'bg-amber-600 hover:bg-amber-700'
+            }`}
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Rewrite ({form.rewrite_count})
+            {form.rewrite_mode === 'keep_source' ? (
+              <>
+                <Sparkles className="h-3.5 w-3.5" /> AI Cập nhật SEO &amp; Thông tin (Giữ nội dung)
+              </>
+            ) : (
+              <>
+                <RefreshCw className="h-3.5 w-3.5" /> AI Rewrite &amp; SEO ({form.rewrite_count})
+              </>
+            )}
           </button>
-          <button
-            disabled={Boolean(busy)}
-            onClick={() => void saveChanges('approved')}
-            className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" /> Lưu &amp; Duyệt ({form.validation_status || '—'})
-          </button>
-          <div className="ml-auto flex items-center gap-2">
-            <select
-              value={form.editorial_status}
-              onChange={(e) => updateForm({ editorial_status: e.target.value as ArticleRecord['editorial_status'] })}
-              className="rounded border bg-white px-2 py-1 text-xs font-semibold"
-            >
-              <option value="draft">draft</option>
-              <option value="in_review">in_review</option>
-              <option value="approved">approved</option>
-              <option value="published">published</option>
-              <option value="archived">archived</option>
-            </select>
+          {form.rewrite_mode === 'rewrite' && (
             <button
               disabled={Boolean(busy)}
-              onClick={() => void saveChanges()}
-              className={`flex items-center gap-1 rounded px-3.5 py-1.5 font-semibold text-white disabled:opacity-50 ${
+              onClick={() => void runInMemoryRewrite('keep_source', false)}
+              title="Giữ nguyên 100% nội dung bạn đã viết/sửa, chỉ nhờ AI cập nhật lại Excerpt, Slug, Chuyên mục, Tags & SEO"
+              className="flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> AI chỉ cập nhật SEO/Metadata
+            </button>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <span
+              title="Trạng thái tự động nhảy: đủ nội dung & PASS/WARNING → Approved (sẵn sàng xuất bản); thiếu nội dung hoặc ERROR → Draft."
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                form.editorial_status === 'published'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : form.editorial_status === 'approved'
+                    ? 'bg-sky-100 text-sky-800'
+                    : 'bg-slate-200 text-slate-700'
+              }`}
+            >
+              <CheckCircle2 className="h-3 w-3" />
+              {form.editorial_status === 'published'
+                ? 'Đã xuất bản'
+                : form.editorial_status === 'approved'
+                  ? `Sẵn sàng đăng (${form.validation_status || 'OK'})`
+                  : `Nháp (${form.validation_status || 'draft'})`}
+            </span>
+            {form.editorial_status === 'approved' && (
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void saveChanges(true)}
+                className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+              >
+                Đưa về nháp
+              </button>
+            )}
+            <button
+              disabled={Boolean(busy)}
+              onClick={() => void saveChanges(false)}
+              className={`flex items-center gap-1 rounded px-4 py-1.5 font-bold text-white disabled:opacity-50 ${
                 isUnsavedNew || hasUnsaved ? 'bg-blue-600 hover:bg-blue-700 shadow-sm' : 'bg-slate-900 hover:bg-slate-800'
               }`}
             >
-              <Save className="h-3.5 w-3.5" /> {isUnsavedNew ? 'Lưu vào Database' : 'Lưu'}
+              <Save className="h-3.5 w-3.5" /> Lưu
             </button>
           </div>
         </div>

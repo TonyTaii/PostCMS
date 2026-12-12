@@ -725,6 +725,7 @@ export async function processBatch(optionalBatchId?: string) {
   }
 
   const touched = new Map<string, Set<string>>();
+  const syncedConfigSites = new Set<string>();
   let succeeded = 0;
   let failed = 0;
 
@@ -740,6 +741,16 @@ export async function processBatch(optionalBatchId?: string) {
       const site = getWebsite(job.website_id);
       const article = getArticle(job.website_id, job.article_id);
       if (!site || !article) throw new Error('Không tìm thấy cấu hình website hoặc bài viết.');
+
+      // Ensure Worker D1 website_configs has normalized template_id ('NEWS01'/'NEWS02') before publishing
+      if (isWorkerStaticBunnySite(site) && !syncedConfigSites.has(site.website_id)) {
+        syncedConfigSites.add(site.website_id);
+        try {
+          await syncWebsiteConfigToWorker(site);
+        } catch {
+          // non-fatal: publish request itself still sends normalized payload
+        }
+      }
 
       const universalJson = buildUniversalJson(article, site);
       const contentHash = computeContentHash(universalJson);

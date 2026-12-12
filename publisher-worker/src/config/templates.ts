@@ -1,4 +1,3 @@
-import { PublisherError } from '../utils/errors.js';
 import { NEWS01_V1_0_0, type VersionedTemplate } from '../templates/NEWS01/1.0.0/template.js';
 
 /**
@@ -16,15 +15,11 @@ const REGISTRY: Record<string, VersionedTemplate> = {
 };
 
 export function resolveTemplate(templateId: string, templateVersion: string): VersionedTemplate {
-  const key = `${templateId.trim()}@${templateVersion.trim()}`;
-  const found = REGISTRY[key];
-  if (!found) {
-    throw new PublisherError(
-      'TEMPLATE_NOT_FOUND',
-      `Template "${key}" is not registered in Worker template registry`,
-      400,
-      false
-    );
-  }
-  return found;
+  const cleanId = (templateId || 'NEWS01').trim();
+  const cleanVer = (templateVersion || '1.0.0').trim() || '1.0.0';
+  const key = `${cleanId}@${cleanVer}`;
+  // Built-in Worker templates are NEWS01 / NEWS02; any Custom Template Studio name
+  // (e.g. "Custom WP Template", "Elysian Biophilic") is overlaid by Local CMS after finalize,
+  // so safely fall back to NEWS01@1.0.0 instead of throwing TEMPLATE_NOT_FOUND.
+  return REGISTRY[key] || NEWS01_V1_0_0;
 }

@@ -236,6 +236,92 @@ export async function rewriteDraftInMemory(input: RewriteDraftInput) {
     throw new Error('Chưa có nội dung trong ô dán để AI xử lý. Hãy dán bài viết vào trước.');
   }
 
+  // KEEP_SOURCE MODE with existing blocks: NEVER alter a single character of blocks!
+  // Only ask AI to accurately generate Title (if missing), Slug, Excerpt, Category, Tags & full SEO metadata.
+  if (mode === 'keep_source' && Array.isArray(input.blocks) && input.blocks.length > 0) {
+    const preservedBlocks = input.blocks.map((raw) => {
+      const b = { ...raw };
+      if (!b.text && typeof b.content === 'string') {
+        b.text = b.content;
+        delete b.content;
+      }
+      return b;
+    });
+
+    const metaSystemPrompt = [
+      'You are an expert Vietnamese SEO & Newsroom Metadata Editor.',
+      'Your job is to read the article content and generate ACCURATE metadata & SEO fields ONLY.',
+      'DO NOT rewrite or output the article body. Return ONLY valid JSON with these exact keys:',
+      '{',
+      '  "title": "concise accurate headline (keep user title if already good)",',
+      '  "slug": "lowercase-hyphenated-seo-slug-no-accents",',
+      '  "excerpt": "engaging 1-2 sentence summary (120-165 chars) accurately reflecting the article",',
+      '  "category": "short Vietnamese category name (e.g. Tin tức, Tiến độ, Thị trường, Phân tích)",',
+      '  "tags": ["tag 1", "tag 2", "tag 3", "tag 4"],',
+      '  "seo_title": "SEO title <= 60 chars",',
+      '  "meta_description": "SEO meta description 130-155 chars",',
+      '  "focus_keyphrase": "primary focus keyword",',
+      '  "keyphrase_synonyms": ["synonym 1", "synonym 2"],',
+      '  "breadcrumb_title": "short breadcrumb title",',
+      '  "schema_type": "NewsArticle",',
+      '  "image_alt": "descriptive Vietnamese alt text for featured image",',
+      '  "image_filename": "seo-friendly-filename.webp"',
+      '}'
+    ].join('\n');
+
+    const metaUserPrompt = [
+      `Language: ${settings.defaultLanguage}`,
+      input.title?.trim() ? `Current Title: ${input.title.trim()}` : 'Current Title: (empty — generate an accurate headline)',
+      input.category?.trim() ? `Current Category: ${input.category.trim()}` : '',
+      '',
+      'ARTICLE CONTENT:',
+      sourceText.slice(0, 12000)
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    type MetaOnlyOut = {
+      title?: string;
+      slug?: string;
+      excerpt?: string;
+      category?: string;
+      tags?: string[];
+      seo_title?: string;
+      meta_description?: string;
+      focus_keyphrase?: string;
+      keyphrase_synonyms?: string[];
+      breadcrumb_title?: string;
+      schema_type?: string;
+      image_alt?: string;
+      image_filename?: string;
+    };
+    const meta = await callAiJson<MetaOnlyOut>(metaSystemPrompt, metaUserPrompt);
+    const finalTitle = (input.title?.trim() || meta.title || 'Untitled Article').trim();
+    const finalSlug = slugify(meta.slug || finalTitle);
+    const finalExcerpt = (meta.excerpt || '').trim();
+    const firstCandidate = candidates[0];
+
+    return {
+      title: finalTitle,
+      slug: finalSlug,
+      excerpt: finalExcerpt,
+      category: (meta.category || input.category || 'Tin tức').trim(),
+      tags: Array.isArray(meta.tags) ? meta.tags.join(', ') : input.tags || '',
+      blocks: preservedBlocks,
+      seo_title: (meta.seo_title || finalTitle).trim(),
+      meta_description: (meta.meta_description || finalExcerpt).trim(),
+      focus_keyphrase: (meta.focus_keyphrase || '').trim(),
+      keyphrase_synonyms: Array.isArray(meta.keyphrase_synonyms) ? meta.keyphrase_synonyms.join(', ') : '',
+      breadcrumb_title: (meta.breadcrumb_title || finalTitle).trim(),
+      schema_type: meta.schema_type || 'NewsArticle',
+      image_filename: (meta.image_filename || (finalSlug ? `${finalSlug}.webp` : '')).trim(),
+      image_alt: (meta.image_alt || finalTitle).trim(),
+      image_caption: firstCandidate?.caption || '',
+      original_image_url: firstCandidate ? firstCandidate.url : '',
+      candidate_images: candidates
+    };
+  }
+
   const systemPrompt = mode === 'keep_source' ? DEFAULT_STRUCTURE_ONLY_PROMPT : settings.editorialPrompt;
   const userPrompt = [
     `Language: ${settings.defaultLanguage}`,

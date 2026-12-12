@@ -105,12 +105,15 @@ export function resolveWebsiteConfig(
   const siteUrl = (stored?.site_url || siteSecret.siteUrl || payloadWebsite?.site_url || cdnDomain).replace(/\/+$/, '');
   const siteName = stored?.site_name || siteSecret.siteName || payloadWebsite?.site_name || websiteId;
 
+  const rawTemplateId = (payloadWebsite?.template_id || stored?.template_id || 'NEWS01').trim().toUpperCase();
+  const normalizedTemplateId = rawTemplateId === 'NEWS01' || rawTemplateId === 'NEWS02' ? rawTemplateId : 'NEWS01';
+
   return {
     websiteId,
     siteName,
     siteUrl,
     language: siteSecret.language || payloadWebsite?.language || 'vi-VN',
-    templateId: stored?.template_id || payloadWebsite?.template_id || 'NEWS01',
+    templateId: normalizedTemplateId,
     templateVersion: stored?.template_version || payloadWebsite?.template_version || '1.0.0',
     routePattern: stored?.route_pattern || siteSecret.routePattern || payloadWebsite?.route_pattern || '/news/{slug}',
     storagePrefix: (siteSecret.storagePrefix ?? payloadWebsite?.storage_prefix ?? '').replace(/^\/+|\/+$/g, ''),

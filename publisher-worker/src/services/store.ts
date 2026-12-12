@@ -442,12 +442,28 @@ export class D1PublisherStore implements PublisherStore {
          updated_at = excluded.updated_at,
          updated_by = excluded.updated_by`
     );
-    const batch = records.map((r) =>
-      stmt.bind(r.entity_type, r.entity_key, r.payload_json, r.deleted ? 1 : 0, serverTime, r.updated_by || '')
-    );
-    // D1 batch limit is generous, chunk at 50 statements for safety
-    for (let i = 0; i < batch.length; i += 50) {
-      await this.db.batch(batch.slice(i, i + 50));
+    const smallBatch: D1PreparedStatement[] = [];
+    for (const r of records) {
+      const bound = stmt.bind(
+        r.entity_type,
+        r.entity_key,
+        r.payload_json,
+        r.deleted ? 1 : 0,
+        serverTime,
+        r.updated_by || ''
+      );
+      // Execute large HTML template payloads individually to avoid D1 batch payload limits
+      if (r.payload_json.length > 40_000) {
+        await bound.run();
+      } else {
+        smallBatch.push(bound);
+        if (smallBatch.length >= 25) {
+          await this.db.batch(smallBatch.splice(0, smallBatch.length));
+        }
+      }
+    }
+    if (smallBatch.length > 0) {
+      await this.db.batch(smallBatch);
     }
     return { accepted: records.length, server_time: serverTime };
   }

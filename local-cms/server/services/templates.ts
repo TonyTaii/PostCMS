@@ -1087,10 +1087,16 @@ export function applyPresetWithStaticShell(
     }
   }
   if (!postShellSourceHtml) {
-    postShellSourceHtml = homeRawHtml || tpl.post_template_html || tpl.home_template_html || '';
+    // On remote machines (e.g. macOS synced from D1 without local static folder),
+    // preserve original Header/Footer/Head CSS from synced archive/post/home templates!
+    const candidates = [homeRawHtml, tpl.archive_template_html, tpl.post_template_html, tpl.home_template_html];
+    postShellSourceHtml =
+      candidates.find((h) => h && /<header\b|elementor-location-header|<footer\b|wp-content/i.test(h)) ||
+      candidates.find((h) => Boolean(h)) ||
+      '';
   }
 
-  const sourceShellHtml = homeRawHtml || tpl.home_template_html || tpl.post_template_html || '';
+  const sourceShellHtml = homeRawHtml || tpl.home_template_html || tpl.archive_template_html || tpl.post_template_html || '';
   const shell = extractSiteShell(postShellSourceHtml);
   let postHtml = tpl.post_template_html || DEFAULT_POST_TEMPLATE;
   let cardHtml = tpl.card_template_html || DEFAULT_CARD_TEMPLATE;
@@ -1447,7 +1453,7 @@ nav.elementor-pagination {
 export function renderTemplatePreview(websiteId: string, target: 'post' | 'home' | 'archive'): string {
   const site = getWebsite(websiteId);
   const tpl = getWebsiteTemplate(websiteId);
-  const isCustom = tpl.template_mode === 'custom_wp';
+  const isCustom = tpl.template_mode === 'custom_wp' || tpl.active_template_id !== 'TPL-NEWS01';
   const postTpl = isCustom && tpl.post_template_html ? tpl.post_template_html : DEFAULT_POST_TEMPLATE;
   const cardTpl = isCustom && tpl.card_template_html ? tpl.card_template_html : DEFAULT_CARD_TEMPLATE;
   const homeTpl = isCustom && tpl.home_template_html ? tpl.home_template_html : DEFAULT_HOME_TEMPLATE;

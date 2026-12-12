@@ -1,6 +1,6 @@
 {
   "name": "postcms-local-cms",
-  "version": "1.1.5",
+  "version": "1.2.0",
   "description": "PostCMS Studio — Local Newsroom & StaticPress Engine (Windows + macOS)",
   "author": "PostCMS",
   "private": true,
