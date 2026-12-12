@@ -1,28 +1,35 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowRight,
   BookmarkPlus,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  Cloud,
   Code2,
+  Compass,
   ExternalLink,
   Eye,
   FolderOpen,
+  HardDrive,
   LayoutTemplate,
   Library,
   Loader2,
+  Lock,
   Monitor,
   RefreshCw,
   Rocket,
   Save,
-  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Tablet,
   Trash2,
   Wrench
 } from 'lucide-react';
-import type { SavedTemplateRecord, WebsiteTemplateRecord } from '../../../server/services/templates.js';
+import type {
+  SavedTemplateRecord,
+  TemplateWorkflowAnalysis,
+  WebsiteTemplateRecord
+} from '../../../server/services/templates.js';
 import { api, type WebsiteWithStats } from '../api.js';
 
 interface Props {
@@ -30,9 +37,42 @@ interface Props {
   onWebsitesChanged?: () => void;
 }
 
-type StudioTab = 'library' | 'preview' | 'source';
+type StudioTab = 'workflow' | 'preview' | 'source' | 'library';
 type SourceFileTab = 'post' | 'card' | 'home' | 'archive';
 type PreviewDevice = 'desktop' | 'tablet' | 'mobile';
+
+const PRESET_CARDS: Array<{ id: string; title: string; tag: string; desc: string }> = [
+  {
+    id: 'elysian_biophilic',
+    title: 'Elysian Biophilic Luxury',
+    tag: 'Khuyên dùng BĐS',
+    desc: 'Card ảnh 16:10, badge chuyên mục nổi, bài viết thoáng + Related Posts 3 cột.'
+  },
+  {
+    id: 'modern_magazine',
+    title: 'Modern Magazine',
+    tag: '3 cột bo tròn',
+    desc: 'Card bo tròn đổ bóng nhẹ, thừa hưởng font & màu chủ đạo từ CSS gốc.'
+  },
+  {
+    id: 'real_estate_luxury',
+    title: 'Real Estate Luxury',
+    tag: 'Dự án cao cấp',
+    desc: 'Khung mảnh, ảnh lớn sắc nét, tiêu đề căn giữa sang trọng.'
+  },
+  {
+    id: 'editorial_classic',
+    title: 'Editorial Classic',
+    tag: 'Báo điện tử ngang',
+    desc: 'Card nằm ngang ảnh trái – chữ phải, đọc tin tức nhanh gọn.'
+  },
+  {
+    id: 'compact_news',
+    title: 'Compact News',
+    tag: '4 cột gọn nhẹ',
+    desc: 'Hiển thị nhiều bài viết trên cùng một màn hình.'
+  }
+];
 
 const PLACEHOLDERS: Record<SourceFileTab, Array<{ tag: string; desc: string }>> = {
   post: [
@@ -72,20 +112,24 @@ const PLACEHOLDERS: Record<SourceFileTab, Array<{ tag: string; desc: string }>> 
 export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
   const [websiteId, setWebsiteId] = useState(websites[0]?.website_id || '');
   const [tpl, setTpl] = useState<WebsiteTemplateRecord | null>(null);
+  const [workflow, setWorkflow] = useState<TemplateWorkflowAnalysis | null>(null);
   const [library, setLibrary] = useState<SavedTemplateRecord[]>([]);
   const [assignments, setAssignments] = useState<
     Array<{ website_id: string; active_template_id: string; static_folder_path: string; updated_at: string }>
   >([]);
 
+  const [extractSource, setExtractSource] = useState<'local' | 'bunny'>('local');
   const [samplePostPath, setSamplePostPath] = useState('');
   const [presetId, setPresetId] = useState('elysian_biophilic');
-  const [presetScope, setPresetScope] = useState<'both' | 'post_only' | 'grid_only' | 'archive_only'>('both');
-  const [studioTab, setStudioTab] = useState<StudioTab>('library');
+  const [presetScope, setPresetScope] = useState<'both' | 'post_only' | 'grid_only' | 'archive_only' | 'missing_only'>(
+    'missing_only'
+  );
+  const [studioTab, setStudioTab] = useState<StudioTab>('workflow');
   const [previewTarget, setPreviewTarget] = useState<'post' | 'home' | 'archive'>('post');
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('desktop');
   const [sourceTab, setSourceTab] = useState<SourceFileTab>('post');
   const [previewNonce, setPreviewNonce] = useState(1);
-  const [showAdvancedTools, setShowAdvancedTools] = useState(false);
+  const [forceRawPreview, setForceRawPreview] = useState(false);
 
   const [showSaveAsModal, setShowSaveAsModal] = useState(false);
   const [saveAsName, setSaveAsName] = useState('');
@@ -101,12 +145,28 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
     setAssignments(res.assignments);
   }, []);
 
-  const loadTemplate = useCallback(async (id: string) => {
-    if (!id) return;
-    const res = await api.getTemplate(id);
-    setTpl(res.template);
-    setPreviewNonce((n) => n + 1);
+  const syncUiFromWorkflow = useCallback((wf: TemplateWorkflowAnalysis | undefined, autoRouteTab = false) => {
+    if (!wf) return;
+    setWorkflow(wf);
+    setForceRawPreview(false);
+    if (wf.sources.recommendedSource === 'bunny') setExtractSource('bunny');
+    else if (wf.sources.recommendedSource === 'local') setExtractSource('local');
+    setPresetScope(wf.stage === 'need_preset' ? 'missing_only' : 'both');
+    if (autoRouteTab && wf.stage !== 'ready') {
+      setStudioTab('workflow');
+    }
   }, []);
+
+  const loadTemplate = useCallback(
+    async (id: string, autoRouteTab = true) => {
+      if (!id) return;
+      const res = await api.getTemplate(id);
+      setTpl(res.template);
+      syncUiFromWorkflow(res.workflow, autoRouteTab);
+      setPreviewNonce((n) => n + 1);
+    },
+    [syncUiFromWorkflow]
+  );
 
   useEffect(() => {
     void loadLibrary();
@@ -119,7 +179,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
   }, [websites, websiteId]);
 
   useEffect(() => {
-    if (websiteId) void loadTemplate(websiteId);
+    if (websiteId) void loadTemplate(websiteId, true);
   }, [websiteId, loadTemplate]);
 
   if (!tpl) return <div className="p-8 text-sm text-slate-500">Đang tải Template Studio...</div>;
@@ -131,6 +191,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
     try {
       const res = await api.saveTemplate(websiteId, tpl);
       setTpl(res.template);
+      syncUiFromWorkflow(res.workflow, false);
       await loadLibrary();
       setPreviewNonce((n) => n + 1);
       setMsg(`Đã lưu Template cho website "${websiteId}"!`);
@@ -166,7 +227,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
       setSaveAsName('');
       setSaveAsDesc('');
       await loadLibrary();
-      await loadTemplate(websiteId);
+      await loadTemplate(websiteId, false);
       onWebsitesChanged?.();
       setMsg(`Đã lưu "${res.template.name}" vào Thư viện dùng chung & gán cho "${websiteId}"!`);
     } catch (err) {
@@ -180,9 +241,13 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
     setBusy(`Đang gán Template cho "${targetSiteId}"...`);
     setMsg('');
     try {
-      await api.assignTemplateToWebsite(targetSiteId, templateId);
+      const res = await api.assignTemplateToWebsite(targetSiteId, templateId);
       await loadLibrary();
-      if (targetSiteId === websiteId) await loadTemplate(targetSiteId);
+      if (targetSiteId === websiteId) {
+        setTpl(res.template);
+        syncUiFromWorkflow(res.workflow, false);
+        setPreviewNonce((n) => n + 1);
+      }
       onWebsitesChanged?.();
       const chosen = library.find((t) => t.id === templateId);
       setMsg(`Website "${targetSiteId}" đã chuyển sang Template "${chosen?.name || templateId}"!`);
@@ -204,21 +269,45 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
     }
   }
 
-  async function handleExtract(useAi: boolean) {
-    if (!tpl || !tpl.static_folder_path.trim()) {
-      setMsg('Lỗi: Hãy nhập đường dẫn Thư mục Static Local trước khi tách Template.');
+  async function handleExtract(source: 'local' | 'bunny', useAi: boolean) {
+    if (!tpl) return;
+    if (source === 'local' && !tpl.static_folder_path.trim()) {
+      setMsg('Lỗi: Hãy nhập đường dẫn Thư mục Static Local trước khi Tách nhanh.');
       return;
     }
-    setBusy(useAi ? 'AI đang phân tích DOM & tách Template...' : 'Đang tách nhanh từ Folder Static...');
+    setBusy(
+      source === 'bunny'
+        ? useAi
+          ? 'Đang lấy HTML từ Bunny Storage & AI phân tích...'
+          : 'Đang đọc Header, Footer, CSS & Font trực tiếp từ Bunny Storage...'
+        : useAi
+          ? 'AI đang phân tích DOM Static Local & tách Template...'
+          : 'Đang tách nhanh Header, Footer, CSS & Font từ Static Local...'
+    );
     setMsg('');
     try {
-      const res = await api.extractTemplate(websiteId, tpl.static_folder_path, samplePostPath, useAi);
+      const res = await api.extractTemplate(websiteId, {
+        source,
+        staticFolderPath: tpl.static_folder_path,
+        samplePostRelPath: samplePostPath,
+        useAi
+      });
       setTpl(res.template);
       setExtractReport(res.report);
-      setStudioTab('preview');
+      syncUiFromWorkflow(res.workflow, false);
       setPreviewNonce((n) => n + 1);
       await loadLibrary();
-      setMsg(`Tách Template thành công! Bài mẫu: ${res.samplePostUsed || '(không có)'}.`);
+      onWebsitesChanged?.();
+
+      if (res.workflow?.stage === 'ready') {
+        setStudioTab('preview');
+        setMsg('✅ Trang gốc đã có đủ các thành phần! Đã tách thành công Template riêng của website & sẵn sàng Xem thử.');
+      } else {
+        setStudioTab('workflow');
+        setMsg(
+          '✅ Bước 1 hoàn tất: Đã lấy xong Header, Footer, CSS & Font Family! Hãy sang Bước 2 chọn Preset để ghép phần còn thiếu.'
+        );
+      }
     } catch (err) {
       setMsg(`Lỗi tách Template: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -226,18 +315,28 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
     }
   }
 
-  async function handleApplyPreset() {
+  async function handleApplyPreset(explicitScope?: 'both' | 'post_only' | 'grid_only' | 'archive_only' | 'missing_only') {
     if (!tpl) return;
-    setBusy('Đang ghép Preset vào Header, Footer & màu sắc gốc...');
+    if (workflow && !workflow.shell.ready) {
+      setMsg('Lỗi: Hãy hoàn thành Bước 1 (bấm Tách nhanh để lấy Header, Footer, CSS & Font) trước khi ghép Preset!');
+      setStudioTab('workflow');
+      return;
+    }
+    setBusy('Đang ghép Preset vào Header, Footer, CSS & Font gốc của website...');
     setMsg('');
     try {
       await api.saveTemplate(websiteId, tpl);
-      const res = await api.applyTemplatePreset(websiteId, presetId, presetScope);
+      const res = await api.applyTemplatePreset(websiteId, presetId, explicitScope || presetScope);
       setTpl(res.template);
       setExtractReport(res.report);
-      setStudioTab('preview');
+      syncUiFromWorkflow(res.workflow, false);
       setPreviewNonce((n) => n + 1);
-      setMsg('Đã áp dụng Preset thành công!');
+      if (res.workflow?.stage === 'ready') {
+        setStudioTab('preview');
+        setMsg('🎉 Hoàn tất! Đã ghép Preset vào đúng Header, Footer & CSS gốc — sẵn sàng Xem thử Live & Xuất bản.');
+      } else {
+        setMsg('Đã áp dụng Preset cho phạm vi đã chọn!');
+      }
     } catch (err) {
       setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -254,6 +353,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
       const res = await api.autoFixTemplateSlots(websiteId);
       setTpl(res.template);
       setExtractReport(res.added.length > 0 ? res.added : [res.summary]);
+      syncUiFromWorkflow(res.workflow, false);
       setPreviewNonce((n) => n + 1);
       setMsg(res.summary);
     } catch (err) {
@@ -292,7 +392,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
   async function handleBuildLocal() {
     if (!tpl) return;
     if (!tpl.static_folder_path.trim()) {
-      setMsg('Lỗi: Chưa có "Thư mục Static Local" cho website này (hãy mở Công cụ để nhập hoặc kéo từ Bunny về).');
+      setMsg('Lỗi: Website chưa gắn "Thư mục Static Local". Hãy kéo Static từ Bunny về hoặc nhập đường dẫn trong Bước 1.');
       return;
     }
     setBusy('Đang Build Local Static & mở Live Server...');
@@ -328,23 +428,24 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
     else setTpl({ ...tpl, home_template_html: val });
   }
 
+  const stage = workflow?.stage || 'need_extract';
   const activeTplName =
     library.find((t) => t.id === tpl.active_template_id)?.name ||
-    (tpl.active_template_id === 'CUSTOM' ? 'Custom riêng' : tpl.active_template_id);
+    (tpl.active_template_id === 'CUSTOM' ? 'Custom riêng của web' : tpl.active_template_id);
   const previewUrl = `/api/templates/${encodeURIComponent(websiteId)}/preview/${previewTarget}?v=${previewNonce}`;
   const previewWidthClass =
     previewDevice === 'mobile' ? 'w-[390px]' : previewDevice === 'tablet' ? 'w-[768px]' : 'w-full';
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-4 p-5">
-      {/* Compact Unified Header */}
+      {/* Compact Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-xs">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
             <LayoutTemplate className="h-4.5 w-4.5" />
           </div>
           <div>
-            <h1 className="text-base font-bold leading-tight text-slate-900">Template Studio &amp; Thư viện</h1>
+            <h1 className="text-base font-bold leading-tight text-slate-900">Template Studio &amp; Quy trình tạo Template</h1>
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span>Website:</span>
               <select
@@ -361,20 +462,35 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
               <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
                 {activeTplName}
               </span>
+              {stage === 'need_extract' && (
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                  Bước 1/3: Cần Tách Shell gốc
+                </span>
+              )}
+              {stage === 'need_preset' && (
+                <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-900">
+                  Bước 2/3: Chọn Preset phần thiếu
+                </span>
+              )}
+              {stage === 'ready' && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                  <CheckCircle2 className="h-3 w-3" /> Đã hoàn thiện
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Clean Action Group */}
+        {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-1.5">
           <button
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || stage !== 'ready'}
             onClick={() => {
               setSaveAsName(`${websiteId} Template`);
               setShowSaveAsModal((v) => !v);
             }}
-            title="Lưu bộ Template hiện tại vào Thư viện để gán dùng chung cho nhiều website"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/80 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+            title={stage !== 'ready' ? 'Hoàn thiện đủ Template trước khi lưu vào Thư viện' : 'Lưu bộ Template vào Thư viện dùng chung cho nhiều site'}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/80 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-40"
           >
             <BookmarkPlus className="h-3.5 w-3.5" /> Lưu vào Thư viện
           </button>
@@ -386,18 +502,18 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
             <Save className="h-3.5 w-3.5" /> Lưu
           </button>
           <button
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || stage !== 'ready' || !workflow?.sources.hasLocalFolder}
             onClick={handleBuildLocal}
-            title="Xuất bài Approved + Grid + Trang Tin tức vào Local Static Folder và mở Live Server xem thử"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-50"
+            title={!workflow?.sources.hasLocalFolder ? 'Cần có Thư mục Static Local để Build Local' : 'Build ra Static Folder Local & mở Live Server'}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-40"
           >
             <ExternalLink className="h-3.5 w-3.5" /> Build Local
           </button>
           <button
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || stage !== 'ready'}
             onClick={handlePublishToBunny}
-            title="Đẩy đồng loạt toàn bộ bài Approved/Published + Template + Grid + Trang Tin tức + sitemap.xml lên Bunny & Purge Cache"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:from-rose-700 hover:to-pink-700 disabled:opacity-50"
+            title={stage !== 'ready' ? 'Hãy hoàn thành Bước 1 & Bước 2 trước khi đẩy lên Bunny' : 'Đẩy toàn bộ bài viết + Template + Trang Tin tức lên Bunny Live'}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:from-rose-700 hover:to-pink-700 disabled:opacity-40"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}
             Đẩy lên Bunny
@@ -405,7 +521,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
         </div>
       </div>
 
-      {/* Save-to-Library inline drawer */}
+      {/* Save-to-Library Drawer */}
       {showSaveAsModal && (
         <div className="flex flex-wrap items-end gap-3 rounded-xl border border-indigo-300 bg-indigo-50/70 p-3.5 shadow-xs">
           <div className="min-w-[200px] flex-1">
@@ -422,7 +538,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
             <input
               value={saveAsDesc}
               onChange={(e) => setSaveAsDesc(e.target.value)}
-              placeholder="VD: Layout 3 cột, card bo tròn, Archive phân trang"
+              placeholder="VD: Layout 3 cột, Header/Footer Elysian"
               className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs"
             />
           </div>
@@ -450,18 +566,22 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
         </div>
       )}
 
-      {/* Main Workspace Card */}
+      {/* Main Workspace */}
       <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
-        {/* Clean Navigation Bar */}
+        {/* Clean 4-Tab Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-slate-50/80 px-4 py-2">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
+          <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
             <button
-              onClick={() => setStudioTab('library')}
+              onClick={() => setStudioTab('workflow')}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                studioTab === 'library' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                studioTab === 'workflow' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Library className="h-3.5 w-3.5" /> Thư viện &amp; Gán Website ({library.length})
+              <Compass className="h-3.5 w-3.5" />
+              Quy trình 3 Bước
+              {stage !== 'ready' && (
+                <span className="ml-0.5 h-2 w-2 rounded-full bg-amber-400" />
+              )}
             </button>
             <button
               onClick={() => {
@@ -472,7 +592,8 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
                 studioTab === 'preview' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Eye className="h-3.5 w-3.5" /> Xem thử Live
+              {stage !== 'ready' ? <Lock className="h-3 w-3 text-amber-500" /> : <Eye className="h-3.5 w-3.5" />}
+              Xem thử Live
             </button>
             <button
               onClick={() => setStudioTab('source')}
@@ -482,160 +603,598 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
             >
               <Code2 className="h-3.5 w-3.5" /> Source HTML
             </button>
+            <button
+              onClick={() => setStudioTab('library')}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                studioTab === 'library' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Library className="h-3.5 w-3.5" /> Thư viện &amp; Gán Site ({library.length})
+            </button>
           </div>
 
-          {/* Quick Preset & Tools Toggle on Preview/Source */}
-          {studioTab !== 'library' && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <select
-                value={presetId}
-                onChange={(e) => setPresetId(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700"
-              >
-                <option value="elysian_biophilic">Preset: Elysian Biophilic</option>
-                <option value="modern_magazine">Preset: Modern Magazine</option>
-                <option value="real_estate_luxury">Preset: Real Estate Luxury</option>
-                <option value="editorial_classic">Preset: Editorial Classic</option>
-                <option value="compact_news">Preset: Compact News</option>
-              </select>
-              <select
-                value={presetScope}
-                onChange={(e) => setPresetScope(e.target.value as 'both' | 'post_only' | 'grid_only' | 'archive_only')}
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
-              >
-                <option value="both">Tất cả</option>
-                <option value="post_only">Chỉ Bài viết</option>
-                <option value="grid_only">Chỉ Grid Card</option>
-                <option value="archive_only">Chỉ Trang Tin tức</option>
-              </select>
-              <button
-                disabled={Boolean(busy)}
-                onClick={handleApplyPreset}
-                className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                Áp dụng
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAdvancedTools((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                  showAdvancedTools
-                    ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                Tách &amp; Cấu hình
-                {showAdvancedTools ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-              </button>
-            </div>
-          )}
+          <div className="flex items-center gap-2 text-[11px] text-slate-500">
+            {workflow?.sources.hasLocalFolder && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 font-semibold text-sky-800 ring-1 ring-sky-200">
+                <HardDrive className="h-3 w-3" /> Có Local Static
+              </span>
+            )}
+            {workflow?.sources.hasBunnyStorage && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-800 ring-1 ring-emerald-200">
+                <Cloud className="h-3 w-3" /> Bunny: {workflow.sources.bunnyZone}
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Collapsible Advanced Extraction & Settings Drawer */}
-        {studioTab !== 'library' && showAdvancedTools && (
-          <div className="space-y-3 border-b bg-slate-50/70 p-4 text-xs">
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              <div className="space-y-2 lg:col-span-6">
-                <label className="text-[11px] font-bold text-slate-700">Thư mục Static Local (Header, Footer, CSS gốc)</label>
-                <div className="flex gap-1.5">
-                  <input
-                    value={tpl.static_folder_path}
-                    onChange={(e) => setTpl({ ...tpl, static_folder_path: e.target.value })}
-                    placeholder="Nhập đường dẫn thư mục Static hoặc kéo từ Bunny ở tab Convert WP"
-                    className="flex-1 rounded-lg border bg-white px-2.5 py-1.5 font-mono text-xs"
-                  />
-                  <input
-                    value={samplePostPath}
-                    onChange={(e) => setSamplePostPath(e.target.value)}
-                    placeholder="Bài mẫu (tùy chọn)"
-                    className="w-36 rounded-lg border bg-white px-2.5 py-1.5 font-mono text-[11px]"
-                  />
+        {/* TAB 1: GUIDED 3-STEP WORKFLOW */}
+        {studioTab === 'workflow' && workflow && (
+          <div className="space-y-5 p-5">
+            {/* Step Progress Indicator */}
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div
+                className={`rounded-xl border p-3.5 ${
+                  workflow.shell.ready
+                    ? 'border-emerald-300 bg-emerald-50/50'
+                    : 'border-amber-300 bg-amber-50/70 ring-2 ring-amber-200'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Bước 1 (Bắt buộc)</span>
+                  {workflow.shell.ready ? (
+                    <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">✓ Xong</span>
+                  ) : (
+                    <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">Đang chờ</span>
+                  )}
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    disabled={Boolean(busy)}
-                    onClick={() => void handleExtract(false)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 font-bold text-white hover:bg-slate-900 disabled:opacity-50"
-                  >
-                    <Sparkles className="h-3 w-3" /> Tách nhanh
-                  </button>
-                  <button
-                    disabled={Boolean(busy)}
-                    onClick={() => void handleExtract(true)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-                  >
-                    🤖 AI Nhận diện
-                  </button>
+                <div className="mt-1 text-sm font-bold text-slate-900">Tách Header, Footer, CSS &amp; Font gốc</div>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Lấy khung nền từ Local Static hoặc Bunny Storage để giữ nguyên nhận diện thương hiệu.
+                </p>
+              </div>
+
+              <div
+                className={`rounded-xl border p-3.5 ${
+                  !workflow.shell.ready
+                    ? 'border-slate-200 bg-slate-50 opacity-60'
+                    : workflow.missingParts.length === 0
+                      ? 'border-emerald-300 bg-emerald-50/50'
+                      : 'border-indigo-400 bg-indigo-50/60 ring-2 ring-indigo-200'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Bước 2</span>
+                  {!workflow.shell.ready ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                      <Lock className="h-2.5 w-2.5" /> Khóa
+                    </span>
+                  ) : workflow.missingParts.length === 0 ? (
+                    <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">✓ Đủ hết</span>
+                  ) : (
+                    <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                      Thiếu {workflow.missingParts.length} mục
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 text-sm font-bold text-slate-900">Hoàn thiện bằng Cấu trúc gốc hoặc Preset</div>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  {workflow.shell.ready && workflow.missingParts.length === 0
+                    ? 'Trang gốc đã có sẵn Grid/Bài viết/Trang Tin tức — giữ nguyên thiết kế riêng của web!'
+                    : 'Nếu trang gốc chưa có Grid, Bài viết hoặc Trang Tin tức → chọn Preset gắn vào khung Bước 1.'}
+                </p>
+              </div>
+
+              <div
+                className={`rounded-xl border p-3.5 ${
+                  workflow.stage === 'ready'
+                    ? 'border-emerald-400 bg-emerald-50/70 ring-1 ring-emerald-200'
+                    : 'border-slate-200 bg-slate-50 opacity-60'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Bước 3</span>
+                  {workflow.stage === 'ready' ? (
+                    <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">Sẵn sàng</span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                      <Lock className="h-2.5 w-2.5" /> Khóa
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 text-sm font-bold text-slate-900">Xem thử Live, Lưu &amp; Đẩy Bunny</div>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Kiểm tra hiển thị Desktop/Tablet/Mobile, lưu vào Thư viện hoặc đẩy bài viết live lên CDN.
+                </p>
+              </div>
+            </div>
+
+            {/* STEP 1 CARD: SOURCE SELECTION & EXTRACT */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Bước 1: Chọn nguồn Static &amp; Bấm Tách nhanh (Header / Footer / CSS / Font Family)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Bắt buộc chạy Tách nhanh lần đầu để PostCMS trích xuất đúng CSS, Font, Header/Footer của site và kiểm tra các phần có sẵn.
+                  </p>
+                </div>
+                {workflow.shell.ready && (
+                  <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                    <StatusPill ok={workflow.shell.hasHeader} label="Header" />
+                    <StatusPill ok={workflow.shell.hasFooter} label="Footer" />
+                    <StatusPill ok={workflow.shell.hasCss} label="CSS gốc" />
+                    <StatusPill ok={workflow.shell.hasFontFamily} label="Font Family" />
+                  </div>
+                )}
+              </div>
+
+              {/* Source Switcher: Local Static vs Bunny Storage */}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div
+                  onClick={() => setExtractSource('local')}
+                  className={`cursor-pointer rounded-xl border p-3.5 transition ${
+                    extractSource === 'local'
+                      ? 'border-sky-500 bg-sky-50/50 ring-1 ring-sky-300'
+                      : 'border-slate-200 bg-slate-50/40 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-900">
+                      <input
+                        type="radio"
+                        checked={extractSource === 'local'}
+                        onChange={() => setExtractSource('local')}
+                      />
+                      <HardDrive className="h-4 w-4 text-sky-600" />
+                      Nguồn A: Thư mục Static Local trên máy này
+                    </label>
+                    {workflow.sources.localHasIndex ? (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">Có sẵn index.html</span>
+                    ) : (
+                      <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">Chưa có folder</span>
+                    )}
+                  </div>
+                  <div className="mt-2.5 flex gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      value={tpl.static_folder_path}
+                      onChange={(e) => setTpl({ ...tpl, static_folder_path: e.target.value })}
+                      placeholder="VD: D:\PostCMS\local-cms\dist-sites\elysian-vn"
+                      className="flex-1 rounded-lg border bg-white px-2.5 py-1.5 font-mono text-xs"
+                    />
+                    <input
+                      value={samplePostPath}
+                      onChange={(e) => setSamplePostPath(e.target.value)}
+                      placeholder="Bài mẫu (tùy chọn)"
+                      className="w-36 rounded-lg border bg-white px-2 py-1.5 font-mono text-[11px]"
+                    />
+                  </div>
+                </div>
+
+                <div
+                  onClick={() => workflow.sources.hasBunnyStorage && setExtractSource('bunny')}
+                  className={`rounded-xl border p-3.5 transition ${
+                    !workflow.sources.hasBunnyStorage
+                      ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-60'
+                      : extractSource === 'bunny'
+                        ? 'cursor-pointer border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-300'
+                        : 'cursor-pointer border-slate-200 bg-slate-50/40 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                      <input
+                        type="radio"
+                        disabled={!workflow.sources.hasBunnyStorage}
+                        checked={extractSource === 'bunny'}
+                        onChange={() => setExtractSource('bunny')}
+                      />
+                      <Cloud className="h-4 w-4 text-emerald-600" />
+                      Nguồn B: Kéo cấu trúc trực tiếp từ Bunny Storage
+                    </label>
+                    {workflow.sources.hasBunnyStorage ? (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                        {workflow.sources.bunnyZone} ({workflow.sources.bunnyRegion})
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">Chưa gắn Bunny</span>
+                    )}
+                  </div>
+                  <p className="mt-2 text-[11px] leading-relaxed text-slate-600">
+                    Dùng khi bạn mở PostCMS trên máy khác (Windows / macOS) hoặc website đã đẩy thẳng lên Bunny Storage mà chưa có thư mục Local — tự tải HTML đọc Header, Footer, CSS &amp; Font trong 1–2 giây.
+                  </p>
+                </div>
+              </div>
+
+              {/* Action Buttons for Step 1 */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  disabled={
+                    Boolean(busy) ||
+                    (extractSource === 'local' ? !tpl.static_folder_path.trim() : !workflow.sources.hasBunnyStorage)
+                  }
+                  onClick={() => void handleExtract(extractSource, false)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-700 disabled:opacity-45"
+                >
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                  {extractSource === 'bunny'
+                    ? '☁ Tách nhanh từ Bunny Storage (Bước 1)'
+                    : '⚡ Tách nhanh từ Local Static (Bước 1)'}
+                </button>
+                <button
+                  disabled={
+                    Boolean(busy) ||
+                    (extractSource === 'local' ? !tpl.static_folder_path.trim() : !workflow.sources.hasBunnyStorage)
+                  }
+                  onClick={() => void handleExtract(extractSource, true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-45"
+                >
+                  🤖 AI Nhận diện cấu trúc nâng cao
+                </button>
+                {workflow.shell.ready && (
                   <button
                     disabled={Boolean(busy)}
                     onClick={handleAutoFixSlots}
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
-                    <Wrench className="h-3 w-3" /> Tự bổ sung Slot thiếu
+                    <Wrench className="h-3.5 w-3.5" /> Tự kiểm tra &amp; bù Slot thiếu
                   </button>
-                </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:col-span-6">
-                <div className="col-span-2">
-                  <label className="text-[11px] font-bold text-slate-700">Đường dẫn Trang Tin tức</label>
-                  <input
-                    value={tpl.archive_path}
-                    onChange={(e) => setTpl({ ...tpl, archive_path: e.target.value })}
-                    placeholder="/tin-tuc/"
-                    className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 font-mono text-xs"
-                  />
+              {/* Component Detection Checklist after Step 1 */}
+              {workflow.shell.ready && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                  <div className="text-xs font-bold text-slate-800 mb-2">Kết quả kiểm tra thành phần sau khi Tách:</div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 text-xs">
+                    <PartCard ok={workflow.parts.hasHomeGrid} title="Grid Trang chủ" desc="{{NEWS_GRID_CARDS}}" />
+                    <PartCard ok={workflow.parts.hasCardTemplate} title="Card Bài viết" desc="card.template.html" />
+                    <PartCard ok={workflow.parts.hasPostPage} title="Trang Bài viết" desc="{{POST_TITLE}} & CONTENT" />
+                    <PartCard ok={workflow.parts.hasRelatedPosts} title="Bài liên quan" desc="{{RELATED_POSTS}}" />
+                    <PartCard ok={workflow.parts.hasArchivePage} title="Trang Tin tức" desc={tpl.archive_path || '/tin-tuc/'} />
+                  </div>
                 </div>
-                <div>
-                  <label className="text-[11px] font-bold text-slate-700">Bài / trang</label>
-                  <input
-                    type="number"
-                    min={3}
-                    max={30}
-                    value={tpl.archive_per_page || 9}
-                    onChange={(e) => setTpl({ ...tpl, archive_per_page: Number(e.target.value) || 9 })}
-                    className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs font-semibold"
-                  />
+              )}
+
+              {extractReport.length > 0 && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 text-[11px] text-indigo-950 space-y-1">
+                  <div className="font-bold flex items-center gap-1">
+                    <FolderOpen className="h-3.5 w-3.5" /> Chi tiết quá trình phân tách:
+                  </div>
+                  {extractReport.map((line, idx) => (
+                    <div key={idx}>• {line}</div>
+                  ))}
                 </div>
-                <div>
-                  <label className="text-[11px] font-bold text-slate-700">Grid Home</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={tpl.home_grid_limit}
-                    onChange={(e) => setTpl({ ...tpl, home_grid_limit: Number(e.target.value) || 6 })}
-                    className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs font-semibold"
-                  />
-                </div>
-                <div className="col-span-2 sm:col-span-1">
-                  <label className="text-[11px] font-bold text-slate-700">Bài liên quan</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    value={tpl.related_limit}
-                    onChange={(e) => setTpl({ ...tpl, related_limit: Number(e.target.value) || 4 })}
-                    className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs font-semibold"
-                  />
-                </div>
-              </div>
+              )}
             </div>
 
-            {extractReport.length > 0 && (
-              <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-1.5 text-[11px] text-indigo-950">
-                <FolderOpen className="mr-1 inline h-3.5 w-3.5" />
-                <strong>Báo cáo:</strong> {extractReport.join(' | ')}
+            {/* STEP 2 CARD: PRESET SELECTION (Gated on Step 1) */}
+            <div
+              className={`rounded-2xl border p-5 shadow-xs space-y-4 ${
+                !workflow.shell.ready
+                  ? 'border-slate-200 bg-slate-50 opacity-75'
+                  : workflow.stage === 'need_preset'
+                    ? 'border-indigo-400 bg-white ring-2 ring-indigo-100'
+                    : 'border-slate-200 bg-white'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Bước 2: Chọn Preset Template có sẵn để thêm phần còn thiếu (Giữ nguyên Header, Footer, CSS &amp; Font Bước 1)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {!workflow.shell.ready
+                      ? '🔒 Đang khóa — hãy bấm Tách nhanh ở Bước 1 trước để lấy CSS & Header/Footer.'
+                      : workflow.missingParts.length > 0
+                        ? `Trang gốc đang thiếu: ${workflow.missingParts.map((m) => m.label).join(', ')}. Chọn 1 Preset bên dưới để ghép vào hoàn thiện!`
+                        : '✅ Website gốc đã có đầy đủ Template riêng! Bạn không bắt buộc chọn Preset nữa (chỉ dùng bên dưới nếu muốn đổi kiểu bố cục khác).'}
+                  </p>
+                </div>
+              </div>
+
+              {!workflow.shell.ready ? (
+                <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                  <Lock className="h-4 w-4 shrink-0 text-amber-600" />
+                  Bạn cần hoàn thành <strong>Bước 1 (Tách nhanh)</strong> ở trên trước để hệ thống tách Header, Footer, CSS &amp; Font Family gốc.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-5">
+                    {PRESET_CARDS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setPresetId(p.id)}
+                        className={`rounded-xl border p-3 text-left transition ${
+                          presetId === p.id
+                            ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-300'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-bold text-slate-900">{p.title}</span>
+                        </div>
+                        <span className="mt-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                          {p.tag}
+                        </span>
+                        <p className="mt-1.5 text-[11px] leading-snug text-slate-600">{p.desc}</p>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Archive path + Grid/Related limits + Scope */}
+                  <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 md:grid-cols-12 items-end text-xs">
+                    <div className="md:col-span-3">
+                      <label className="text-[11px] font-bold text-slate-700">Phạm vi áp dụng Preset</label>
+                      <select
+                        value={presetScope}
+                        onChange={(e) =>
+                          setPresetScope(e.target.value as 'both' | 'post_only' | 'grid_only' | 'archive_only' | 'missing_only')
+                        }
+                        className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs font-semibold"
+                      >
+                        <option value="missing_only">Chỉ điền phần còn thiếu (Khuyên dùng)</option>
+                        <option value="both">Áp dụng tất cả (Post + Grid + Trang Tin tức)</option>
+                        <option value="post_only">Chỉ Trang Bài viết + Related</option>
+                        <option value="grid_only">Chỉ Grid Card Trang chủ</option>
+                        <option value="archive_only">Chỉ Trang Tin tức tổng hợp</option>
+                      </select>
+                    </div>
+                    <div className="md:col-span-3">
+                      <label className="text-[11px] font-bold text-slate-700">Đường dẫn Trang Tin tức</label>
+                      <input
+                        value={tpl.archive_path}
+                        onChange={(e) => setTpl({ ...tpl, archive_path: e.target.value })}
+                        placeholder="/tin-tuc/"
+                        className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 font-mono text-xs"
+                      />
+                    </div>
+                    <div className="md:col-span-1">
+                      <label className="text-[11px] font-bold text-slate-700">Bài/trang</label>
+                      <input
+                        type="number"
+                        min={3}
+                        max={30}
+                        value={tpl.archive_per_page || 9}
+                        onChange={(e) => setTpl({ ...tpl, archive_per_page: Number(e.target.value) || 9 })}
+                        className="mt-1 w-full rounded-lg border bg-white px-2 py-1.5 text-xs font-semibold"
+                      />
+                    </div>
+                    <div className="md:col-span-1">
+                      <label className="text-[11px] font-bold text-slate-700">Grid Home</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={tpl.home_grid_limit}
+                        onChange={(e) => setTpl({ ...tpl, home_grid_limit: Number(e.target.value) || 6 })}
+                        className="mt-1 w-full rounded-lg border bg-white px-2 py-1.5 text-xs font-semibold"
+                      />
+                    </div>
+                    <div className="md:col-span-1">
+                      <label className="text-[11px] font-bold text-slate-700">Liên quan</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={tpl.related_limit}
+                        onChange={(e) => setTpl({ ...tpl, related_limit: Number(e.target.value) || 4 })}
+                        className="mt-1 w-full rounded-lg border bg-white px-2 py-1.5 text-xs font-semibold"
+                      />
+                    </div>
+                    <div className="md:col-span-3">
+                      <button
+                        disabled={Boolean(busy)}
+                        onClick={() => void handleApplyPreset()}
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        🎨 Áp dụng Preset &amp; Hoàn thiện <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* STEP 3 FOOTER CTA when ready */}
+            {workflow.stage === 'ready' && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50/70 p-4">
+                <div className="text-xs">
+                  <div className="font-bold text-emerald-950">🎉 Bước 3: Template đã hoàn chỉnh 100%!</div>
+                  <div className="text-emerald-800 mt-0.5">
+                    Website đã có đủ Header, Footer, CSS, Font Family, Grid Trang chủ, Card, Trang Bài viết &amp; Trang Tin tức.
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => {
+                      setStudioTab('preview');
+                      setPreviewNonce((n) => n + 1);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                  >
+                    <Eye className="h-3.5 w-3.5" /> Mở Xem thử Live ngay
+                  </button>
+                  <button
+                    onClick={() => setStudioTab('source')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-50"
+                  >
+                    <Code2 className="h-3.5 w-3.5" /> Sửa Source HTML
+                  </button>
+                </div>
               </div>
             )}
           </div>
         )}
 
-        {/* TAB 1: LIBRARY & WEBSITE ASSIGNMENTS */}
+        {/* TAB 2: LIVE PREVIEW (Gated when incomplete to avoid broken CSS previews!) */}
+        {studioTab === 'preview' && (
+          <div>
+            {stage !== 'ready' && !forceRawPreview ? (
+              <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                  <AlertTriangle className="h-6 w-6" />
+                </div>
+                <h3 className="mt-3 text-base font-bold text-slate-900">
+                  {stage === 'need_extract'
+                    ? 'Chưa thể Xem thử — Hãy hoàn thành Bước 1 (Tách nhanh Shell gốc)'
+                    : 'Template còn thiếu thành phần — Hãy hoàn thành Bước 2 trước khi Xem thử'}
+                </h3>
+                <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-600">
+                  {stage === 'need_extract'
+                    ? 'Nếu xem thử ngay khi chưa Tách nhanh từ Local Static hoặc Bunny Storage, trang sẽ thiếu CSS, Font Family và mất Header/Footer dẫn tới vỡ giao diện.'
+                    : `Website đã tách được Header/Footer/CSS, nhưng vẫn đang thiếu: ${workflow?.missingParts.map((m) => m.label).join(', ')}. Hãy chọn 1 Preset ở Bước 2 để ghép vào hoàn thiện!`}
+                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    onClick={() => setStudioTab('workflow')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700"
+                  >
+                    <Compass className="h-4 w-4" />
+                    {stage === 'need_extract' ? 'Đi tới Bước 1: Bấm Tách nhanh' : 'Đi tới Bước 2: Chọn Preset hoàn thiện'}
+                  </button>
+                  <button
+                    onClick={() => setForceRawPreview(true)}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-50"
+                  >
+                    Vẫn xem thử bản thô (không khuyến nghị)
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-white px-4 py-2 text-xs">
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      onClick={() => setPreviewTarget('post')}
+                      className={`rounded-lg px-3 py-1 font-semibold ${
+                        previewTarget === 'post' ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Bài viết (+ Related)
+                    </button>
+                    <button
+                      onClick={() => setPreviewTarget('home')}
+                      className={`rounded-lg px-3 py-1 font-semibold ${
+                        previewTarget === 'home' ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Trang chủ (+ Grid)
+                    </button>
+                    <button
+                      onClick={() => setPreviewTarget('archive')}
+                      className={`rounded-lg px-3 py-1 font-semibold ${
+                        previewTarget === 'archive' ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Trang Tin tức ({tpl.archive_path || '/tin-tuc/'})
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                      <button
+                        onClick={() => setPreviewDevice('desktop')}
+                        title="Desktop (100%)"
+                        className={`rounded-md p-1 ${previewDevice === 'desktop' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500'}`}
+                      >
+                        <Monitor className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setPreviewDevice('tablet')}
+                        title="Tablet (768px)"
+                        className={`rounded-md p-1 ${previewDevice === 'tablet' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500'}`}
+                      >
+                        <Tablet className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setPreviewDevice('mobile')}
+                        title="Mobile (390px)"
+                        className={`rounded-md p-1 ${previewDevice === 'mobile' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500'}`}
+                      >
+                        <Smartphone className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <button
+                      onClick={() => setPreviewNonce((n) => n + 1)}
+                      className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                    >
+                      <RefreshCw className="h-3 w-3" /> Làm mới
+                    </button>
+                  </div>
+                </div>
+                <div className="flex h-[74vh] w-full justify-center overflow-x-auto bg-slate-200/70 p-2">
+                  <iframe
+                    key={previewUrl}
+                    src={previewUrl}
+                    title="Template Live Preview"
+                    className={`h-full ${previewWidthClass} rounded-lg border border-slate-300 bg-white shadow-sm transition-all`}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: SOURCE EDITOR */}
+        {studioTab === 'source' && (
+          <div>
+            <div className="flex flex-wrap items-center gap-1.5 border-b bg-white px-4 py-2 text-xs font-semibold">
+              {(
+                [
+                  ['post', 'post.template.html'],
+                  ['card', 'card.template.html'],
+                  ['home', 'home.template.html'],
+                  ['archive', 'archive.template.html']
+                ] as Array<[SourceFileTab, string]>
+              ).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  onClick={() => setSourceTab(k)}
+                  className={`rounded-lg px-3 py-1.5 font-mono text-[11px] ${
+                    sourceTab === k ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-12">
+              <div className="border-b bg-slate-50/70 p-4 lg:col-span-3 lg:border-r lg:border-b-0">
+                <div className="text-xs font-bold text-slate-800">Placeholder Slots (Click để copy)</div>
+                <div className="mt-2.5 space-y-1.5">
+                  {PLACEHOLDERS[sourceTab].map((p) => (
+                    <button
+                      key={p.tag}
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(p.tag);
+                        setMsg(`Đã copy ${p.tag} — dán (Ctrl+V) vào khung code bên phải.`);
+                      }}
+                      className="block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-left hover:border-indigo-400"
+                    >
+                      <div className="font-mono text-[11px] font-bold text-indigo-700">{p.tag}</div>
+                      <div className="text-[10px] text-slate-500">{p.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="p-4 lg:col-span-9">
+                <textarea
+                  value={activeSourceValue}
+                  onChange={(e) => updateActiveSource(e.target.value)}
+                  spellCheck={false}
+                  className="h-[68vh] w-full rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-relaxed text-emerald-300 focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: LIBRARY & WEBSITE ASSIGNMENTS */}
         {studioTab === 'library' && (
           <div className="space-y-6 p-5">
-            {/* Block A: Website -> Template mapping */}
             <div>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900">1. Gán Template theo từng Website</h2>
@@ -646,9 +1205,9 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
                   <thead className="border-b bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                     <tr>
                       <th className="px-4 py-2.5">Website</th>
-                      <th className="px-3 py-2.5">Static Local</th>
+                      <th className="px-3 py-2.5">Nguồn Static / Bunny</th>
                       <th className="px-3 py-2.5">Template đang dùng</th>
-                      <th className="px-4 py-2.5 text-right">Mở thiết kế</th>
+                      <th className="px-4 py-2.5 text-right">Thao tác</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -662,15 +1221,17 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
                             <div className="font-bold text-slate-900">{w.website_name}</div>
                             <div className="font-mono text-[10px] text-slate-400">{w.website_id}</div>
                           </td>
-                          <td className="max-w-[220px] truncate px-3 py-2.5 font-mono text-[11px]">
+                          <td className="max-w-[240px] truncate px-3 py-2.5 font-mono text-[11px]">
                             {asgn?.static_folder_path ? (
                               <span className="text-slate-600" title={asgn.static_folder_path}>
-                                {asgn.static_folder_path}
+                                📁 {asgn.static_folder_path}
+                              </span>
+                            ) : w.storage_type === 'bunny' && w.bunny_storage_zone ? (
+                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">
+                                ☁ Bunny: {w.bunny_storage_zone}
                               </span>
                             ) : (
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
-                                Preview qua Bunny CDN
-                              </span>
+                              <span className="text-slate-400">(Chưa có nguồn)</span>
                             )}
                           </td>
                           <td className="px-3 py-2.5">
@@ -696,20 +1257,20 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
                               <button
                                 onClick={() => {
                                   setWebsiteId(w.website_id);
-                                  setStudioTab('preview');
+                                  setStudioTab('workflow');
                                 }}
                                 className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100"
                               >
-                                <Eye className="h-3 w-3" /> Xem thử
+                                <Compass className="h-3 w-3" /> Quy trình
                               </button>
                               <button
                                 onClick={() => {
                                   setWebsiteId(w.website_id);
-                                  setStudioTab('source');
+                                  setStudioTab('preview');
                                 }}
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
                               >
-                                <Code2 className="h-3 w-3" /> Source
+                                <Eye className="h-3 w-3" /> Xem thử
                               </button>
                             </div>
                           </td>
@@ -721,7 +1282,6 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
               </div>
             </div>
 
-            {/* Block B: Saved Templates Library */}
             <div>
               <h2 className="text-sm font-bold text-slate-900">2. Thư viện Template dùng chung ({library.length})</h2>
               <div className="mt-2.5 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -786,136 +1346,35 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
             </div>
           </div>
         )}
-
-        {/* TAB 2: LIVE PREVIEW WITH RESPONSIVE DEVICE SWITCHER */}
-        {studioTab === 'preview' && (
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-white px-4 py-2 text-xs">
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  onClick={() => setPreviewTarget('post')}
-                  className={`rounded-lg px-3 py-1 font-semibold ${
-                    previewTarget === 'post' ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  Bài viết (+ Related)
-                </button>
-                <button
-                  onClick={() => setPreviewTarget('home')}
-                  className={`rounded-lg px-3 py-1 font-semibold ${
-                    previewTarget === 'home' ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  Trang chủ (+ Grid)
-                </button>
-                <button
-                  onClick={() => setPreviewTarget('archive')}
-                  className={`rounded-lg px-3 py-1 font-semibold ${
-                    previewTarget === 'archive' ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  Trang Tin tức ({tpl.archive_path || '/tin-tuc/'})
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-                  <button
-                    onClick={() => setPreviewDevice('desktop')}
-                    title="Desktop (100%)"
-                    className={`rounded-md p-1 ${previewDevice === 'desktop' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500'}`}
-                  >
-                    <Monitor className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    onClick={() => setPreviewDevice('tablet')}
-                    title="Tablet (768px)"
-                    className={`rounded-md p-1 ${previewDevice === 'tablet' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500'}`}
-                  >
-                    <Tablet className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    onClick={() => setPreviewDevice('mobile')}
-                    title="Mobile (390px)"
-                    className={`rounded-md p-1 ${previewDevice === 'mobile' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500'}`}
-                  >
-                    <Smartphone className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <button
-                  onClick={() => setPreviewNonce((n) => n + 1)}
-                  className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
-                >
-                  <RefreshCw className="h-3 w-3" /> Làm mới
-                </button>
-              </div>
-            </div>
-            <div className="flex h-[74vh] w-full justify-center overflow-x-auto bg-slate-200/70 p-2">
-              <iframe
-                key={previewUrl}
-                src={previewUrl}
-                title="Template Live Preview"
-                className={`h-full ${previewWidthClass} rounded-lg border border-slate-300 bg-white shadow-sm transition-all`}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* TAB 3: SOURCE EDITOR */}
-        {studioTab === 'source' && (
-          <div>
-            <div className="flex flex-wrap items-center gap-1.5 border-b bg-white px-4 py-2 text-xs font-semibold">
-              {(
-                [
-                  ['post', 'post.template.html'],
-                  ['card', 'card.template.html'],
-                  ['home', 'home.template.html'],
-                  ['archive', 'archive.template.html']
-                ] as Array<[SourceFileTab, string]>
-              ).map(([k, lbl]) => (
-                <button
-                  key={k}
-                  onClick={() => setSourceTab(k)}
-                  className={`rounded-lg px-3 py-1.5 font-mono text-[11px] ${
-                    sourceTab === k ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  {lbl}
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-1 lg:grid-cols-12">
-              <div className="border-b bg-slate-50/70 p-4 lg:col-span-3 lg:border-r lg:border-b-0">
-                <div className="text-xs font-bold text-slate-800">Placeholder Slots (Click để copy)</div>
-                <div className="mt-2.5 space-y-1.5">
-                  {PLACEHOLDERS[sourceTab].map((p) => (
-                    <button
-                      key={p.tag}
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(p.tag);
-                        setMsg(`Đã copy ${p.tag} — dán (Ctrl+V) vào khung code bên phải.`);
-                      }}
-                      className="block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-left hover:border-indigo-400"
-                    >
-                      <div className="font-mono text-[11px] font-bold text-indigo-700">{p.tag}</div>
-                      <div className="text-[10px] text-slate-500">{p.desc}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="p-4 lg:col-span-9">
-                <textarea
-                  value={activeSourceValue}
-                  onChange={(e) => updateActiveSource(e.target.value)}
-                  spellCheck={false}
-                  className="h-[68vh] w-full rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-relaxed text-emerald-300 focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-        )}
       </div>
+    </div>
+  );
+}
+
+function StatusPill({ ok, label }: { ok: boolean; label: string }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
+        ok ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200' : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+      }`}
+    >
+      {ok ? '✓' : '○'} {label}
+    </span>
+  );
+}
+
+function PartCard({ ok, title, desc }: { ok: boolean; title: string; desc: string }) {
+  return (
+    <div
+      className={`rounded-lg border px-2.5 py-2 ${
+        ok ? 'border-emerald-200 bg-white' : 'border-amber-300 bg-amber-50/70'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-1 font-bold text-slate-900">
+        <span className="truncate">{title}</span>
+        <span className={ok ? 'text-emerald-600' : 'text-amber-600'}>{ok ? '✓' : 'Thiếu'}</span>
+      </div>
+      <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">{desc}</div>
     </div>
   );
 }

@@ -11,7 +11,11 @@ import type {
   ScanMigrationRequest,
   ScannedMigrationItem
 } from '../../server/services/migration.js';
-import type { SavedTemplateRecord, WebsiteTemplateRecord } from '../../server/services/templates.js';
+import type {
+  SavedTemplateRecord,
+  TemplateWorkflowAnalysis,
+  WebsiteTemplateRecord
+} from '../../server/services/templates.js';
 
 export interface WebsiteWithStats extends WebsiteRecord {
   active_template_id?: string;
@@ -206,17 +210,35 @@ export const api = {
     }),
 
   getTemplate: (websiteId: string) =>
-    req<{ template: WebsiteTemplateRecord }>(`/api/templates/${encodeURIComponent(websiteId)}`),
+    req<{ template: WebsiteTemplateRecord; workflow: TemplateWorkflowAnalysis }>(
+      `/api/templates/${encodeURIComponent(websiteId)}`
+    ),
   saveTemplate: (websiteId: string, payload: Partial<WebsiteTemplateRecord>) =>
-    req<{ template: WebsiteTemplateRecord }>(`/api/templates/${encodeURIComponent(websiteId)}`, {
-      method: 'PUT',
+    req<{ template: WebsiteTemplateRecord; workflow: TemplateWorkflowAnalysis }>(
+      `/api/templates/${encodeURIComponent(websiteId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      }
+    ),
+  extractTemplate: (
+    websiteId: string,
+    payload: {
+      staticFolderPath?: string;
+      samplePostRelPath?: string;
+      useAi?: boolean;
+      source?: 'local' | 'bunny';
+    }
+  ) =>
+    req<{
+      template: WebsiteTemplateRecord;
+      report: string[];
+      samplePostUsed: string;
+      workflow: TemplateWorkflowAnalysis;
+    }>(`/api/templates/${encodeURIComponent(websiteId)}/extract`, {
+      method: 'POST',
       body: JSON.stringify(payload)
     }),
-  extractTemplate: (websiteId: string, staticFolderPath: string, samplePostRelPath?: string, useAi = false) =>
-    req<{ template: WebsiteTemplateRecord; report: string[]; samplePostUsed: string }>(
-      `/api/templates/${encodeURIComponent(websiteId)}/extract`,
-      { method: 'POST', body: JSON.stringify({ staticFolderPath, samplePostRelPath, useAi }) }
-    ),
   buildLocalStatic: (websiteId: string) =>
     req<{
       build: {
@@ -233,12 +255,18 @@ export const api = {
       { method: 'POST' }
     ),
   autoFixTemplateSlots: (websiteId: string) =>
-    req<{ template: WebsiteTemplateRecord; added: string[]; summary: string }>(
-      `/api/templates/${encodeURIComponent(websiteId)}/auto-fix`,
-      { method: 'POST' }
-    ),
-  applyTemplatePreset: (websiteId: string, presetId: string, scope: 'both' | 'post_only' | 'grid_only' | 'archive_only') =>
-    req<{ template: WebsiteTemplateRecord; report: string[] }>(
+    req<{
+      template: WebsiteTemplateRecord;
+      added: string[];
+      summary: string;
+      workflow: TemplateWorkflowAnalysis;
+    }>(`/api/templates/${encodeURIComponent(websiteId)}/auto-fix`, { method: 'POST' }),
+  applyTemplatePreset: (
+    websiteId: string,
+    presetId: string,
+    scope: 'both' | 'post_only' | 'grid_only' | 'archive_only' | 'missing_only'
+  ) =>
+    req<{ template: WebsiteTemplateRecord; report: string[]; workflow: TemplateWorkflowAnalysis }>(
       `/api/templates/${encodeURIComponent(websiteId)}/apply-preset`,
       { method: 'POST', body: JSON.stringify({ presetId, scope }) }
     ),
@@ -269,10 +297,13 @@ export const api = {
   deleteSavedTemplate: (id: string) =>
     req<{ ok: boolean }>(`/api/saved-templates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   assignTemplateToWebsite: (websiteId: string, templateId: string) =>
-    req<{ template: WebsiteTemplateRecord }>(`/api/websites/${encodeURIComponent(websiteId)}/assign-template`, {
-      method: 'POST',
-      body: JSON.stringify({ templateId })
-    }),
+    req<{ template: WebsiteTemplateRecord; workflow: TemplateWorkflowAnalysis }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/assign-template`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ templateId })
+      }
+    ),
 
   // Integrated StaticPress Engine
   getStaticPressStatus: () =>

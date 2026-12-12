@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, emitDbMutation, getWebsite, listArticles, updateArticleFields } from '../db.js';
+import { db, emitDbMutation, getSetting, getWebsite, listArticles, updateArticleFields } from '../db.js';
 import { slugify, type ArticleRecord, type WebsiteRecord } from '../types.js';
 import { callAiJson } from './ai.js';
+import { resolveBunnyStorageAccessKey } from './staticpress.js';
 import { buildUniversalJson } from './universal.js';
 
 export interface WebsiteTemplateRecord {
@@ -193,6 +194,174 @@ export function getWebsiteTemplate(websiteId: string): WebsiteTemplateRecord {
     related_limit: 4,
     updated_at: ''
   };
+}
+
+export interface TemplateWorkflowAnalysis {
+  websiteId: string;
+  stage: 'need_extract' | 'need_preset' | 'ready';
+  sources: {
+    hasLocalFolder: boolean;
+    localFolderPath: string;
+    localHasIndex: boolean;
+    hasBunnyStorage: boolean;
+    bunnyZone: string;
+    bunnyRegion: string;
+    recommendedSource: 'local' | 'bunny' | 'none';
+  };
+  shell: {
+    ready: boolean;
+    hasHeader: boolean;
+    hasFooter: boolean;
+    hasCss: boolean;
+    hasFontFamily: boolean;
+  };
+  parts: {
+    hasHomeGrid: boolean;
+    hasCardTemplate: boolean;
+    hasPostPage: boolean;
+    hasRelatedPosts: boolean;
+    hasArchivePage: boolean;
+  };
+  missingParts: Array<{
+    key: 'home_grid' | 'card_template' | 'post_page' | 'related_posts' | 'archive_page';
+    label: string;
+  }>;
+  recommendedPresetScope: 'both' | 'post_only' | 'grid_only' | 'archive_only';
+  previewAllowed: boolean;
+}
+
+export function analyzeWebsiteTemplateWorkflow(websiteId: string): TemplateWorkflowAnalysis {
+  const site = getWebsite(websiteId);
+  const tpl = getWebsiteTemplate(websiteId);
+
+  const localFolderPath = (tpl.static_folder_path || '').trim();
+  const hasLocalFolder = Boolean(localFolderPath && fs.existsSync(localFolderPath) && fs.statSync(localFolderPath).isDirectory());
+  const localHasIndex = Boolean(hasLocalFolder && fs.existsSync(path.join(localFolderPath, 'index.html')));
+
+  const bunnyZone = (site?.bunny_storage_zone || '').trim();
+  const bunnyRegion = (site?.bunny_region || 'sg').trim().toLowerCase();
+  const hasBunnyStorage = Boolean(site?.storage_type === 'bunny' && bunnyZone);
+
+  const recommendedSource: 'local' | 'bunny' | 'none' =
+    localHasIndex ? 'local' : hasBunnyStorage ? 'bunny' : hasLocalFolder ? 'local' : 'none';
+
+  // Inspect extracted Shell (Header, Footer, CSS links, Font families)
+  const combinedShellHtml = [tpl.post_template_html, tpl.home_template_html, tpl.archive_template_html]
+    .filter(Boolean)
+    .join('\n');
+
+  const hasHeader =
+    /<header\b|data-elementor-type=["']header["']|elementor-location-header|class=["'][^"']*\bsite-header\b/i.test(
+      combinedShellHtml
+    );
+  const hasFooter =
+    /<footer\b|data-elementor-type=["']footer["']|elementor-location-footer|class=["'][^"']*\bsite-footer\b/i.test(
+      combinedShellHtml
+    );
+  const hasCss =
+    /<link\b[^>]*rel=["']stylesheet["']|wp-content\/|elementor\/css|breakdance\/|<style\b[^>]*>[\s\S]{80,}/i.test(
+      combinedShellHtml
+    );
+  const hasFontFamily =
+    /fonts\.googleapis|font-family\s*:|@font-face|--e-global-typography|--wp--preset--font|wp-content\/.*font/i.test(
+      combinedShellHtml
+    );
+
+  const isCustomOrSaved = tpl.template_mode === 'custom_wp' || tpl.active_template_id !== 'TPL-NEWS01';
+  const shellReady = Boolean(isCustomOrSaved && (hasHeader || hasCss));
+
+  const hasHomeGrid = tpl.home_template_html.includes('{{NEWS_GRID_CARDS}}');
+  const hasCardTemplate =
+    tpl.card_template_html.includes('{{CARD_TITLE}}') && tpl.card_template_html.includes('{{CARD_URL}}');
+  const hasPostPage =
+    tpl.post_template_html.includes('{{POST_TITLE}}') &&
+    tpl.post_template_html.includes('{{POST_CONTENT}}') &&
+    !tpl.post_template_html.includes('POSTCMS_NEEDS_POST_PRESET');
+  const hasRelatedPosts =
+    hasPostPage && tpl.post_template_html.includes('{{RELATED_POSTS}}');
+  const archiveEnabled = Boolean((tpl.archive_path ?? '').trim());
+  const hasArchivePage = !archiveEnabled
+    ? true
+    : tpl.archive_template_html.includes('{{ARCHIVE_GRID_CARDS}}') &&
+      !tpl.archive_template_html.includes('POSTCMS_NEEDS_ARCHIVE_PRESET') &&
+      (isCustomOrSaved ? hasHeader || hasCss : true);
+
+  const missingParts: TemplateWorkflowAnalysis['missingParts'] = [];
+  if (!hasHomeGrid) missingParts.push({ key: 'home_grid', label: 'Grid Card Post Loop ở Trang chủ' });
+  if (!hasCardTemplate) missingParts.push({ key: 'card_template', label: 'Mẫu Card bài viết' });
+  if (!hasPostPage) missingParts.push({ key: 'post_page', label: 'Layout Trang bài viết con' });
+  if (hasPostPage && !hasRelatedPosts) missingParts.push({ key: 'related_posts', label: 'Lưới Bài viết liên quan' });
+  if (archiveEnabled && !hasArchivePage) missingParts.push({ key: 'archive_page', label: 'Trang Tin tức tổng hợp (Archive)' });
+
+  let stage: TemplateWorkflowAnalysis['stage'] = 'ready';
+  if (!shellReady) {
+    stage = 'need_extract';
+  } else if (missingParts.length > 0) {
+    stage = 'need_preset';
+  }
+
+  let recommendedPresetScope: TemplateWorkflowAnalysis['recommendedPresetScope'] = 'both';
+  if (missingParts.length === 1) {
+    if (missingParts[0].key === 'home_grid' || missingParts[0].key === 'card_template') {
+      recommendedPresetScope = 'grid_only';
+    } else if (missingParts[0].key === 'post_page' || missingParts[0].key === 'related_posts') {
+      recommendedPresetScope = 'post_only';
+    } else if (missingParts[0].key === 'archive_page') {
+      recommendedPresetScope = 'archive_only';
+    }
+  }
+
+  return {
+    websiteId,
+    stage,
+    sources: {
+      hasLocalFolder,
+      localFolderPath,
+      localHasIndex,
+      hasBunnyStorage,
+      bunnyZone,
+      bunnyRegion,
+      recommendedSource
+    },
+    shell: {
+      ready: shellReady,
+      hasHeader,
+      hasFooter,
+      hasCss,
+      hasFontFamily
+    },
+    parts: {
+      hasHomeGrid,
+      hasCardTemplate,
+      hasPostPage,
+      hasRelatedPosts,
+      hasArchivePage
+    },
+    missingParts,
+    recommendedPresetScope,
+    previewAllowed: stage === 'ready'
+  };
+}
+
+function buildShellOnlyPlaceholder(
+  shell: ReturnType<typeof extractSiteShell>,
+  marker: 'POSTCMS_NEEDS_POST_PRESET' | 'POSTCMS_NEEDS_ARCHIVE_PRESET'
+): string {
+  if (!shell.hasShell) return `<!-- ${marker} -->`;
+  return `<!DOCTYPE html>
+<html lang="vi">
+${shell.headWithSeoSlot}
+${shell.bodyOpenTag}
+${shell.headerHtml}
+<main class="pcms-pending-slot" style="max-width:960px;margin:120px auto 80px;padding:32px;text-align:center;border:2px dashed #cbd5e1;border-radius:16px;background:#f8fafc;">
+  <!-- ${marker} -->
+  <h2 style="margin:0 0 8px;">Khung Header / Footer / CSS &amp; Font đã tách xong</h2>
+  <p style="margin:0;color:#475569;">Hãy chọn 1 Preset Template ở Bước 2 để điền cấu trúc vào đây.</p>
+</main>
+${shell.footerHtml}
+${shell.trailingScripts}
+</body>
+</html>`;
 }
 
 export function getWebsiteTemplateMeta(websiteId: string) {
@@ -671,38 +840,10 @@ export function extractTemplatesFromStaticFolder(
     throw new Error(`Thư mục Static không tồn tại: "${folder}"`);
   }
 
-  const report: string[] = [];
   const manifest = readStaticPressManifest(folder);
-  if (manifest) {
-    report.push(
-      `⚡ StaticPress Manifest: Builder=${manifest.builder || 'auto'} · SEO=${manifest.seoPlugin || 'auto'} · Route=${manifest.routePattern || '/{slug}'} · ${manifest.postCount ?? manifest.postPaths?.length ?? 0} bài viết.`
-    );
-  }
-
   const homePath = path.join(folder, 'index.html');
-  let homeTemplate = DEFAULT_HOME_TEMPLATE;
-  let cardTemplate = DEFAULT_CARD_TEMPLATE;
-  let postTemplate = DEFAULT_POST_TEMPLATE;
-  let archiveTemplate = DEFAULT_ARCHIVE_TEMPLATE;
-  let archivePath = '/tin-tuc/';
-  let subpageRawForShell = '';
+  const rawHome = fs.existsSync(homePath) ? fs.readFileSync(homePath, 'utf8') : '';
 
-  // 1. Extract Home & Grid Card from index.html
-  if (fs.existsSync(homePath)) {
-    const rawHome = fs.readFileSync(homePath, 'utf8');
-    const extractedHome = extractGridFromHtml(rawHome, '{{NEWS_GRID_CARDS}}', aiHint?.homeCardClass);
-    homeTemplate = extractedHome.templateHtml;
-    if (extractedHome.cardHtml) {
-      cardTemplate = extractedHome.cardHtml;
-      report.push(`Trang chủ: Đã nhận diện Grid Loop (${extractedHome.cardCount} cards) & tách thành công card.template.html.`);
-    } else {
-      report.push('Trang chủ: Giữ nguyên HTML gốc, chưa thấy khối Grid lặp tự động (bạn có thể chèn {{NEWS_GRID_CARDS}} thủ công).');
-    }
-  } else {
-    report.push('Không thấy index.html ở gốc thư mục Static — dùng mẫu mặc định cho Trang chủ.');
-  }
-
-  // 2. Find sample post HTML (user-specified -> StaticPress manifest -> auto-detect first post folder)
   let postRel = (samplePostRelPath || '').trim().replace(/^\/+/, '');
   if (!postRel && manifest?.samplePostPath) {
     postRel = manifest.samplePostPath.replace(/^\/+/, '');
@@ -710,48 +851,157 @@ export function extractTemplatesFromStaticFolder(
   if (!postRel) {
     postRel = findFirstSamplePostHtml(folder);
   }
-  if (postRel && fs.existsSync(path.join(folder, postRel))) {
-    const rawPost = fs.readFileSync(path.join(folder, postRel), 'utf8');
-    subpageRawForShell = rawPost;
-    const extractedPost = extractPostTemplateFromHtml(rawPost, aiHint);
-    postTemplate = extractedPost.templateHtml;
-    if (extractedPost.relatedCardHtml && cardTemplate === DEFAULT_CARD_TEMPLATE) {
-      cardTemplate = extractedPost.relatedCardHtml;
+  const rawPost = postRel && fs.existsSync(path.join(folder, postRel)) ? fs.readFileSync(path.join(folder, postRel), 'utf8') : '';
+
+  // Also locate a fallback non-post subpage HTML for clean subpage Header/Footer when postRel is missing
+  let rawSubpage = '';
+  if (!rawPost) {
+    const subRel = findAnySubpageHtml(folder);
+    if (subRel && fs.existsSync(path.join(folder, subRel))) {
+      rawSubpage = fs.readFileSync(path.join(folder, subRel), 'utf8');
     }
-    report.push(`Bài viết mẫu (${postRel}): ${extractedPost.summary}`);
-  } else {
-    report.push('Chưa tìm thấy bài viết mẫu index.html trong thư mục con — hãy nhập đường dẫn bài mẫu hoặc sửa thủ công.');
   }
 
-  // 3. Auto-detect News Archive / Listing Page (/tin-tuc/, /news/, /blog/, or custom nav slug)
   const detectedArchive = detectArchivePageInStaticFolder(folder);
-  if (detectedArchive && fs.existsSync(path.join(folder, detectedArchive.relFile))) {
-    const rawArchive = fs.readFileSync(path.join(folder, detectedArchive.relFile), 'utf8');
-    const extractedArchive = extractArchiveTemplateFromHtml(rawArchive, aiHint?.homeCardClass);
-    archivePath = detectedArchive.archivePath;
+  const archiveInfo =
+    detectedArchive && fs.existsSync(path.join(folder, detectedArchive.relFile))
+      ? {
+          ...detectedArchive,
+          html: fs.readFileSync(path.join(folder, detectedArchive.relFile), 'utf8')
+        }
+      : null;
+
+  return runExtractionFromHtmlBundle({
+    websiteId,
+    sourceLabel: `Local Static (${folder})`,
+    staticFolderPath: folder,
+    homeHtml: rawHome,
+    samplePostRel: postRel,
+    postHtml: rawPost,
+    subpageHtml: rawSubpage,
+    archiveInfo,
+    manifest,
+    aiHint
+  });
+}
+
+function findAnySubpageHtml(rootDir: string): string {
+  const skip = new Set(['assets', 'partials', 'media', 'wp-content', 'wp-includes', 'category', 'tag', 'author', 'page']);
+  for (const e of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    if (!e.isDirectory() || skip.has(e.name.toLowerCase())) continue;
+    const rel = `${e.name}/index.html`;
+    if (fs.existsSync(path.join(rootDir, rel))) return rel;
+  }
+  return '';
+}
+
+function runExtractionFromHtmlBundle(params: {
+  websiteId: string;
+  sourceLabel: string;
+  staticFolderPath: string;
+  homeHtml: string;
+  samplePostRel: string;
+  postHtml: string;
+  subpageHtml?: string;
+  archiveInfo?: { relFile: string; archivePath: string; reason: string; html: string } | null;
+  manifest?: StaticPressManifest | null;
+  aiHint?: AiStructureMap;
+}) {
+  const { websiteId, sourceLabel, staticFolderPath, homeHtml, samplePostRel, postHtml, subpageHtml, archiveInfo, manifest, aiHint } =
+    params;
+  const report: string[] = [`Nguồn tách: ${sourceLabel}`];
+  if (manifest) {
+    report.push(
+      `StaticPress Manifest: Builder=${manifest.builder || 'auto'} · SEO=${manifest.seoPlugin || 'auto'} · Route=${manifest.routePattern || '/{slug}'} · ${manifest.postCount ?? manifest.postPaths?.length ?? 0} bài viết.`
+    );
+  }
+
+  // Prefer subpage HTML for Header/Footer/CSS shell so homepage transparent on-top CSS does not leak to subpages
+  const shellSourceHtml = postHtml || archiveInfo?.html || subpageHtml || homeHtml;
+  const shell = extractSiteShell(shellSourceHtml);
+  const homeShell = extractSiteShell(homeHtml);
+  const effectiveShell = shell.hasShell ? shell : homeShell;
+
+  let homeTemplate = DEFAULT_HOME_TEMPLATE;
+  let cardTemplate = DEFAULT_CARD_TEMPLATE;
+  let postTemplate = effectiveShell.hasShell
+    ? buildShellOnlyPlaceholder(effectiveShell, 'POSTCMS_NEEDS_POST_PRESET')
+    : DEFAULT_POST_TEMPLATE;
+  let archiveTemplate = effectiveShell.hasShell
+    ? buildShellOnlyPlaceholder(effectiveShell, 'POSTCMS_NEEDS_ARCHIVE_PRESET')
+    : DEFAULT_ARCHIVE_TEMPLATE;
+  let archivePath = '/tin-tuc/';
+  let extractedHomeCard = '';
+
+  // 1. Extract Home & Grid Card from index.html
+  if (homeHtml) {
+    const extractedHome = extractGridFromHtml(homeHtml, '{{NEWS_GRID_CARDS}}', aiHint?.homeCardClass);
+    homeTemplate = extractedHome.templateHtml;
+    if (extractedHome.cardHtml && extractedHome.cardCount >= 2) {
+      extractedHomeCard = extractedHome.cardHtml;
+      cardTemplate = extractedHome.cardHtml;
+      report.push(`Trang chủ: Đã tách Header/Footer/CSS & nhận diện Grid Loop (${extractedHome.cardCount} cards).`);
+    } else {
+      report.push(
+        'Trang chủ: Đã tách Header/Footer/CSS & Font Family, nhưng trang chủ gốc CHƯA CÓ Grid Card Post Loop → Cần chọn Preset ở Bước 2.'
+      );
+    }
+  } else {
+    report.push('Không tìm thấy index.html trang chủ — dùng mẫu mặc định.');
+  }
+
+  // 2. Extract Sample Post Page (preserve shell placeholder if no native post content container exists)
+  if (postHtml) {
+    const extractedPost = extractPostTemplateFromHtml(postHtml, aiHint);
+    if (extractedPost.replacedContent) {
+      postTemplate = extractedPost.templateHtml;
+      if (!extractedHomeCard && extractedPost.relatedCardHtml) {
+        cardTemplate = extractedPost.relatedCardHtml;
+      }
+      report.push(`Bài viết mẫu (${samplePostRel}): ${extractedPost.summary}`);
+    } else {
+      const subShell = extractSiteShell(postHtml);
+      postTemplate = subShell.hasShell
+        ? buildShellOnlyPlaceholder(subShell, 'POSTCMS_NEEDS_POST_PRESET')
+        : postTemplate;
+      report.push(
+        `Trang con (${samplePostRel}): Đã tách Header/Footer/CSS & Font Family, chưa có bố cục bài viết con → Chọn Preset ở Bước 2.`
+      );
+    }
+  } else {
+    report.push(
+      'Bài viết con: Web gốc chưa có bài viết mẫu → Đã giữ Header/Footer/CSS & Font Family, chọn Preset ở Bước 2 để hoàn thiện.'
+    );
+  }
+
+  // 3. Extract News Archive / Listing Page (/tin-tuc/, /news/, /blog/, or nav slug)
+  if (archiveInfo?.html) {
+    const extractedArchive = extractArchiveTemplateFromHtml(archiveInfo.html, aiHint?.homeCardClass);
+    archivePath = archiveInfo.archivePath;
     if (extractedArchive.cardCount >= 2) {
       archiveTemplate = extractedArchive.templateHtml;
-      if (extractedArchive.cardHtml && cardTemplate === DEFAULT_CARD_TEMPLATE) {
+      if (!extractedHomeCard && extractedArchive.cardHtml && cardTemplate === DEFAULT_CARD_TEMPLATE) {
         cardTemplate = extractedArchive.cardHtml;
       }
       report.push(
-        `Trang Tin tức (${archivePath} — ${detectedArchive.reason}): Đã giữ nguyên giao diện gốc & tách Grid (${extractedArchive.cardCount} cards)${extractedArchive.replacedPagination ? ' + Phân trang' : ''}!`
+        `Trang Tin tức (${archivePath} — ${archiveInfo.reason}): Đã giữ nguyên giao diện gốc & tách Grid (${extractedArchive.cardCount} cards)${extractedArchive.replacedPagination ? ' + Phân trang' : ''}.`
       );
     } else {
-      archiveTemplate = buildArchiveFromSubpageShell(rawArchive);
-      report.push(`Trang Tin tức (${archivePath}): Đã ghép mẫu Archive chuẩn Elysian vào Header/Footer của trang này!`);
+      report.push(
+        `Trang Tin tức (${archivePath}): Đã tách Header/Footer/CSS, chưa có lưới bài viết → Chọn Preset ở Bước 2 để hoàn thiện.`
+      );
     }
   } else {
-    const shellFallback = subpageRawForShell || (fs.existsSync(homePath) ? fs.readFileSync(homePath, 'utf8') : '');
-    archiveTemplate = shellFallback ? buildArchiveFromSubpageShell(shellFallback) : DEFAULT_ARCHIVE_TEMPLATE;
-    report.push(`Trang Tin tức: Web gốc chưa có trang Tin tức riêng → tự dựng mẫu chuẩn Elysian tại "${archivePath}" dùng Header/Footer của web!`);
+    report.push(
+      `Trang Tin tức: Web gốc chưa có trang Tin tức con → Đã giữ Header/Footer/CSS & Font Family, chọn Preset ở Bước 2 để tạo "${archivePath}".`
+    );
   }
 
   const saved = saveWebsiteTemplate({
     website_id: websiteId,
     template_mode: 'custom_wp',
     active_template_id: 'CUSTOM',
-    static_folder_path: folder,
+    static_folder_path: staticFolderPath,
     post_template_html: postTemplate,
     card_template_html: cardTemplate,
     home_template_html: homeTemplate,
@@ -763,7 +1013,192 @@ export function extractTemplatesFromStaticFolder(
     updated_at: new Date().toISOString()
   });
 
-  return { template: saved, report, samplePostUsed: postRel };
+  return {
+    template: saved,
+    report,
+    samplePostUsed: samplePostRel,
+    workflow: analyzeWebsiteTemplateWorkflow(websiteId)
+  };
+}
+
+export async function extractTemplatesFromBunnyStorage(
+  websiteId: string,
+  opts?: { samplePostRelPath?: string; useAi?: boolean }
+) {
+  const site = getWebsite(websiteId);
+  if (!site || site.storage_type !== 'bunny') {
+    throw new Error(`Website "${websiteId}" không cấu hình Bunny Storage.`);
+  }
+  const zone = (site.bunny_storage_zone || '').trim();
+  if (!zone) {
+    throw new Error(`Website "${websiteId}" chưa có Bunny Storage Zone.`);
+  }
+  const region = (site.bunny_region || 'sg').trim().toLowerCase();
+  const host = !region || region === 'de' ? 'storage.bunnycdn.com' : `${region}.storage.bunnycdn.com`;
+  const endpoint = `https://${host}/${zone}`;
+
+  const accessKey = await resolveBunnyStorageAccessKey(websiteId, zone);
+  if (!accessKey) {
+    throw new Error(
+      `Thiếu Bunny Storage AccessKey cho "${websiteId}". Hãy nhập Bunny Account API Key trong Cài đặt hoặc bấm Tạo Bunny Auto.`
+    );
+  }
+
+  const fetchText = async (relPath: string): Promise<string> => {
+    const clean = relPath.replace(/^\/+/, '');
+    const resp = await fetch(`${endpoint}/${clean}`, {
+      headers: { AccessKey: accessKey }
+    });
+    if (!resp.ok) return '';
+    return resp.text();
+  };
+
+  type BunnyObj = { ObjectName: string; IsDirectory: boolean };
+  const listDir = async (relDir = ''): Promise<BunnyObj[]> => {
+    const clean = relDir.replace(/^\/+|\/+$/g, '');
+    const url = clean ? `${endpoint}/${clean}/` : `${endpoint}/`;
+    const resp = await fetch(url, {
+      headers: { AccessKey: accessKey, Accept: 'application/json' }
+    });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as BunnyObj[];
+    return Array.isArray(data) ? data : [];
+  };
+
+  const rootItems = await listDir('');
+  const homeHtml = await fetchText('index.html');
+  if (!homeHtml) {
+    throw new Error(
+      `Không tìm thấy index.html trên Bunny Storage "${zone}". Hãy Upload toàn bộ Static từ tab Convert WP trước.`
+    );
+  }
+
+  let manifest: StaticPressManifest | null = null;
+  if (rootItems.some((it) => !it.IsDirectory && it.ObjectName === 'staticpress.manifest.json')) {
+    try {
+      const mRaw = await fetchText('staticpress.manifest.json');
+      if (mRaw) manifest = JSON.parse(mRaw) as StaticPressManifest;
+    } catch {
+      // ignore invalid manifest
+    }
+  }
+
+  const skipDirs = new Set(['assets', 'partials', 'media', 'wp-content', 'wp-includes', 'category', 'tag', 'author', 'page', 'wp-json']);
+  const rootDirs = rootItems.filter((it) => it.IsDirectory && !skipDirs.has(it.ObjectName.toLowerCase())).map((it) => it.ObjectName);
+
+  // 1. Detect Archive page from Bunny Storage (manifest -> header nav -> common slugs -> DOM check)
+  let archiveInfo: { relFile: string; archivePath: string; reason: string; html: string } | null = null;
+  const archiveCandidates: Array<{ rel: string; path: string; reason: string }> = [];
+  if (manifest?.archivePath) {
+    const rel = manifest.archivePath.replace(/^\/+/, '');
+    archiveCandidates.push({ rel, path: normalizeArchiveRoute(rel), reason: 'StaticPress Manifest' });
+  }
+  const hdrM = homeHtml.match(/<(?:header|nav)\b[^>]*>[\s\S]*?<\/(?:header|nav)>/i);
+  if (hdrM) {
+    const linkRe = /<a\b[^>]*\bhref=["']([^"'#?]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = linkRe.exec(hdrM[0])) !== null) {
+      const label = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (/(tin\s*t[ưu]c|news|blog|b[aà]i\s*vi[eế]t|ki[eế]n\s*th[uứ]c|s[uự]\s*ki[eệ]n|t[aạ]p\s*ch[ií]|c[aậ]p\s*nh[aậ]t)/i.test(label)) {
+        const slug = m[1].trim().replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+|\/+$/g, '');
+        if (slug && !slug.includes('/')) {
+          archiveCandidates.push({ rel: `${slug}/index.html`, path: `/${slug}/`, reason: `Header Menu ("${label}")` });
+        }
+      }
+    }
+  }
+  for (const slug of ['tin-tuc', 'news', 'blog', 'bai-viet', 'kien-thuc', 'su-kien']) {
+    if (rootDirs.includes(slug)) {
+      archiveCandidates.push({ rel: `${slug}/index.html`, path: `/${slug}/`, reason: `Đường dẫn chuẩn /${slug}/` });
+    }
+  }
+  const seenArch = new Set<string>();
+  for (const c of archiveCandidates) {
+    if (seenArch.has(c.rel)) continue;
+    seenArch.add(c.rel);
+    const html = await fetchText(c.rel);
+    if (html && html.includes('<html')) {
+      archiveInfo = { relFile: c.rel, archivePath: c.path, reason: c.reason, html };
+      break;
+    }
+  }
+
+  // 2. Locate Sample Post HTML (or clean non-ontop subpage HTML) on Bunny Storage
+  let samplePostRel = (opts?.samplePostRelPath || manifest?.samplePostPath || '').trim().replace(/^\/+/, '');
+  let postHtml = samplePostRel ? await fetchText(samplePostRel) : '';
+  let subpageHtml = '';
+
+  if (!postHtml) {
+    const probeDirs: string[] = [];
+    if (Array.isArray(manifest?.postPaths)) {
+      for (const p of manifest.postPaths.slice(0, 5)) {
+        probeDirs.push(p.replace(/^\/+/, '').replace(/\/$/, ''));
+      }
+    }
+    for (const d of rootDirs) {
+      if (archiveInfo && archiveInfo.archivePath === `/${d}/`) continue;
+      probeDirs.push(d);
+      if (probeDirs.length >= 12) break;
+    }
+
+    for (const d of probeDirs) {
+      const rel = d.endsWith('.html') ? d : `${d}/index.html`;
+      const html = await fetchText(rel);
+      if (!html) continue;
+      if (!subpageHtml) subpageHtml = html;
+      const looksLikePost =
+        /data-postcms-content=["']1["']|elementor-widget-theme-post-content|et_pb_post_content|brxe-post-content|single-post|<article\b[^>]*class=["'][^"']*post\b/i.test(
+          html
+        );
+      if (looksLikePost) {
+        samplePostRel = rel;
+        postHtml = html;
+        break;
+      }
+    }
+  }
+
+  // Ensure preview_url is populated with CDN URL so CSS/fonts render in Live Preview immediately
+  const cdnUrl = `https://${zone}.b-cdn.net`;
+  if (!site.preview_url) {
+    db.prepare('UPDATE websites SET preview_url = ? WHERE website_id = ?').run(cdnUrl, websiteId);
+  }
+
+  let aiHint: AiStructureMap | undefined;
+  if (opts?.useAi) {
+    const homeDigest = buildDomClassDigest(homeHtml);
+    const postDigest = buildDomClassDigest(postHtml || archiveInfo?.html || subpageHtml);
+    const aiMap = await callAiJson<AiStructureMap>(
+      'Identify CSS class names (no leading dot) for WordPress static HTML: postContentClass, homeCardClass, relatedCardClass. Return strict JSON.',
+      `HOMEPAGE:\n${homeDigest.slice(0, 3500)}\n\nSUBPAGE:\n${postDigest.slice(0, 3500)}`
+    );
+    const cleanClass = (s?: string) => (s || '').trim().replace(/^\./, '').split(/\s+/)[0] || '';
+    aiHint = {
+      postContentClass: cleanClass(aiMap.postContentClass),
+      homeCardClass: cleanClass(aiMap.homeCardClass),
+      relatedCardClass: cleanClass(aiMap.relatedCardClass)
+    };
+  }
+
+  const existingTpl = getWebsiteTemplate(websiteId);
+  const res = runExtractionFromHtmlBundle({
+    websiteId,
+    sourceLabel: `Bunny Storage (${zone} · ${region})`,
+    staticFolderPath: existingTpl.static_folder_path || '',
+    homeHtml,
+    samplePostRel,
+    postHtml,
+    subpageHtml: subpageHtml || archiveInfo?.html || '',
+    archiveInfo,
+    manifest,
+    aiHint
+  });
+  if (aiHint) {
+    res.report.unshift(
+      `🤖 AI đã nhận diện: Content=.${aiHint.postContentClass || '(auto)'} · HomeCard=.${aiHint.homeCardClass || '(auto)'} · RelatedCard=.${aiHint.relatedCardClass || '(auto)'}`
+    );
+  }
+  return res;
 }
 
 /**
@@ -871,7 +1306,8 @@ export function autoFillMissingTemplateSlots(websiteId: string) {
   return {
     template: saved,
     added,
-    summary: added.length > 0 ? `Đã tự bổ sung ${added.length} mục còn thiếu.` : 'Tất cả slot bắt buộc đã đầy đủ 100%, không thiếu gì!'
+    summary: added.length > 0 ? `Đã tự bổ sung ${added.length} mục còn thiếu.` : 'Tất cả slot bắt buộc đã đầy đủ 100%, không thiếu gì!',
+    workflow: analyzeWebsiteTemplateWorkflow(websiteId)
   };
 }
 
@@ -1058,7 +1494,7 @@ export const LAYOUT_PRESETS: Record<
 export function applyPresetWithStaticShell(
   websiteId: string,
   presetId: LayoutPresetId,
-  scope: 'both' | 'post_only' | 'grid_only' | 'archive_only'
+  scope: 'both' | 'post_only' | 'grid_only' | 'archive_only' | 'missing_only'
 ) {
   const preset = LAYOUT_PRESETS[presetId];
   if (!preset) throw new Error(`Không tìm thấy preset: ${presetId}`);
@@ -1086,9 +1522,8 @@ export function applyPresetWithStaticShell(
       }
     }
   }
+  // Ensure postShellSourceHtml preserves original Header/Footer/CSS/Font even when current templates are shell placeholders
   if (!postShellSourceHtml) {
-    // On remote machines (e.g. macOS synced from D1 without local static folder),
-    // preserve original Header/Footer/Head CSS from synced archive/post/home templates!
     const candidates = [homeRawHtml, tpl.archive_template_html, tpl.post_template_html, tpl.home_template_html];
     postShellSourceHtml =
       candidates.find((h) => h && /<header\b|elementor-location-header|<footer\b|wp-content/i.test(h)) ||
@@ -1104,7 +1539,18 @@ export function applyPresetWithStaticShell(
   let archiveHtml = tpl.archive_template_html || DEFAULT_ARCHIVE_TEMPLATE;
   const notes: string[] = [];
 
-  if (scope === 'both' || scope === 'grid_only') {
+  const needHome = !homeHtml.includes('{{NEWS_GRID_CARDS}}');
+  const needCard = !cardHtml.includes('{{CARD_TITLE}}') || !cardHtml.includes('{{CARD_URL}}') || needHome;
+  const needPost = !postHtml.includes('{{POST_CONTENT}}') || postHtml.includes('POSTCMS_NEEDS_POST_PRESET');
+  const needArchive =
+    Boolean((tpl.archive_path ?? '').trim()) &&
+    (!archiveHtml.includes('{{ARCHIVE_GRID_CARDS}}') || archiveHtml.includes('POSTCMS_NEEDS_ARCHIVE_PRESET'));
+
+  const applyGrid = scope === 'both' || scope === 'grid_only' || (scope === 'missing_only' && (needHome || needCard));
+  const applyPost = scope === 'both' || scope === 'post_only' || (scope === 'missing_only' && needPost);
+  const applyArchive = scope === 'both' || scope === 'archive_only' || (scope === 'missing_only' && needArchive);
+
+  if (applyGrid) {
     cardHtml = preset.cardHtml;
     notes.push(`Đã áp dụng mẫu Card "${preset.name}".`);
     if (homeHtml.includes('{{NEWS_GRID_CARDS}}')) {
@@ -1113,13 +1559,13 @@ export function applyPresetWithStaticShell(
       homeHtml = /<footer\b/i.test(sourceShellHtml)
         ? sourceShellHtml.replace(/(<footer\b)/i, `\n${preset.gridWrapperHtml}\n$1`)
         : sourceShellHtml.replace(/<\/body>/i, `\n${preset.gridWrapperHtml}\n</body>`);
-      notes.push('Đã chèn khối Grid Loop mới vào ngay trên Footer của Trang chủ gốc.');
+      notes.push('Đã chèn khối Grid Loop mới vào ngay trên Footer của Trang chủ gốc (giữ nguyên Header/Footer/CSS/Font).');
     } else {
       homeHtml = `<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>{{SITE_NAME}}</title></head><body>${preset.gridWrapperHtml}</body></html>`;
     }
   }
 
-  if (scope === 'both' || scope === 'post_only') {
+  if (applyPost) {
     const responsiveHeaderOffsetSnippet = `<style>
   .pcms-post-shell, .pcms-post-lux, .pcms-post-classic, .pcms-post-compact {
     padding-top: calc(var(--pcms-header-h, 0px) + 32px) !important;
@@ -1159,18 +1605,18 @@ ${responsiveHeaderOffsetSnippet}
       notes.push(
         subpageRelUsed
           ? `Đã lấy Header/Footer chuẩn trang con từ "${subpageRelUsed}" (tránh dính CSS transparent on-top của trang chủ) & ghép cấu trúc Bài viết + Related Posts!`
-          : 'Đã ghép cấu trúc Bài viết (+ Grid Related Posts + tự động căn padding-top theo chiều cao Header ở mọi màn hình) vào đúng khung Static gốc!'
+          : 'Đã ghép cấu trúc Bài viết (+ Grid Related Posts + tự động căn padding-top theo chiều cao Header) vào đúng khung Static gốc!'
       );
     } else {
       postHtml = `<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">{{SEO_HEAD}}</head><body>${preset.postMainHtml}${responsiveHeaderOffsetSnippet}</body></html>`;
-      notes.push('Chưa có thư mục Static để tách Header/Footer — dùng khung HTML chuẩn cho Preset.');
+      notes.push('Chưa tách được Header/Footer Static — dùng khung HTML chuẩn cho Preset.');
     }
   }
 
-  if (scope === 'both' || scope === 'archive_only') {
+  if (applyArchive) {
     archiveHtml = buildArchiveFromSubpageShell(postShellSourceHtml);
     notes.push(
-      `Đã dựng Trang Tin tức tổng hợp (Archive chuẩn Elysian 3 cột + lọc Chuyên mục + Phân trang) với Header/Footer trang con!`
+      `Đã dựng Trang Tin tức tổng hợp (Archive 3 cột + lọc Chuyên mục + Phân trang) với Header/Footer & CSS gốc!`
     );
   }
 
@@ -1183,7 +1629,7 @@ ${responsiveHeaderOffsetSnippet}
     archive_template_html: archiveHtml
   });
 
-  return { template: saved, report: notes };
+  return { template: saved, report: notes, workflow: analyzeWebsiteTemplateWorkflow(websiteId) };
 }
 
 function extractSiteShell(html: string) {
@@ -1274,9 +1720,9 @@ function renderArchivePages(params: {
   height: auto !important;
   padding-bottom: 0 !important;
 }
-.elementor-posts-container.elementor-grid > *,
-.elementor-loop-container.elementor-grid > *,
-.pcms-archive-grid > * {
+.elementor-posts-container.elementor-grid > *:not([class*="pcms-card"]),
+.elementor-loop-container.elementor-grid > *:not([class*="pcms-card"]),
+.pcms-archive-grid > *:not([class*="pcms-card"]) {
   width: 100% !important;
   max-width: 100% !important;
   height: auto !important;
@@ -2584,7 +3030,7 @@ function extractPostTemplateFromHtml(rawHtml: string, aiHint?: AiStructureMap) {
     notes.push(`Related Posts (${relGrid.cardCount} cards) → {{RELATED_POSTS}}`);
   }
 
-  return { templateHtml: html, relatedCardHtml: relGrid.cardHtml, summary: notes.join(' · ') };
+  return { templateHtml: html, relatedCardHtml: relGrid.cardHtml, replacedContent, summary: notes.join(' · ') };
 }
 
 function extractGridFromHtml(

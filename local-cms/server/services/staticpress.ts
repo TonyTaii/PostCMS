@@ -562,7 +562,7 @@ export interface StartBunnyDownloadRequest {
   bunnyAccessKey?: string;
 }
 
-async function resolveBunnyStorageAccessKey(
+export async function resolveBunnyStorageAccessKey(
   websiteId: string,
   zone: string,
   explicitKey?: string

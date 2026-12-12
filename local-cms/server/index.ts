@@ -64,11 +64,13 @@ import {
   type StartExportRequest
 } from './services/staticpress.js';
 import {
+  analyzeWebsiteTemplateWorkflow,
   applyPresetWithStaticShell,
   assignSavedTemplateToWebsite,
   autoFillMissingTemplateSlots,
   buildLocalStaticSite,
   deleteSavedTemplate,
+  extractTemplatesFromBunnyStorage,
   extractTemplatesFromStaticFolder,
   extractTemplatesWithAi,
   getWebsiteTemplate,
@@ -430,8 +432,10 @@ app.post('/api/migration/execute', async (c) => {
 
 // --- TEMPLATE STUDIO & LOCAL STATIC BUILDER ---
 app.get('/api/templates/:websiteId', (c) => {
-  const template = getWebsiteTemplate(c.req.param('websiteId'));
-  return c.json({ ok: true, template });
+  const websiteId = c.req.param('websiteId');
+  const template = getWebsiteTemplate(websiteId);
+  const workflow = analyzeWebsiteTemplateWorkflow(websiteId);
+  return c.json({ ok: true, template, workflow });
 });
 
 app.put('/api/templates/:websiteId', async (c) => {
@@ -439,15 +443,29 @@ app.put('/api/templates/:websiteId', async (c) => {
   const body = (await c.req.json()) as Partial<WebsiteTemplateRecord>;
   const current = getWebsiteTemplate(websiteId);
   const saved = saveWebsiteTemplate({ ...current, ...body, website_id: websiteId });
-  return c.json({ ok: true, template: saved });
+  const workflow = analyzeWebsiteTemplateWorkflow(websiteId);
+  return c.json({ ok: true, template: saved, workflow });
 });
 
 app.post('/api/templates/:websiteId/extract', async (c) => {
   const websiteId = c.req.param('websiteId');
-  const body = (await c.req.json()) as { staticFolderPath: string; samplePostRelPath?: string; useAi?: boolean };
+  const body = (await c.req.json()) as {
+    staticFolderPath?: string;
+    samplePostRelPath?: string;
+    useAi?: boolean;
+    source?: 'local' | 'bunny';
+  };
+  if (body.source === 'bunny') {
+    const res = await extractTemplatesFromBunnyStorage(websiteId, {
+      samplePostRelPath: body.samplePostRelPath,
+      useAi: body.useAi
+    });
+    return c.json({ ok: true, ...res });
+  }
+  const folder = (body.staticFolderPath || getWebsiteTemplate(websiteId).static_folder_path || '').trim();
   const res = body.useAi
-    ? await extractTemplatesWithAi(websiteId, body.staticFolderPath, body.samplePostRelPath)
-    : extractTemplatesFromStaticFolder(websiteId, body.staticFolderPath, body.samplePostRelPath);
+    ? await extractTemplatesWithAi(websiteId, folder, body.samplePostRelPath)
+    : extractTemplatesFromStaticFolder(websiteId, folder, body.samplePostRelPath);
   return c.json({ ok: true, ...res });
 });
 
@@ -518,8 +536,11 @@ app.get('/api/template-presets', (c) => {
 
 app.post('/api/templates/:websiteId/apply-preset', async (c) => {
   const websiteId = c.req.param('websiteId');
-  const body = (await c.req.json()) as { presetId: LayoutPresetId; scope: 'both' | 'post_only' | 'grid_only' | 'archive_only' };
-  const res = applyPresetWithStaticShell(websiteId, body.presetId, body.scope || 'both');
+  const body = (await c.req.json()) as {
+    presetId: LayoutPresetId;
+    scope: 'both' | 'post_only' | 'grid_only' | 'archive_only' | 'missing_only';
+  };
+  const res = applyPresetWithStaticShell(websiteId, body.presetId, body.scope || 'missing_only');
   return c.json({ ok: true, ...res });
 });
 
@@ -560,7 +581,8 @@ app.post('/api/websites/:websiteId/assign-template', async (c) => {
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json()) as { templateId: string };
   const template = assignSavedTemplateToWebsite(websiteId, body.templateId);
-  return c.json({ ok: true, template });
+  const workflow = analyzeWebsiteTemplateWorkflow(websiteId);
+  return c.json({ ok: true, template, workflow });
 });
 
 // --- INTEGRATED STATICPRESS ENGINE (WP -> STATIC & BUNNY UPLOAD) ---
