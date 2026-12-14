@@ -42,9 +42,12 @@ import {
   addBunnyCustomDomain,
   cancelPendingJobs,
   checkWorkerHealth,
+  computeArticleLiveUrl,
   createBatch,
   deleteWebsiteConfigOnWorker,
   getBunnyPullZoneInfo,
+  getWebsiteActiveLiveUrl,
+  parseWebsiteMetaConfig,
   processBatch,
   provisionBunnyForWebsite,
   publishWebsiteTemplateToBunny,
@@ -52,6 +55,7 @@ import {
   rebuildWebsite,
   removeBunnyCustomDomain,
   retryFailedJobs,
+  syncAllBunnySitesStatus,
   syncWebsiteConfigToWorker,
   updateBunnyDomainSsl
 } from './services/publisher.js';
@@ -192,7 +196,38 @@ app.get('/api/websites', (c) => {
     const wf = analyzeWebsiteTemplateWorkflow(s.website_id);
     const hasLocalStatic = Boolean(tplMeta.static_folder_path && fs.existsSync(tplMeta.static_folder_path));
     const hasBunnyKey = Boolean(getSetting(`BUNNY_STORAGE_KEY_${s.website_id}`).trim() || getSetting('BUNNY_STORAGE_KEY').trim());
-    const bunnyCdnUrl = s.bunny_storage_zone ? `https://${s.bunny_storage_zone}.b-cdn.net` : '';
+    const metaCfg = parseWebsiteMetaConfig(s);
+    const liveSnap = metaCfg.bunnyLiveStatus;
+    const bunnyDefaultUrl =
+      liveSnap?.defaultUrl ||
+      (s.preview_url && /\.b-cdn\.net/i.test(s.preview_url) ? s.preview_url.replace(/\/+$/, '') : '') ||
+      (s.bunny_storage_zone ? `https://${s.bunny_storage_zone}.b-cdn.net` : '');
+    const activeLiveUrl = getWebsiteActiveLiveUrl(s);
+    const inferredCustom =
+      liveSnap?.mode === 'custom' ||
+      (!liveSnap &&
+        Boolean(s.domain?.trim()) &&
+        !/\.b-cdn\.net/i.test(s.domain) &&
+        Boolean(s.bunny_pull_zone_id?.trim()));
+    const bunnyLiveMode: 'custom' | 'default' | 'unconfigured' =
+      liveSnap?.mode ||
+      (s.storage_type !== 'bunny' || !s.bunny_storage_zone
+        ? 'unconfigured'
+        : inferredCustom
+          ? 'custom'
+          : 'default');
+    const bunnyCustomDomain =
+      liveSnap?.customDomain ||
+      (bunnyLiveMode === 'custom'
+        ? s.domain.replace(/^https?:\/\//i, '').replace(/\/.*$/, '')
+        : '');
+    const bunnySslEnabled =
+      liveSnap !== undefined
+        ? Boolean(liveSnap.hasSsl)
+        : bunnyLiveMode === 'default'
+          ? true
+          : /^https:\/\//i.test(s.domain || '');
+    const bunnyForceSsl = liveSnap !== undefined ? Boolean(liveSnap.forceSsl) : bunnySslEnabled;
     const inferredOrigin = s.origin_type === 'wp_convert' || hasLocalStatic ? 'wp_convert' : 'manual';
     return {
       ...s,
@@ -203,18 +238,31 @@ app.get('/api/websites', (c) => {
       static_folder_path: tplMeta.static_folder_path,
       has_local_static: hasLocalStatic,
       has_bunny_key: hasBunnyKey,
-      bunny_cdn_url: bunnyCdnUrl,
+      bunny_cdn_url: bunnyDefaultUrl,
+      bunny_live_mode: bunnyLiveMode,
+      bunny_live_url: activeLiveUrl,
+      bunny_default_url: bunnyDefaultUrl,
+      bunny_custom_domain: bunnyCustomDomain,
+      bunny_ssl_enabled: bunnySslEnabled,
+      bunny_force_ssl: bunnyForceSsl,
+      bunny_status_synced_at: liveSnap?.syncedAt || '',
+      live_bunny_template: metaCfg.liveBunnyTemplate || null,
       template_ready: wf.stage === 'ready',
       template_missing_count: wf.missingParts.length,
       stats: {
         total: articles.length,
-        published: articles.filter((a) => a.editorial_status === 'published').length,
+        published: articles.filter((a) => a.editorial_status === 'published' || a.publish_status === 'PUBLISHED').length,
         approved: articles.filter((a) => a.editorial_status === 'approved').length,
         errors: articles.filter((a) => a.processing_status === 'error' || a.validation_status === 'ERROR').length
       }
     };
   });
   return c.json({ ok: true, websites: sites });
+});
+
+app.post('/api/websites/sync-bunny-all', async (c) => {
+  const results = await syncAllBunnySitesStatus();
+  return c.json({ ok: true, results });
 });
 
 app.post('/api/websites', async (c) => {
@@ -298,7 +346,25 @@ app.post('/api/websites/:websiteId/bunny/domains/ssl', async (c) => {
 
 // --- ARTICLES ---
 app.get('/api/websites/:websiteId/articles', (c) => {
-  const articles = listArticles(c.req.param('websiteId'));
+  const websiteId = c.req.param('websiteId');
+  const site = getWebsite(websiteId);
+  const articles = listArticles(websiteId).map((a) => {
+    const isLive =
+      a.publish_status === 'PUBLISHED' ||
+      a.editorial_status === 'published' ||
+      Boolean(a.published_url?.trim()) ||
+      a.deployment_status === 'adopted_from_bunny' ||
+      a.deployment_status === 'bunny_direct';
+    const effectiveStatus = a.publish_status || (isLive ? 'PUBLISHED' : '');
+    const effectiveUrl =
+      isLive && site && a.slug
+        ? computeArticleLiveUrl(site, a.slug) || a.published_url
+        : a.published_url;
+    if (effectiveStatus !== a.publish_status || effectiveUrl !== a.published_url) {
+      return { ...a, publish_status: effectiveStatus, published_url: effectiveUrl };
+    }
+    return a;
+  });
   return c.json({ ok: true, articles });
 });
 
@@ -471,7 +537,9 @@ app.get('/api/templates/:websiteId', (c) => {
   const websiteId = c.req.param('websiteId');
   const template = getWebsiteTemplate(websiteId);
   const workflow = analyzeWebsiteTemplateWorkflow(websiteId);
-  return c.json({ ok: true, template, workflow });
+  const site = getWebsite(websiteId);
+  const liveBunnyTemplate = parseWebsiteMetaConfig(site).liveBunnyTemplate || null;
+  return c.json({ ok: true, template, workflow, liveBunnyTemplate });
 });
 
 app.put('/api/templates/:websiteId', async (c) => {
@@ -512,6 +580,19 @@ app.get('/api/templates/:websiteId/preview/:target', (c) => {
   const srcParam = c.req.query('source');
   const preferSource = srcParam === 'bunny' ? 'bunny' : srcParam === 'local' ? 'local' : 'auto';
   const html = renderTemplatePreview(websiteId, target, preferSource);
+  return c.html(html);
+});
+
+app.post('/api/templates/:websiteId/preview-draft/:target', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const raw = c.req.param('target');
+  const target = raw === 'home' ? 'home' : raw === 'archive' ? 'archive' : 'post';
+  const body = (await c.req.json()) as {
+    source?: 'auto' | 'bunny' | 'local';
+    draft?: Partial<WebsiteTemplateRecord>;
+  };
+  const preferSource = body.source === 'bunny' ? 'bunny' : body.source === 'local' ? 'local' : 'auto';
+  const html = renderTemplatePreview(websiteId, target, preferSource, body.draft);
   return c.html(html);
 });
 

@@ -18,6 +18,14 @@ import type {
   WebsiteTemplateRecord
 } from '../../server/services/templates.js';
 
+export interface LiveBunnyTemplateInfo {
+  activeTemplateId: string;
+  activeTemplateName: string;
+  templateMode: string;
+  syncedAt: string;
+  articleCount: number;
+}
+
 export interface WebsiteWithStats extends WebsiteRecord {
   origin_type?: 'manual' | 'wp_convert';
   active_template_id?: string;
@@ -26,6 +34,14 @@ export interface WebsiteWithStats extends WebsiteRecord {
   has_local_static?: boolean;
   has_bunny_key?: boolean;
   bunny_cdn_url?: string;
+  bunny_live_mode?: 'custom' | 'default' | 'unconfigured';
+  bunny_live_url?: string;
+  bunny_default_url?: string;
+  bunny_custom_domain?: string;
+  bunny_ssl_enabled?: boolean;
+  bunny_force_ssl?: boolean;
+  bunny_status_synced_at?: string;
+  live_bunny_template?: LiveBunnyTemplateInfo | null;
   template_ready?: boolean;
   template_missing_count?: number;
   stats: { total: number; published: number; approved: number; errors: number };
@@ -59,6 +75,18 @@ export const api = {
   checkWorkerHealth: () => req<{ health: Record<string, unknown> }>('/api/worker/health'),
 
   listWebsites: () => req<{ websites: WebsiteWithStats[] }>('/api/websites'),
+  syncAllBunnySites: () =>
+    req<{
+      results: Array<{
+        websiteId: string;
+        ok: boolean;
+        activeLiveUrl?: string;
+        usingCustomDomain?: boolean;
+        hasSsl?: boolean;
+        updatedArticlesCount?: number;
+        error?: string;
+      }>;
+    }>('/api/websites/sync-bunny-all', { method: 'POST' }),
   saveWebsite: (site: WebsiteRecord & { bunny_storage_key?: string }) =>
     req<{ website: WebsiteRecord; workerSync?: { synced: boolean; hasKey?: boolean; warning?: string } }>('/api/websites', {
       method: 'POST',
@@ -225,9 +253,25 @@ export const api = {
     }),
 
   getTemplate: (websiteId: string) =>
-    req<{ template: WebsiteTemplateRecord; workflow: TemplateWorkflowAnalysis }>(
-      `/api/templates/${encodeURIComponent(websiteId)}`
-    ),
+    req<{
+      template: WebsiteTemplateRecord;
+      workflow: TemplateWorkflowAnalysis;
+      liveBunnyTemplate?: LiveBunnyTemplateInfo | null;
+    }>(`/api/templates/${encodeURIComponent(websiteId)}`),
+  previewTemplateDraft: async (
+    websiteId: string,
+    target: 'post' | 'home' | 'archive',
+    draft: Partial<WebsiteTemplateRecord>,
+    source: 'auto' | 'bunny' | 'local' = 'bunny'
+  ): Promise<string> => {
+    const resp = await fetch(`/api/templates/${encodeURIComponent(websiteId)}/preview-draft/${target}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source, draft })
+    });
+    if (!resp.ok) throw new Error(`Preview draft failed (HTTP ${resp.status})`);
+    return resp.text();
+  },
   saveTemplate: (websiteId: string, payload: Partial<WebsiteTemplateRecord>) =>
     req<{ template: WebsiteTemplateRecord; workflow: TemplateWorkflowAnalysis }>(
       `/api/templates/${encodeURIComponent(websiteId)}`,
@@ -265,10 +309,15 @@ export const api = {
       };
     }>(`/api/templates/${encodeURIComponent(websiteId)}/build-local`, { method: 'POST' }),
   publishTemplateToBunny: (websiteId: string) =>
-    req<{ result: { websiteId: string; articleCount: number; uploadedCount: number; cdnPurged: boolean } }>(
-      `/api/templates/${encodeURIComponent(websiteId)}/publish-bunny`,
-      { method: 'POST' }
-    ),
+    req<{
+      result: {
+        websiteId: string;
+        articleCount: number;
+        uploadedCount: number;
+        markedPublishedCount?: number;
+        cdnPurged: boolean;
+      };
+    }>(`/api/templates/${encodeURIComponent(websiteId)}/publish-bunny`, { method: 'POST' }),
   autoFixTemplateSlots: (websiteId: string) =>
     req<{
       template: WebsiteTemplateRecord;

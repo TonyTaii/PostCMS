@@ -5,7 +5,9 @@ import {
   getArticle,
   getSetting,
   getWebsite,
+  listArticles,
   listQueueJobs,
+  listWebsites,
   recalculateBatchStats,
   setSetting,
   updateArticleFields,
@@ -18,6 +20,7 @@ import {
   buildLocalStaticSite,
   getArticleMediaCacheRoot,
   getWebsiteTemplate,
+  getWebsiteTemplateMeta,
   localizeArticleImagesToStaticFolder,
   renderWebsiteBundleForBunny
 } from './templates.js';
@@ -344,6 +347,110 @@ export interface BunnyPullZoneHostname {
   forceSSL: boolean;
 }
 
+export interface BunnyLiveStatusSnapshot {
+  mode: 'custom' | 'default' | 'unconfigured';
+  defaultHostname: string;
+  defaultUrl: string;
+  customDomain: string;
+  customDomains: BunnyPullZoneHostname[];
+  activeLiveUrl: string;
+  hasSsl: boolean;
+  forceSsl: boolean;
+  syncedAt: string;
+}
+
+export interface LiveBunnyTemplateMeta {
+  activeTemplateId: string;
+  activeTemplateName: string;
+  templateMode: string;
+  syncedAt: string;
+  articleCount: number;
+}
+
+export interface WebsiteMetaConfig {
+  bunnyLiveStatus?: BunnyLiveStatusSnapshot;
+  liveBunnyTemplate?: LiveBunnyTemplateMeta;
+  [key: string]: unknown;
+}
+
+export function parseWebsiteMetaConfig(site: WebsiteRecord | undefined): WebsiteMetaConfig {
+  if (!site?.website_config_json?.trim()) return {};
+  try {
+    const parsed = JSON.parse(site.website_config_json);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as WebsiteMetaConfig;
+    }
+  } catch {
+    // ignore malformed json
+  }
+  return {};
+}
+
+export function mergeWebsiteMetaConfig(site: WebsiteRecord, patch: Partial<WebsiteMetaConfig>): WebsiteRecord {
+  const current = parseWebsiteMetaConfig(site);
+  const merged = { ...current, ...patch };
+  return {
+    ...site,
+    website_config_json: JSON.stringify(merged)
+  };
+}
+
+export function getWebsiteActiveLiveUrl(site: WebsiteRecord): string {
+  const meta = parseWebsiteMetaConfig(site);
+  if (meta.bunnyLiveStatus?.activeLiveUrl) {
+    return meta.bunnyLiveStatus.activeLiveUrl.replace(/\/+$/, '');
+  }
+  const domain = (site.domain || '').trim().replace(/\/+$/, '');
+  if (domain && /^https?:\/\//i.test(domain)) return domain;
+  const preview = (site.preview_url || '').trim().replace(/\/+$/, '');
+  if (preview && /^https?:\/\//i.test(preview)) return preview;
+  if (site.bunny_storage_zone?.trim()) {
+    return `https://${site.bunny_storage_zone.trim()}.b-cdn.net`;
+  }
+  return domain ? `https://${domain}` : '';
+}
+
+export function computeArticleLiveUrl(site: WebsiteRecord, slug: string): string {
+  const cleanSlug = (slug || '').trim().replace(/^\/+|\/+$/g, '');
+  if (!cleanSlug) return '';
+  const base = getWebsiteActiveLiveUrl(site).replace(/\/+$/, '');
+  if (!base) return '';
+  const pattern = (site.route_pattern || '/news/{slug}').trim();
+  const rel = pattern.includes('{slug}')
+    ? pattern.replace(/\{slug\}/g, cleanSlug)
+    : `/${pattern.replace(/^\/+|\/+$/g, '')}/${cleanSlug}`;
+  const normalizedRel = `/${rel.replace(/^\/+|\/+$/g, '')}/`;
+  return `${base}${normalizedRel}`;
+}
+
+export function syncPublishedArticleUrlsForWebsite(site: WebsiteRecord): number {
+  const articles = listArticles(site.website_id);
+  let updated = 0;
+  for (const art of articles) {
+    if (!art.slug?.trim()) continue;
+    const isLive =
+      art.publish_status === 'PUBLISHED' ||
+      art.editorial_status === 'published' ||
+      Boolean(art.published_url?.trim());
+    if (!isLive) continue;
+    const nextUrl = computeArticleLiveUrl(site, art.slug);
+    if (!nextUrl) continue;
+    const needsUpdate =
+      art.published_url !== nextUrl ||
+      art.canonical !== nextUrl ||
+      art.publish_status !== 'PUBLISHED';
+    if (needsUpdate) {
+      updateArticleFields(site.website_id, art.article_id, {
+        published_url: nextUrl,
+        canonical: nextUrl,
+        publish_status: 'PUBLISHED'
+      });
+      updated++;
+    }
+  }
+  return updated;
+}
+
 export interface BunnyPullZoneDomainInfo {
   websiteId: string;
   pullZoneId: string;
@@ -354,6 +461,11 @@ export interface BunnyPullZoneDomainInfo {
   customDomains: BunnyPullZoneHostname[];
   usingCustomDomain: boolean;
   primaryDomain: string;
+  activeLiveUrl: string;
+  hasSsl: boolean;
+  forceSsl: boolean;
+  updatedArticlesCount: number;
+  syncedAt: string;
 }
 
 function getBunnyAccountKeyOrThrow(): string {
@@ -424,15 +536,50 @@ export async function getBunnyPullZoneInfo(websiteId: string): Promise<BunnyPull
   const defaultUrl = `https://${defaultHostname}`;
   const customDomains = hostnames.filter((h) => !h.isSystemHostname);
 
-  // Auto-sync preview_url to the authoritative Bunny default hostname
-  if (site.preview_url !== defaultUrl) {
-    upsertWebsite({ ...site, preview_url: defaultUrl });
-  }
+  const currentDomainHost = (site.domain || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+  const activeCustom =
+    customDomains.find((c) => c.value.toLowerCase() === currentDomainHost && c.hasCertificate) ||
+    customDomains.find((c) => c.hasCertificate) ||
+    customDomains.find((c) => c.value.toLowerCase() === currentDomainHost) ||
+    customDomains[0];
 
-  const primaryClean = (site.domain || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
-  const usingCustomDomain = Boolean(
-    customDomains.length > 0 && primaryClean && !primaryClean.endsWith('.b-cdn.net')
+  const usingCustomDomain = Boolean(activeCustom);
+  const hasSsl = activeCustom ? Boolean(activeCustom.hasCertificate) : true;
+  const forceSsl = activeCustom ? Boolean(activeCustom.forceSSL) : true;
+  const activeLiveUrl = activeCustom
+    ? `${hasSsl || forceSsl ? 'https' : 'http'}://${activeCustom.value}`
+    : defaultUrl;
+  const syncedAt = new Date().toISOString();
+
+  const liveSnapshot: BunnyLiveStatusSnapshot = {
+    mode: usingCustomDomain ? 'custom' : 'default',
+    defaultHostname,
+    defaultUrl,
+    customDomain: activeCustom?.value || '',
+    customDomains,
+    activeLiveUrl,
+    hasSsl,
+    forceSsl,
+    syncedAt
+  };
+
+  // Auto-sync website domain, preview_url, image_public_base_url, and persisted bunnyLiveStatus
+  const nextSite = mergeWebsiteMetaConfig(
+    {
+      ...site,
+      domain: activeLiveUrl,
+      preview_url: defaultUrl,
+      image_public_base_url: `${activeLiveUrl}/media`
+    },
+    { bunnyLiveStatus: liveSnapshot }
   );
+  upsertWebsite(nextSite);
+  try {
+    await syncWebsiteConfigToWorker(nextSite);
+  } catch {
+    // non-fatal
+  }
+  const updatedArticlesCount = syncPublishedArticleUrlsForWebsite(nextSite);
 
   return {
     websiteId,
@@ -443,8 +590,47 @@ export async function getBunnyPullZoneInfo(websiteId: string): Promise<BunnyPull
     hostnames,
     customDomains,
     usingCustomDomain,
-    primaryDomain: site.domain || defaultUrl
+    primaryDomain: activeLiveUrl,
+    activeLiveUrl,
+    hasSsl,
+    forceSsl,
+    updatedArticlesCount,
+    syncedAt
   };
+}
+
+export async function syncAllBunnySitesStatus() {
+  const sites = listWebsites().filter((s) => s.storage_type === 'bunny' && Boolean(s.bunny_pull_zone_id?.trim()));
+  const results: Array<{
+    websiteId: string;
+    ok: boolean;
+    activeLiveUrl?: string;
+    usingCustomDomain?: boolean;
+    hasSsl?: boolean;
+    updatedArticlesCount?: number;
+    error?: string;
+  }> = [];
+
+  for (const s of sites) {
+    try {
+      const info = await getBunnyPullZoneInfo(s.website_id);
+      results.push({
+        websiteId: s.website_id,
+        ok: true,
+        activeLiveUrl: info.activeLiveUrl,
+        usingCustomDomain: info.usingCustomDomain,
+        hasSsl: info.hasSsl,
+        updatedArticlesCount: info.updatedArticlesCount
+      });
+    } catch (err) {
+      results.push({
+        websiteId: s.website_id,
+        ok: false,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
+  return results;
 }
 
 export async function addBunnyCustomDomain(
@@ -682,6 +868,48 @@ export async function publishWebsiteTemplateToBunny(websiteId: string, onlyArtic
   });
   await Promise.all(workers);
 
+  // Mark all uploaded approved/published articles as PUBLISHED with authoritative live URL so D1 sync propagates across all machines
+  const nowIso = new Date().toISOString();
+  const targetIdSet = onlyArticleIds && onlyArticleIds.length > 0 ? new Set(onlyArticleIds) : null;
+  const siteArticles = listArticles(websiteId);
+  let markedPublishedCount = 0;
+  for (const art of siteArticles) {
+    if (!art.slug?.trim()) continue;
+    if (art.editorial_status !== 'approved' && art.editorial_status !== 'published') continue;
+    if (targetIdSet && !targetIdSet.has(art.article_id)) continue;
+    const liveUrl = computeArticleLiveUrl(site, art.slug);
+    const needsMark =
+      art.publish_status !== 'PUBLISHED' ||
+      art.editorial_status !== 'published' ||
+      (liveUrl && art.published_url !== liveUrl);
+    if (needsMark) {
+      updateArticleFields(websiteId, art.article_id, {
+        editorial_status: 'published',
+        publish_status: 'PUBLISHED',
+        deployment_status: 'bunny_direct',
+        published_url: liveUrl || art.published_url,
+        canonical: liveUrl || art.canonical,
+        publication_date: art.publication_date || nowIso,
+        modified_date: nowIso
+      });
+      markedPublishedCount++;
+    }
+  }
+
+  // Record which template is currently LIVE on Bunny (synced via D1 in website_config_json)
+  const tplRecord = getWebsiteTemplate(websiteId);
+  const tplMeta = getWebsiteTemplateMeta(websiteId);
+  const updatedSiteWithTpl = mergeWebsiteMetaConfig(getWebsite(websiteId) || site, {
+    liveBunnyTemplate: {
+      activeTemplateId: tplMeta.active_template_id || tplRecord.active_template_id || 'CUSTOM',
+      activeTemplateName: tplMeta.active_template_name || tplRecord.template_mode || 'Custom',
+      templateMode: tplRecord.template_mode || 'custom_wp',
+      syncedAt: nowIso,
+      articleCount: bundle.articleCount
+    }
+  });
+  upsertWebsite(updatedSiteWithTpl);
+
   // Purge Bunny CDN directly if BUNNY_ACCOUNT_KEY is present; fall back to Worker purge only if needed
   let cdnPurged = false;
   if (site.bunny_pull_zone_id) {
@@ -700,19 +928,20 @@ export async function publishWebsiteTemplateToBunny(websiteId: string, onlyArtic
     commit_sha: `TPL-${Date.now()}`,
     published_files: `${totalUploaded} files (${bundle.articleCount} articles)`,
     image_files: '',
-    publication_time: new Date().toISOString(),
+    publication_time: nowIso,
     deployment_result: 'PUBLISHED',
     error_details: '',
     batch_id: '',
     job_id: 'TEMPLATE-SYNC',
     action: 'template_publish',
-    article_url: site.domain
+    article_url: getWebsiteActiveLiveUrl(updatedSiteWithTpl)
   });
 
   return {
     websiteId,
     articleCount: bundle.articleCount,
     uploadedCount: totalUploaded,
+    markedPublishedCount,
     cdnPurged
   };
 }

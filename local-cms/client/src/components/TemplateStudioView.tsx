@@ -36,7 +36,7 @@ import type {
   CrawlTargetPart,
   CrawlTemplateResult
 } from '../../../server/services/templateCrawler.js';
-import { api, type WebsiteWithStats } from '../api.js';
+import { api, type LiveBunnyTemplateInfo, type WebsiteWithStats } from '../api.js';
 
 interface Props {
   websites: WebsiteWithStats[];
@@ -185,6 +185,17 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
   const [crawlSaveToLib, setCrawlSaveToLib] = useState(true);
   const [crawlLibName, setCrawlLibName] = useState('');
   const [crawlResult, setCrawlResult] = useState<CrawlTemplateResult | null>(null);
+  const [crawlDraftTpl, setCrawlDraftTpl] = useState<WebsiteTemplateRecord | null>(null);
+
+  // Live Bunny Template status vs Draft/Crawler preview isolation + Apply-Sync modal
+  const [liveBunnyTemplate, setLiveBunnyTemplate] = useState<LiveBunnyTemplateInfo | null>(null);
+  const [previewMode, setPreviewMode] = useState<'live' | 'draft' | 'crawler'>('live');
+  const [draftPreviewHtml, setDraftPreviewHtml] = useState('');
+  const [draftPreviewLoading, setDraftPreviewLoading] = useState(false);
+  const [pendingSyncConfirm, setPendingSyncConfirm] = useState<{
+    templateLabel: string;
+    publishedCount: number;
+  } | null>(null);
 
   const loadLibrary = useCallback(async () => {
     const res = await api.listSavedTemplates();
@@ -209,11 +220,42 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
       if (!id) return;
       const res = await api.getTemplate(id);
       setTpl(res.template);
+      setLiveBunnyTemplate(res.liveBunnyTemplate || null);
+      setCrawlDraftTpl(null);
+      setCrawlResult(null);
+      setPreviewMode('live');
       syncUiFromWorkflow(res.workflow, autoRouteTab);
       setPreviewNonce((n) => n + 1);
     },
     [syncUiFromWorkflow]
   );
+
+  // Render unsaved draft or unapproved AI Crawl preview without saving to DB
+  useEffect(() => {
+    if (studioTab !== 'preview' || previewMode === 'live' || !websiteId) return;
+    const targetDraft = previewMode === 'crawler' ? crawlDraftTpl : tpl;
+    if (!targetDraft) return;
+    let cancelled = false;
+    setDraftPreviewLoading(true);
+    void api
+      .previewTemplateDraft(websiteId, previewTarget, targetDraft, previewSource)
+      .then((html) => {
+        if (!cancelled) setDraftPreviewHtml(html);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDraftPreviewHtml(
+            `<div style="padding:24px;font-family:sans-serif;color:#b91c1c">Lỗi render bản xem thử: ${err instanceof Error ? err.message : String(err)}</div>`
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDraftPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [studioTab, previewMode, previewTarget, previewSource, previewNonce, websiteId, crawlDraftTpl, tpl]);
 
   useEffect(() => {
     void loadLibrary();
@@ -239,6 +281,39 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
 
   if (!tpl) return <div className="p-8 text-sm text-slate-500">Đang tải Template Studio...</div>;
 
+  const currentSite = websites.find((w) => w.website_id === websiteId);
+
+  function promptSyncLiveBunnyArticles(templateLabel: string) {
+    if (currentSite?.storage_type === 'bunny' && currentSite.bunny_storage_zone) {
+      setPendingSyncConfirm({
+        templateLabel,
+        publishedCount: (currentSite.stats?.published || 0) + (currentSite.stats?.approved || 0)
+      });
+    }
+  }
+
+  async function handleConfirmSyncLiveBunnyNow() {
+    if (!pendingSyncConfirm) return;
+    const label = pendingSyncConfirm.templateLabel;
+    setPendingSyncConfirm(null);
+    setBusy(`Đang đồng bộ toàn bộ bài viết đang live của "${websiteId}" sang Template "${label}" trên Bunny...`);
+    setMsg('');
+    try {
+      const res = await api.publishTemplateToBunny(websiteId);
+      await loadTemplate(websiteId, false);
+      onWebsitesChanged?.();
+      setMsg(
+        `🚀 Đã đồng bộ toàn bộ bài viết đang live sang Template "${label}" trên Bunny! (${res.result.articleCount} bài, ${res.result.uploadedCount} file` +
+          (res.result.cdnPurged ? ' · Đã Purge Cache CDN' : '') +
+          ')'
+      );
+    } catch (err) {
+      setMsg(`Lỗi đồng bộ bài viết lên Bunny: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function handleSaveForWebsite() {
     if (!tpl) return;
     setBusy('Đang lưu Template cho website hiện tại...');
@@ -246,10 +321,12 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
     try {
       const res = await api.saveTemplate(websiteId, tpl);
       setTpl(res.template);
+      setPreviewMode('live');
       syncUiFromWorkflow(res.workflow, false);
       await loadLibrary();
       setPreviewNonce((n) => n + 1);
       setMsg(`Đã lưu Template cho website "${websiteId}"!`);
+      promptSyncLiveBunnyArticles(activeTplName);
     } catch (err) {
       setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -305,7 +382,11 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
       }
       onWebsitesChanged?.();
       const chosen = library.find((t) => t.id === templateId);
-      setMsg(`Website "${targetSiteId}" đã chuyển sang Template "${chosen?.name || templateId}"!`);
+      const chosenName = chosen?.name || templateId;
+      setMsg(`Website "${targetSiteId}" đã chuyển sang Template "${chosenName}"!`);
+      if (targetSiteId === websiteId) {
+        promptSyncLiveBunnyArticles(chosenName);
+      }
     } catch (err) {
       setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -426,21 +507,46 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
         homeGridLimit: tpl?.home_grid_limit || 6,
         relatedLimit: tpl?.related_limit || 4,
         saveToLibrary: crawlSaveToLib,
-        libraryName: crawlLibName.trim() || undefined
+        libraryName: crawlLibName.trim() || undefined,
+        applyToWebsite: false
       });
-      setTpl(res.template);
+      // Keep AI Crawl result strictly as an unapproved draft candidate — DO NOT overwrite the active live template!
       setCrawlResult(res);
+      setCrawlDraftTpl(res.template);
       setExtractReport(res.report);
-      syncUiFromWorkflow(res.workflow, false);
       if (res.savedLibraryItem) await loadLibrary();
-      setPreviewNonce((n) => n + 1);
       setMsg(
-        `Đã crawl & tạo bộ Template từ ${crawlSourceUrl.trim()} (${res.detectedTech.framework}${
+        `Đã crawl & tổng hợp mẫu thử từ ${crawlSourceUrl.trim()} (${res.detectedTech.framework}${
           res.usedAi ? ' · AI Synthesized' : ' · Token Fallback'
-        })!`
+        }). Template đang live của website vẫn giữ nguyên — hãy bấm "Xem thử bản AI Crawl" hoặc "Xác nhận áp dụng"!`
       );
     } catch (err) {
       setMsg(`Lỗi AI Crawl Website: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function handleApplyCrawlDraft() {
+    if (!crawlDraftTpl) return;
+    setBusy('Đang xác nhận áp dụng mẫu AI Crawl làm Template chính của website...');
+    setMsg('');
+    try {
+      const res = await api.saveTemplate(websiteId, crawlDraftTpl);
+      setTpl(res.template);
+      const appliedLabel =
+        crawlResult?.savedLibraryItem?.name ||
+        (crawlSourceUrl.trim() ? `AI Crawl (${crawlSourceUrl.trim()})` : 'AI Crawl Custom');
+      setCrawlDraftTpl(null);
+      setPreviewMode('live');
+      syncUiFromWorkflow(res.workflow, false);
+      await loadLibrary();
+      onWebsitesChanged?.();
+      setPreviewNonce((n) => n + 1);
+      setMsg(`✅ Đã xác nhận áp dụng Template "${appliedLabel}" cho website "${websiteId}"!`);
+      promptSyncLiveBunnyArticles(appliedLabel);
+    } catch (err) {
+      setMsg(`Lỗi áp dụng mẫu AI Crawl: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusy('');
     }
@@ -479,6 +585,8 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
     try {
       await api.saveTemplate(websiteId, tpl);
       const res = await api.publishTemplateToBunny(websiteId);
+      await loadTemplate(websiteId, false);
+      onWebsitesChanged?.();
       setMsg(
         `Đã đẩy Bunny Live THÀNH CÔNG! (${res.result.articleCount} bài, ${res.result.uploadedCount} file` +
           (res.result.cdnPurged ? ' · Đã Purge Cache CDN' : '') +
@@ -562,8 +670,25 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
                 ))}
               </select>
               <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
-                {activeTplName}
+                CMS: {activeTplName}
               </span>
+              {liveBunnyTemplate ? (
+                <span
+                  title={`Lần đồng bộ Bunny gần nhất: ${new Date(liveBunnyTemplate.syncedAt).toLocaleString('vi-VN')} (${liveBunnyTemplate.articleCount} bài)`}
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200"
+                >
+                  🟢 Live Bunny: {liveBunnyTemplate.activeTemplateName}
+                </span>
+              ) : (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                  ⚪ Chưa đẩy Template lên Bunny
+                </span>
+              )}
+              {crawlDraftTpl && (
+                <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-[11px] font-bold text-purple-800">
+                  🟣 Có mẫu AI Crawl chưa duyệt
+                </span>
+              )}
               {stage === 'need_extract' && (
                 <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
                   Bước 1/3: Cần Tách Shell gốc
@@ -773,6 +898,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
             </button>
             <button
               onClick={() => {
+                setPreviewMode('live');
                 setStudioTab('preview');
                 setPreviewNonce((n) => n + 1);
               }}
@@ -1216,10 +1342,10 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
           </div>
         )}
 
-        {/* TAB 2: LIVE PREVIEW (Gated when incomplete to avoid broken CSS previews!) */}
+        {/* TAB 2: LIVE PREVIEW (Defaults to currently Live/Saved template — never accidentally shows unapproved AI Crawl!) */}
         {studioTab === 'preview' && (
           <div>
-            {stage !== 'ready' && !forceRawPreview ? (
+            {stage !== 'ready' && !forceRawPreview && previewMode === 'live' ? (
               <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
                   <AlertTriangle className="h-6 w-6" />
@@ -1252,6 +1378,56 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
               </div>
             ) : (
               <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-slate-50 px-4 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-500">Đang xem:</span>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode('live')}
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                        previewMode === 'live'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      🟢 Template đang Live / Đã lưu ({liveBunnyTemplate?.activeTemplateName || activeTplName})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode('draft')}
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                        previewMode === 'draft'
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      🟡 Bản nháp đang sửa (chưa lưu)
+                    </button>
+                    {crawlDraftTpl && (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewMode('crawler')}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                          previewMode === 'crawler'
+                            ? 'bg-purple-600 text-white'
+                            : 'bg-purple-50 text-purple-800 ring-1 ring-purple-200 hover:bg-purple-100'
+                        }`}
+                      >
+                        🟣 Mẫu AI Crawl (chưa duyệt)
+                      </button>
+                    )}
+                  </div>
+                  {previewMode === 'crawler' && crawlDraftTpl && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => void handleApplyCrawlDraft()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Xác nhận áp dụng mẫu AI Crawl này
+                    </button>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-white px-4 py-2 text-xs">
                   <div className="flex flex-wrap gap-1.5">
                     <button
@@ -1313,12 +1489,25 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
                   </div>
                 </div>
                 <div className="flex h-[74vh] w-full justify-center overflow-x-auto bg-slate-200/70 p-2">
-                  <iframe
-                    key={previewUrl}
-                    src={previewUrl}
-                    title="Template Live Preview"
-                    className={`h-full ${previewWidthClass} rounded-lg border border-slate-300 bg-white shadow-sm transition-all`}
-                  />
+                  {previewMode === 'live' ? (
+                    <iframe
+                      key={previewUrl}
+                      src={previewUrl}
+                      title="Template Live Preview"
+                      className={`h-full ${previewWidthClass} rounded-lg border border-slate-300 bg-white shadow-sm transition-all`}
+                    />
+                  ) : draftPreviewLoading ? (
+                    <div className="flex h-full w-full items-center justify-center gap-2 text-xs text-slate-500">
+                      <Loader2 className="h-4 w-4 animate-spin text-indigo-600" /> Đang render bản xem thử (chưa áp dụng)...
+                    </div>
+                  ) : (
+                    <iframe
+                      key={`${previewMode}-${previewTarget}-${previewNonce}`}
+                      srcDoc={draftPreviewHtml}
+                      title="Template Draft Preview"
+                      className={`h-full ${previewWidthClass} rounded-lg border border-purple-300 bg-white shadow-sm transition-all`}
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -1753,21 +1942,23 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
                       <code>{crawlResult.detectedTech.primaryColor}</code>
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
+                        setPreviewMode('crawler');
                         setPreviewTarget('archive');
                         setStudioTab('preview');
                         setPreviewNonce((n) => n + 1);
                       }}
                       className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
                     >
-                      <Eye className="h-3.5 w-3.5" /> Xem thử Trang Tin tức
+                      <Eye className="h-3.5 w-3.5" /> Xem thử bản AI Crawl (chưa áp dụng)
                     </button>
                     <button
                       type="button"
                       onClick={() => {
+                        setPreviewMode('crawler');
                         setPreviewTarget('post');
                         setStudioTab('preview');
                         setPreviewNonce((n) => n + 1);
@@ -1776,13 +1967,16 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
                     >
                       <Eye className="h-3.5 w-3.5" /> Xem thử Bài viết
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setStudioTab('source')}
-                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
-                    >
-                      <Code2 className="h-3.5 w-3.5" /> Sửa Source HTML
-                    </button>
+                    {crawlDraftTpl && (
+                      <button
+                        type="button"
+                        disabled={Boolean(busy)}
+                        onClick={() => void handleApplyCrawlDraft()}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Xác nhận áp dụng Template này
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1822,6 +2016,51 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
             )}
           </div>
         )}
+      {/* Confirm Sync Live Bunny Articles Modal after explicit template switch */}
+      {pendingSyncConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                <Rocket className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Đồng bộ toàn bộ bài viết đang Live sang Template mới?
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                  Bạn đã xác nhận chuyển website <strong className="font-mono">{websiteId}</strong> sang Template{' '}
+                  <strong>{pendingSyncConfirm.templateLabel}</strong>.
+                  {pendingSyncConfirm.publishedCount > 0 ? (
+                    <>
+                      {' '}
+                      Website hiện có <strong>{pendingSyncConfirm.publishedCount}</strong> bài viết đã duyệt / đang live trên Bunny. Bạn có muốn cập nhật giao diện mới cho tất cả các bài đang live + Trang chủ + Trang Tin tức ngay bây giờ không?
+                    </>
+                  ) : (
+                    <> Bạn có muốn đẩy ngay Template mới lên Bunny Live và xóa cache CDN không?</>
+                  )}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingSyncConfirm(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Chỉ lưu (không đổi bài đang live)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmSyncLiveBunnyNow()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700"
+              >
+                <Rocket className="h-3.5 w-3.5" /> Có, đồng bộ toàn bộ lên Bunny Live ngay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       </div>
     </div>
   );

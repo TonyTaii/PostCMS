@@ -31,6 +31,7 @@ export interface CrawlTemplateRequest {
   relatedLimit?: number;
   saveToLibrary?: boolean;
   libraryName?: string;
+  applyToWebsite?: boolean;
 }
 
 export interface DetectedSiteTech {
@@ -47,6 +48,7 @@ export interface DetectedSiteTech {
 
 export interface CrawlTemplateResult {
   template: WebsiteTemplateRecord;
+  appliedToWebsite: boolean;
   workflow: TemplateWorkflowAnalysis;
   savedLibraryItem?: SavedTemplateRecord;
   detectedTech: DetectedSiteTech;
@@ -819,7 +821,7 @@ ${tokens.cssSummary || '(none)'}`;
   const nextArchive = targets.includes('archive') ? pickArchive() : existing.archive_template_html;
   const nextHome = targets.includes('home') ? pickHome() : existing.home_template_html;
 
-  const saved = saveWebsiteTemplate({
+  const candidateTemplate: WebsiteTemplateRecord = {
     ...existing,
     website_id: websiteId,
     template_mode: 'custom_wp',
@@ -833,7 +835,17 @@ ${tokens.cssSummary || '(none)'}`;
     home_grid_limit: req.homeGridLimit || existing.home_grid_limit || 6,
     related_limit: req.relatedLimit || existing.related_limit || 4,
     updated_at: new Date().toISOString()
-  });
+  };
+
+  // CRITICAL: Only overwrite the website's active template when explicitly requested (applyToWebsite === true).
+  // By default, AI Crawl returns an unapproved draft candidate so the live website template is never accidentally overwritten!
+  const shouldApply = Boolean(req.applyToWebsite);
+  const resultTemplate = shouldApply ? saveWebsiteTemplate(candidateTemplate) : candidateTemplate;
+  if (!shouldApply) {
+    report.push(
+      'ℹ️ Chế độ Xem thử (Bản nháp chưa áp dụng): Template đang live của website vẫn được giữ nguyên. Bấm "Xác nhận áp dụng Template này" để chuyển đổi.'
+    );
+  }
 
   let savedLibraryItem: SavedTemplateRecord | undefined;
   if (req.saveToLibrary) {
@@ -843,14 +855,14 @@ ${tokens.cssSummary || '(none)'}`;
       name: libName,
       description: `AI Crawl từ ${mainUrl.href} (${tokens.framework})`,
       source_website_id: websiteId,
-      post_template_html: saved.post_template_html,
-      card_template_html: saved.card_template_html,
-      home_template_html: saved.home_template_html,
-      archive_path: saved.archive_path,
-      archive_template_html: saved.archive_template_html,
-      archive_per_page: saved.archive_per_page,
-      home_grid_limit: saved.home_grid_limit,
-      related_limit: saved.related_limit
+      post_template_html: resultTemplate.post_template_html,
+      card_template_html: resultTemplate.card_template_html,
+      home_template_html: resultTemplate.home_template_html,
+      archive_path: resultTemplate.archive_path,
+      archive_template_html: resultTemplate.archive_template_html,
+      archive_per_page: resultTemplate.archive_per_page,
+      home_grid_limit: resultTemplate.home_grid_limit,
+      related_limit: resultTemplate.related_limit
     });
     report.push(`Đã lưu bộ mẫu "${savedLibraryItem.name}" vào Thư viện dùng chung (đồng bộ D1).`);
   }
@@ -858,7 +870,8 @@ ${tokens.cssSummary || '(none)'}`;
   const workflow = analyzeWebsiteTemplateWorkflow(websiteId);
 
   return {
-    template: saved,
+    template: resultTemplate,
+    appliedToWebsite: shouldApply,
     workflow,
     savedLibraryItem,
     detectedTech: {
@@ -878,10 +891,10 @@ ${tokens.cssSummary || '(none)'}`;
     usedAi,
     report,
     dynamicFieldsMapped: {
-      post: collectPlaceholdersUsed(saved.post_template_html),
-      card: collectPlaceholdersUsed(saved.card_template_html),
-      archive: collectPlaceholdersUsed(saved.archive_template_html),
-      home: collectPlaceholdersUsed(saved.home_template_html)
+      post: collectPlaceholdersUsed(resultTemplate.post_template_html),
+      card: collectPlaceholdersUsed(resultTemplate.card_template_html),
+      archive: collectPlaceholdersUsed(resultTemplate.archive_template_html),
+      home: collectPlaceholdersUsed(resultTemplate.home_template_html)
     }
   };
 }

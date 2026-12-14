@@ -22,7 +22,7 @@ import {
   type DbMutationEvent
 } from '../db.js';
 import type { ArticleRecord, WebsiteRecord } from '../types.js';
-import { callPublisherWorker } from './publisher.js';
+import { callPublisherWorker, computeArticleLiveUrl } from './publisher.js';
 
 interface RemoteSyncRecord {
   entity_type: DbMutationEntityType;
@@ -182,7 +182,27 @@ function applyRemoteRecord(rec: RemoteSyncRecord): void {
     }
     const art = JSON.parse(rec.payload_json) as ArticleRecord;
     if (art?.website_id && art?.article_id) {
-      upsertArticleFull(art);
+      const normalized: ArticleRecord = { ...art };
+      const isPublished =
+        normalized.publish_status === 'PUBLISHED' ||
+        normalized.editorial_status === 'published' ||
+        Boolean(normalized.published_url?.trim()) ||
+        normalized.deployment_status === 'adopted_from_bunny' ||
+        normalized.deployment_status === 'bunny_direct';
+      if (isPublished) {
+        if (!normalized.publish_status) normalized.publish_status = 'PUBLISHED';
+        if (!normalized.published_url && normalized.slug) {
+          const site = getWebsite(normalized.website_id);
+          if (site) {
+            const liveUrl = computeArticleLiveUrl(site, normalized.slug);
+            if (liveUrl) {
+              normalized.published_url = liveUrl;
+              if (!normalized.canonical) normalized.canonical = liveUrl;
+            }
+          }
+        }
+      }
+      upsertArticleFull(normalized);
     }
     return;
   }

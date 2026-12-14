@@ -651,17 +651,32 @@ export function App() {
                     <FolderKanban className="h-5 w-5" />
                   </div>
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h1 className="text-lg font-bold text-slate-900">{activeSite.website_name}</h1>
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
                         {activeSite.website_id}
                       </span>
+                      {activeSite.storage_type === 'bunny' && activeSite.bunny_live_mode === 'custom' && (
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                          Custom Domain · {activeSite.bunny_ssl_enabled ? 'SSL ✓' : 'Chưa SSL'}
+                        </span>
+                      )}
+                      {activeSite.storage_type === 'bunny' && activeSite.bunny_live_mode === 'default' && (
+                        <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700 ring-1 ring-sky-200">
+                          Bunny mặc định (.b-cdn.net) · SSL ✓
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-slate-500">
                       {activeSite.framework.toUpperCase()} / {activeSite.storage_type.toUpperCase()} ·{' '}
-                      {activeSite.domain ? (
-                        <a href={activeSite.domain} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
-                          {activeSite.domain}
+                      {activeSite.bunny_live_url || activeSite.domain ? (
+                        <a
+                          href={activeSite.bunny_live_url || activeSite.domain}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-medium text-indigo-600 hover:underline"
+                        >
+                          {activeSite.bunny_live_url || activeSite.domain}
                         </a>
                       ) : (
                         'Chưa có domain'
@@ -1014,20 +1029,33 @@ export function App() {
                             <StatusPill text={a.validation_status || '—'} />
                           </td>
                           <td className="px-3 py-3">
-                            <div className="flex items-center gap-1.5">
-                              <StatusPill text={a.publish_status || '—'} />
-                              {a.published_url && (
-                                <a
-                                  href={a.published_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  title="Mở bài đã xuất bản"
-                                  className="rounded p-1 text-indigo-600 hover:bg-indigo-50"
-                                >
-                                  <ExternalLink className="h-3.5 w-3.5" />
-                                </a>
-                              )}
-                            </div>
+                            {(() => {
+                              const effStatus =
+                                a.publish_status ||
+                                (a.editorial_status === 'published' || a.published_url ? 'PUBLISHED' : '—');
+                              const liveOrigin = (activeSite.bunny_live_url || activeSite.domain || '').replace(/\/+$/, '');
+                              const liveUrl =
+                                a.published_url ||
+                                (effStatus === 'PUBLISHED' && liveOrigin && a.slug
+                                  ? `${liveOrigin}${computeArticleRelPath(a)}`
+                                  : '');
+                              return (
+                                <div className="flex items-center gap-1.5">
+                                  <StatusPill text={effStatus} />
+                                  {liveUrl && (
+                                    <a
+                                      href={liveUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title={`Mở bài đang live: ${liveUrl}`}
+                                      className="rounded p-1 text-indigo-600 hover:bg-indigo-50"
+                                    >
+                                      <ExternalLink className="h-3.5 w-3.5" />
+                                    </a>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="flex items-center justify-end gap-1">
@@ -1069,7 +1097,16 @@ export function App() {
             </div>
           )}
 
-          {view === 'websites' && <WebsitesView websites={websites} onChanged={() => void loadWebsites()} />}
+          {view === 'websites' && (
+            <WebsitesView
+              websites={websites}
+              onChanged={() => void loadWebsites()}
+              onOpenWebsite={(id) => {
+                setActiveSiteId(id);
+                setView('project');
+              }}
+            />
+          )}
 
           {view === 'staticpress' && (
             <div className="mx-auto max-w-6xl p-8">

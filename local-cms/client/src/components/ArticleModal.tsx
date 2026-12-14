@@ -50,8 +50,112 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
   }, [article]);
 
   function updateForm(patch: Partial<ArticleRecord>) {
-    setForm((prev) => ({ ...prev, ...patch }));
+    setForm((prev) => {
+      const next: ArticleRecord = { ...prev, ...patch };
+      // Smart auto-follow derived SEO/slug fields when user edits Title or Excerpt
+      if (typeof patch.title === 'string' && patch.title !== prev.title) {
+        const oldAutoSlug = prev.title.trim() ? slugify(prev.title.trim()) : '';
+        const newAutoSlug = patch.title.trim() ? slugify(patch.title.trim()) : '';
+        if (!prev.slug.trim() || prev.slug.trim() === oldAutoSlug) {
+          next.slug = newAutoSlug;
+          if (!prev.image_filename.trim() || prev.image_filename.trim() === `${oldAutoSlug}.webp`) {
+            next.image_filename = newAutoSlug ? `${newAutoSlug}.webp` : '';
+          }
+        }
+        if (!prev.seo_title.trim() || prev.seo_title.trim() === prev.title.trim()) {
+          next.seo_title = patch.title.trim();
+        }
+        if (!prev.breadcrumb_title.trim() || prev.breadcrumb_title.trim() === prev.title.trim()) {
+          next.breadcrumb_title = patch.title.trim();
+        }
+        if (!prev.image_alt.trim() || prev.image_alt.trim() === prev.title.trim()) {
+          next.image_alt = patch.title.trim();
+        }
+      }
+      if (typeof patch.excerpt === 'string' && patch.excerpt !== prev.excerpt) {
+        if (!prev.meta_description.trim() || prev.meta_description.trim() === prev.excerpt.trim()) {
+          next.meta_description = patch.excerpt.trim();
+        }
+      }
+      return next;
+    });
     setHasUnsaved(true);
+  }
+
+  function handleSyncDerivedFromContent() {
+    const curBlocks = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
+    const synced = syncDerivedFields(
+      {
+        ...form,
+        slug: form.title.trim() ? slugify(form.title.trim()) : form.slug,
+        seo_title: form.title.trim() || form.seo_title,
+        breadcrumb_title: form.title.trim() || form.breadcrumb_title
+      },
+      curBlocks,
+      { cleanEmpty: true }
+    );
+    const nextFinal: ArticleRecord = {
+      ...synced,
+      meta_description: synced.excerpt || synced.meta_description
+    };
+    setForm(nextFinal);
+    setHasUnsaved(true);
+    setMsg('✅ Đã đồng bộ chính xác Slug, Excerpt, SEO Title, Meta Description, Ảnh đại diện & JSON từ nội dung hiện tại!');
+  }
+
+  function buildLiveUniversalJsonPreview(target: ArticleRecord) {
+    const curBlocks = safeParse<Array<Record<string, unknown>>>(target.blocks_json, []);
+    const cleanSlug = target.slug.trim() || (target.title.trim() ? slugify(target.title.trim()) : '');
+    const tagsArr = target.tags
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      schemaVersion: '1.0.0',
+      id: target.article_id || 'DRAFT-UNSAVED',
+      websiteId: target.website_id,
+      status: target.editorial_status || 'draft',
+      content: {
+        title: target.title.trim(),
+        slug: cleanSlug,
+        excerpt: target.excerpt.trim(),
+        category: {
+          name: target.category.trim() || 'Tin tức',
+          slug: slugify(target.category.trim() || 'tin-tuc')
+        },
+        tags: tagsArr.map((name) => ({ name, slug: slugify(name) })),
+        author: { name: target.author.trim() || 'Ban Biên Tập' },
+        blocks: curBlocks
+      },
+      seo: {
+        title: target.seo_title.trim() || target.title.trim(),
+        description: target.meta_description.trim() || target.excerpt.trim(),
+        focusKeyphrase: target.focus_keyphrase.trim(),
+        keyphraseSynonyms: target.keyphrase_synonyms
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        canonical: target.canonical.trim(),
+        breadcrumbsTitle: target.breadcrumb_title.trim() || target.title.trim(),
+        articleType: target.schema_type || 'NewsArticle'
+      },
+      media: {
+        featuredImage:
+          target.featured_image_path || target.original_image_url
+            ? {
+                src: target.featured_image_path || target.original_image_url,
+                originalUrl: target.original_image_url,
+                filename: target.image_filename || (cleanSlug ? `${cleanSlug}.webp` : ''),
+                alt: target.image_alt || target.title.trim(),
+                caption: target.image_caption || ''
+              }
+            : null
+      },
+      publication: {
+        publishedAt: target.publication_date || '',
+        modifiedAt: target.modified_date || new Date().toISOString()
+      }
+    };
   }
 
   function buildPersistPayload(target: ArticleRecord): Partial<ArticleRecord> {
@@ -352,15 +456,16 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
 
   async function loadJsonTab() {
     setTab('json');
-    if (!form.article_id) {
-      setUniversalJson('Hãy bấm "Lưu" trước để sinh Universal JSON & Validation report cho bài viết mới.');
+    // Always show live JSON from current form when there are unsaved edits or new draft
+    if (!form.article_id || hasUnsaved) {
+      setUniversalJson(JSON.stringify(buildLiveUniversalJsonPreview(form), null, 2));
       return;
     }
     try {
       const res = await api.getUniversalJson(form.website_id, form.article_id);
       setUniversalJson(JSON.stringify(res.json, null, 2));
     } catch (err) {
-      setUniversalJson(String(err));
+      setUniversalJson(JSON.stringify(buildLiveUniversalJsonPreview(form), null, 2));
     }
   }
 
@@ -435,6 +540,34 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
           </div>
           <button onClick={onClose} className="rounded p-1 hover:bg-slate-700">
             <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Data Completeness & Live Sync Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-white px-5 py-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={`rounded-full px-2 py-0.5 font-semibold ${form.title.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+              {form.title.trim() ? '✓ Tiêu đề' : '✕ Thiếu tiêu đề'}
+            </span>
+            <span className={`rounded-full px-2 py-0.5 font-semibold ${form.slug.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+              {form.slug.trim() ? `✓ /${form.slug.trim().slice(0, 28)}` : '⚠ Thiếu Slug'}
+            </span>
+            <span className={`rounded-full px-2 py-0.5 font-semibold ${blocks.length > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+              {blocks.length} blocks · {candidates.length} ảnh
+            </span>
+            <span className={`rounded-full px-2 py-0.5 font-semibold ${form.featured_image_path || form.original_image_url ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+              {form.featured_image_path || form.original_image_url ? '✓ Ảnh đại diện' : '⚠ Chưa có ảnh đại diện'}
+            </span>
+            <span className={`rounded-full px-2 py-0.5 font-semibold ${form.seo_title.trim() && form.meta_description.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+              {form.seo_title.trim() && form.meta_description.trim() ? '✓ SEO đủ' : '⚠ Thiếu SEO'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleSyncDerivedFromContent}
+            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+          >
+            <RefreshCw className="h-3 w-3" /> Đồng bộ SEO &amp; JSON từ nội dung
           </button>
         </div>
 

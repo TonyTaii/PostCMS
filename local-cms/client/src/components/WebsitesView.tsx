@@ -6,6 +6,7 @@ import { api, type WebsiteWithStats } from '../api.js';
 interface Props {
   websites: WebsiteWithStats[];
   onChanged: () => void;
+  onOpenWebsite: (websiteId: string) => void;
 }
 
 const EMPTY_SITE: WebsiteRecord = {
@@ -32,10 +33,11 @@ const EMPTY_SITE: WebsiteRecord = {
   origin_type: 'manual'
 };
 
-export function WebsitesView({ websites, onChanged }: Props) {
+export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
   const [editing, setEditing] = useState<WebsiteRecord | null>(null);
   const [bunnyKey, setBunnyKey] = useState('');
   const [provisioningId, setProvisioningId] = useState('');
+  const [syncingAllBunny, setSyncingAllBunny] = useState(false);
   const [msg, setMsg] = useState('');
 
   // Bunny Custom Domain & SSL/HTTPS panel state
@@ -186,19 +188,49 @@ export function WebsitesView({ websites, onChanged }: Props) {
     }
   }
 
+  async function handleSyncAllBunny() {
+    setSyncingAllBunny(true);
+    setMsg('Đang đồng bộ trạng thái Domain & SSL trực tiếp từ Bunny API cho tất cả websites...');
+    try {
+      const res = await api.syncAllBunnySites();
+      const okCount = res.results.filter((r) => r.ok).length;
+      const errCount = res.results.filter((r) => !r.ok).length;
+      const updatedLinks = res.results.reduce((sum, r) => sum + (r.updatedArticlesCount || 0), 0);
+      setMsg(
+        `✅ Đã đồng bộ Bunny thành công ${okCount} website${errCount > 0 ? ` (${errCount} lỗi)` : ''}. Đã cập nhật tự động ${updatedLinks} link bài viết theo domain đang live!`
+      );
+      onChanged();
+    } catch (err) {
+      setMsg(`Lỗi đồng bộ Bunny: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSyncingAllBunny(false);
+    }
+  }
+
   return (
     <div className="space-y-5 p-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold text-slate-900">Danh sách Websites</h1>
-          <p className="text-xs text-slate-500">Quản lý nhiều dự án Bunny Static &amp; GitHub Next.js độc lập.</p>
+          <p className="text-xs text-slate-500">
+            Nhấp vào bất kỳ website nào để mở thẳng trình quản lý bài viết · Hỗ trợ đồng bộ trạng thái Domain &amp; SSL trực tiếp từ Bunny.
+          </p>
         </div>
-        <button
-          onClick={() => setEditing({ ...EMPTY_SITE })}
-          className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-        >
-          <Plus className="h-4 w-4" /> Thêm Website
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            disabled={syncingAllBunny}
+            onClick={() => void handleSyncAllBunny()}
+            className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncingAllBunny ? 'animate-spin' : ''}`} /> Đồng bộ Bunny (Domain &amp; SSL)
+          </button>
+          <button
+            onClick={() => setEditing({ ...EMPTY_SITE })}
+            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            <Plus className="h-4 w-4" /> Thêm Website
+          </button>
+        </div>
       </div>
 
       {msg && <div className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">{msg}</div>}
@@ -572,10 +604,15 @@ export function WebsitesView({ websites, onChanged }: Props) {
               </tr>
             )}
             {websites.map((w) => (
-              <tr key={w.website_id} className="hover:bg-slate-50">
+              <tr
+                key={w.website_id}
+                onClick={() => onOpenWebsite(w.website_id)}
+                title={`Nhấp để mở trình quản lý bài viết của ${w.website_name}`}
+                className="cursor-pointer transition hover:bg-indigo-50/40"
+              >
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-slate-900">{w.website_id}</span>
+                    <span className="font-mono font-bold text-indigo-700">{w.website_id}</span>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                         w.origin_type === 'wp_convert'
@@ -586,38 +623,84 @@ export function WebsitesView({ websites, onChanged }: Props) {
                       {w.origin_type === 'wp_convert' ? '⚡ Convert WP' : '🌐 Tự tạo CMS'}
                     </span>
                   </div>
-                  <div className="mt-0.5 font-semibold text-slate-800">{w.website_name}</div>
+                  <div className="mt-0.5 font-semibold text-slate-900">{w.website_name}</div>
                   <div className="mt-0.5 text-[10px] uppercase text-slate-400">
-                    {w.framework} / {w.storage_type}
+                    {w.framework} / {w.storage_type} · <span className="normal-case font-semibold text-indigo-600">Mở bài viết →</span>
                   </div>
                 </td>
                 <td className="px-4 py-3">
-                  <div className="font-semibold text-slate-800">{w.domain || '(Chưa gắn domain chính)'}</div>
                   {w.storage_type === 'bunny' ? (
-                    <div className="mt-1 space-y-1">
-                      <div className="font-mono text-[11px] text-slate-600">
-                        Zone: <strong>{w.bunny_storage_zone || '(chưa có)'}</strong> ({w.bunny_region || 'sg'})
-                        {w.bunny_pull_zone_id ? ` · PZ #${w.bunny_pull_zone_id}` : ''}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                        {w.bunny_cdn_url ? (
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {w.bunny_live_url ? (
                           <a
-                            href={w.bunny_cdn_url}
+                            href={w.bunny_live_url}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-0.5 font-mono text-indigo-600 hover:underline"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 font-semibold text-slate-900 hover:text-indigo-600 hover:underline"
                           >
-                            {w.bunny_cdn_url.replace(/^https?:\/\//, '')} <ExternalLink className="h-2.5 w-2.5" />
+                            {w.bunny_live_url} <ExternalLink className="h-3 w-3 text-slate-400" />
                           </a>
+                        ) : (
+                          <span className="font-semibold text-slate-500">{w.domain || '(Chưa khởi tạo Bunny)'}</span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                        {w.bunny_live_mode === 'custom' ? (
+                          <>
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700 ring-1 ring-emerald-200">
+                              Custom Domain
+                            </span>
+                            {w.bunny_ssl_enabled ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">
+                                <Lock className="h-2.5 w-2.5" /> SSL ✓{w.bunny_force_ssl ? ' · HTTPS' : ''}
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-800">
+                                ⚠ Chưa có SSL
+                              </span>
+                            )}
+                          </>
+                        ) : w.bunny_live_mode === 'default' ? (
+                          <>
+                            <span className="rounded-full bg-sky-50 px-2 py-0.5 font-bold text-sky-700 ring-1 ring-sky-200">
+                              Domain mặc định (.b-cdn.net)
+                            </span>
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                              <Lock className="h-2.5 w-2.5" /> SSL mặc định
+                            </span>
+                          </>
                         ) : (
                           <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700">
                             Chưa khởi tạo Bunny
                           </span>
                         )}
                       </div>
+                      <div className="font-mono text-[10px] text-slate-500">
+                        Zone: <strong>{w.bunny_storage_zone || '(chưa có)'}</strong> ({w.bunny_region || 'sg'})
+                        {w.bunny_pull_zone_id ? ` · PZ #${w.bunny_pull_zone_id}` : ''}
+                        {w.bunny_live_mode === 'custom' && w.bunny_default_url && (
+                          <>
+                            {' · '}
+                            <a
+                              href={w.bunny_default_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="text-indigo-600 hover:underline"
+                            >
+                              {w.bunny_default_url.replace(/^https?:\/\//, '')}
+                            </a>
+                          </>
+                        )}
+                      </div>
                     </div>
                   ) : (
-                    <div className="mt-1 font-mono text-[11px] text-slate-600">GitHub: {w.github_repo || '(chưa điền)'}</div>
+                    <div>
+                      <div className="font-semibold text-slate-800">{w.domain || '(Chưa gắn domain chính)'}</div>
+                      <div className="mt-1 font-mono text-[11px] text-slate-600">GitHub: {w.github_repo || '(chưa điền)'}</div>
+                    </div>
                   )}
                 </td>
                 <td className="px-4 py-3">
@@ -664,7 +747,7 @@ export function WebsitesView({ websites, onChanged }: Props) {
                   </div>
                   <div className="mt-0.5 font-mono text-[10px] text-slate-500">Route: {w.route_pattern || '/news/{slug}'}</div>
                 </td>
-                <td className="px-4 py-3 text-right whitespace-nowrap">
+                <td className="px-4 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                   {w.storage_type === 'bunny' && (
                     <button
                       disabled={provisioningId === w.website_id}

@@ -2081,10 +2081,19 @@ nav.elementor-pagination {
 export function renderTemplatePreview(
   websiteId: string,
   target: 'post' | 'home' | 'archive',
-  preferSource: 'auto' | 'bunny' | 'local' = 'auto'
+  preferSource: 'auto' | 'bunny' | 'local' = 'auto',
+  overrideTpl?: Partial<WebsiteTemplateRecord>
 ): string {
   const site = getWebsite(websiteId);
-  const tpl = getWebsiteTemplate(websiteId);
+  const baseTpl = getWebsiteTemplate(websiteId);
+  const tpl: WebsiteTemplateRecord = overrideTpl
+    ? {
+        ...baseTpl,
+        ...overrideTpl,
+        website_id: websiteId,
+        template_mode: overrideTpl.template_mode || 'custom_wp'
+      }
+    : baseTpl;
   const isCustom = tpl.template_mode === 'custom_wp' || tpl.active_template_id !== 'TPL-NEWS01';
   const postTpl = isCustom && tpl.post_template_html ? tpl.post_template_html : DEFAULT_POST_TEMPLATE;
   const cardTpl = isCustom && tpl.card_template_html ? tpl.card_template_html : DEFAULT_CARD_TEMPLATE;

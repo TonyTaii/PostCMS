@@ -1,4 +1,5 @@
 import { getArticle, updateArticleFields } from '../db.js';
+import { slugify } from '../types.js';
 
 const BLOCKED_HOSTS = [
   /^localhost$/i,
@@ -36,6 +37,20 @@ export interface ExtractedImage {
   sourceUrl: string;
 }
 
+export interface ExtractedArticleData {
+  title: string;
+  excerpt: string;
+  siteName: string;
+  author: string;
+  category: string;
+  tags: string[];
+  publishedAt: string;
+  featuredImageUrl: string;
+  text: string;
+  blocks: Array<Record<string, unknown>>;
+  images: ExtractedImage[];
+}
+
 export async function extractSourceForArticle(websiteId: string, articleId: string) {
   const row = getArticle(websiteId, articleId);
   if (!row) throw new Error(`Không tìm thấy bài viết ${articleId}`);
@@ -55,25 +70,57 @@ export async function extractSourceForArticle(websiteId: string, articleId: stri
     const extracted = extractMainArticleFromHtml(html, url);
 
     const firstImg = extracted.images[0] || null;
+    const nextTitle = row.title.trim() || extracted.title;
+    const nextSlug = row.slug.trim() || (nextTitle ? slugify(nextTitle) : '');
+    const nextExcerpt = row.excerpt.trim() || extracted.excerpt;
+    const existingBlocks = (() => {
+      try {
+        const parsed = JSON.parse(row.blocks_json || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    })();
+
+    const nextFeaturedUrl =
+      row.original_image_url.trim() ||
+      extracted.featuredImageUrl ||
+      (firstImg ? firstImg.url : '');
+
     updateArticleFields(websiteId, articleId, {
       processing_status: 'extracted',
-      extracted_text: extracted.text.slice(0, 40000),
+      extracted_text: extracted.text.slice(0, 45000),
       source_attribution_json: JSON.stringify({
         name: row.source_name || extracted.siteName,
         url,
         type: row.source_type || 'article'
       }),
       candidate_images_json: JSON.stringify(extracted.images),
-      original_image_url: row.original_image_url || (firstImg ? firstImg.url : ''),
-      image_alt: row.image_alt || (firstImg ? firstImg.alt : ''),
-      title: row.title || extracted.title,
+      original_image_url: nextFeaturedUrl,
+      image_alt: row.image_alt || (firstImg?.alt || nextTitle),
+      image_caption: row.image_caption || (firstImg?.caption || ''),
+      image_filename: row.image_filename || (nextSlug ? `${nextSlug}.webp` : ''),
+      title: nextTitle,
+      slug: nextSlug,
+      excerpt: nextExcerpt,
+      category: row.category.trim() || extracted.category,
+      tags: row.tags.trim() || extracted.tags.join(', '),
+      author: row.author && row.author !== 'Ban Biên Tập' ? row.author : extracted.author || row.author || 'Ban Biên Tập',
+      publication_date: row.publication_date || extracted.publishedAt,
+      seo_title: row.seo_title.trim() || nextTitle,
+      meta_description: row.meta_description.trim() || nextExcerpt,
+      breadcrumb_title: row.breadcrumb_title.trim() || nextTitle,
+      ...(existingBlocks.length === 0 && extracted.blocks.length > 0
+        ? { blocks_json: JSON.stringify(extracted.blocks, null, 2) }
+        : {}),
       error_message: ''
     });
 
     return {
       title: extracted.title,
       textLength: extracted.text.length,
-      imageCount: extracted.images.length
+      imageCount: extracted.images.length,
+      blockCount: extracted.blocks.length
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -89,101 +136,343 @@ function decodeEntities(str: string): string {
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&rsquo;|&lsquo;/gi, "'")
+    .replace(/&rdquo;|&ldquo;/gi, '"')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&hellip;/gi, '…')
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
 }
 
-function extractBalancedElement(html: string, startRegex: RegExp): string {
-  const m = startRegex.exec(html);
-  if (!m) return '';
-  const openTagMatch = m[0].match(/^<([a-z0-9]+)/i);
-  if (!openTagMatch) return '';
-  const tagName = openTagMatch[1].toLowerCase();
-  const tagRe = new RegExp(`<\\/?${tagName}\\b[^>]*>`, 'gi');
-  tagRe.lastIndex = m.index;
-  let depth = 0;
-  let match: RegExpExecArray | null;
-  while ((match = tagRe.exec(html)) !== null) {
-    if (match[0].startsWith('</')) {
-      depth--;
-      if (depth <= 0) return html.slice(m.index, tagRe.lastIndex);
-    } else if (!match[0].endsWith('/>')) {
-      depth++;
-    }
+function stripTags(html: string): string {
+  return decodeEntities(html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+}
+
+function extractMetaContent(html: string, keys: string[]): string {
+  for (const key of keys) {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const r1 = new RegExp(
+      `<meta\\b[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']+)["'][^>]*>`,
+      'i'
+    );
+    const r2 = new RegExp(
+      `<meta\\b[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${escaped}["'][^>]*>`,
+      'i'
+    );
+    const m = html.match(r1) || html.match(r2);
+    if (m && m[1]?.trim()) return decodeEntities(m[1].trim());
   }
   return '';
 }
 
-function extractMainArticleFromHtml(html: string, pageUrl: string) {
-  const titleMatch = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const title = titleMatch ? decodeEntities(titleMatch[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()) : '';
+function extractJsonLdArticle(html: string): Record<string, unknown> | null {
+  const re = /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    try {
+      const parsed = JSON.parse(m[1].trim());
+      const queue: unknown[] = Array.isArray(parsed) ? [...parsed] : [parsed];
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (!cur || typeof cur !== 'object') continue;
+        const obj = cur as Record<string, unknown>;
+        if (Array.isArray(obj['@graph'])) {
+          queue.push(...(obj['@graph'] as unknown[]));
+        }
+        const t = Array.isArray(obj['@type']) ? obj['@type'].join(' ') : String(obj['@type'] || '');
+        if (/Article|BlogPosting|Report|WebPage/i.test(t) && (obj.headline || obj.articleBody || obj.description)) {
+          return obj;
+        }
+      }
+    } catch {
+      // ignore malformed JSON-LD
+    }
+  }
+  return null;
+}
 
-  const ogSite = html.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i);
-  const siteName = ogSite ? decodeEntities(ogSite[1]) : new URL(pageUrl).hostname.replace(/^www\./, '');
+function extractAllBalancedElements(html: string, startRegex: RegExp): string[] {
+  const results: string[] = [];
+  const flags = startRegex.flags.includes('g') ? startRegex.flags : `${startRegex.flags}g`;
+  const globalRe = new RegExp(startRegex.source, flags);
+  let m: RegExpExecArray | null;
+  while ((m = globalRe.exec(html)) !== null) {
+    const openTagMatch = m[0].match(/^<([a-z0-9]+)/i);
+    if (!openTagMatch) continue;
+    const tagName = openTagMatch[1].toLowerCase();
+    const tagRe = new RegExp(`<\\/?${tagName}\\b[^>]*>`, 'gi');
+    tagRe.lastIndex = m.index;
+    let depth = 0;
+    let match: RegExpExecArray | null;
+    while ((match = tagRe.exec(html)) !== null) {
+      if (match[0].startsWith('</')) {
+        depth--;
+        if (depth <= 0) {
+          results.push(html.slice(m.index, tagRe.lastIndex));
+          break;
+        }
+      } else if (!match[0].endsWith('/>')) {
+        depth++;
+      }
+    }
+    if (results.length >= 6) break;
+  }
+  return results;
+}
 
-  const cleaned = html
+function removeNoiseBlocks(html: string): string {
+  let out = html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
     .replace(/<(header|footer|nav|aside|form)[\s\S]*?<\/\1>/gi, ' ');
 
-  // Prioritize Elementor, WordPress Gutenberg, and semantic main-content containers
-  const selectors = [
-    /<div[^>]+class=["'][^"']*elementor-widget-theme-post-content[^"']*["'][^>]*>/i,
-    /<div[^>]+class=["'][^"']*(?:entry-content|post-content|article-content|article-body|detail-content|fck_detail|cms-body)[^"']*["'][^>]*>/i,
-    /<main\b[^>]*>/i,
-    /<article\b[^>]*>/i
-  ];
+  const noiseClassRe =
+    /<(div|section|ul|aside)\b[^>]+(?:class|id)=["'][^"']*(?:related|recommend|most-read|tin-lien-quan|bai-viet-lien-quan|bai-lien-quan|sidebar|comment|respond|share|social|breadcrumb|author-box|newsletter|subscribe|ez-toc|toc_container|banner|advert|ads-|google-auto-placed|tags-list|post-navigation|nav-links)[^"']*["'][^>]*>/i;
 
-  let mainHtml = '';
-  for (const sel of selectors) {
-    const candidate = extractBalancedElement(cleaned, sel);
-    if (candidate && candidate.replace(/<[^>]+>/g, '').trim().length > 200) {
-      mainHtml = candidate;
+  for (let i = 0; i < 20; i++) {
+    const match = noiseClassRe.exec(out);
+    if (!match) break;
+    const tagMatch = match[0].match(/^<([a-z0-9]+)/i);
+    if (!tagMatch) break;
+    const tagName = tagMatch[1].toLowerCase();
+    const tagRe = new RegExp(`<\\/?${tagName}\\b[^>]*>`, 'gi');
+    tagRe.lastIndex = match.index;
+    let depth = 0;
+    let endIdx = -1;
+    let t: RegExpExecArray | null;
+    while ((t = tagRe.exec(out)) !== null) {
+      if (t[0].startsWith('</')) {
+        depth--;
+        if (depth <= 0) {
+          endIdx = tagRe.lastIndex;
+          break;
+        }
+      } else if (!t[0].endsWith('/>')) {
+        depth++;
+      }
+    }
+    if (endIdx > match.index) {
+      out = `${out.slice(0, match.index)} ${out.slice(endIdx)}`;
+    } else {
       break;
     }
   }
-  if (!mainHtml) mainHtml = cleaned;
+  return out;
+}
 
-  // Strip related/recommended post widgets inside mainHtml
-  mainHtml = mainHtml.replace(
-    /<(div|section)[^>]+class=["'][^"']*(?:related|recommend|most-read|tin-lien-quan|bai-viet-lien-quan|sidebar|comment|share|social)[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi,
-    ' '
-  );
+function scoreContentCandidate(candidateHtml: string, priorityBonus: number): number {
+  const cleaned = removeNoiseBlocks(candidateHtml);
+  const plain = stripTags(cleaned);
+  if (plain.length < 180) return -1;
+  const pCount = (cleaned.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || []).filter((p) => stripTags(p).length > 35).length;
+  const hCount = (cleaned.match(/<h[2-4]\b[^>]*>/gi) || []).length;
+  const linkMatches = cleaned.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) || [];
+  const linkTextLen = linkMatches.reduce((sum, a) => sum + stripTags(a).length, 0);
+  const linkRatio = plain.length > 0 ? linkTextLen / plain.length : 1;
+  if (linkRatio > 0.65 && pCount < 3) return -1;
+  return plain.length * 0.5 + pCount * 180 + hCount * 70 - linkRatio * 900 + priorityBonus;
+}
 
-  // Extract ordered images strictly from mainHtml
+function resolveImgUrlFromTag(tag: string, pageUrl: string): string {
+  const srcMatch =
+    tag.match(/\bdata-lazy-src=["']([^"']+)["']/i) ||
+    tag.match(/\bdata-original=["']([^"']+)["']/i) ||
+    tag.match(/\bdata-src=["']([^"']+)["']/i) ||
+    tag.match(/\bsrc=["']([^"']+)["']/i);
+  if (!srcMatch) return '';
+  let rawSrc = decodeEntities(srcMatch[1].trim());
+  if (!rawSrc || rawSrc.startsWith('data:') || /\.svg(\?|$)/i.test(rawSrc)) return '';
+  try {
+    rawSrc = new URL(rawSrc, pageUrl).toString();
+  } catch {
+    return '';
+  }
+  if (/(?:logo|icon|avatar|emoji|spinner|loading|banner-ad|\/ads\/|doubleclick|gravatar|pixel|1x1)/i.test(rawSrc)) {
+    return '';
+  }
+  return rawSrc;
+}
+
+function htmlToStructuredBlocks(
+  mainHtml: string,
+  pageUrl: string
+): { blocks: Array<Record<string, unknown>>; images: ExtractedImage[] } {
+  const blocks: Array<Record<string, unknown>> = [];
   const images: ExtractedImage[] = [];
-  const seen = new Set<string>();
-  const imgRe = /<img\b[^>]*>/gi;
-  let imgMatch: RegExpExecArray | null;
-  while ((imgMatch = imgRe.exec(mainHtml)) !== null) {
-    const tag = imgMatch[0];
-    const srcMatch =
-      tag.match(/\bdata-lazy-src=["']([^"']+)["']/i) ||
-      tag.match(/\bdata-src=["']([^"']+)["']/i) ||
-      tag.match(/\bsrc=["']([^"']+)["']/i);
-    if (!srcMatch) continue;
-    let rawSrc = srcMatch[1].trim();
-    if (!rawSrc || rawSrc.startsWith('data:') || rawSrc.endsWith('.svg')) continue;
-    try {
-      rawSrc = new URL(rawSrc, pageUrl).toString();
-    } catch {
-      continue;
-    }
-    if (/(?:logo|icon|avatar|emoji|spinner|loading|banner-ad|\/ads\/|doubleclick)/i.test(rawSrc)) continue;
-    if (seen.has(rawSrc)) continue;
-    seen.add(rawSrc);
+  const seenImg = new Set<string>();
 
-    const altMatch = tag.match(/\balt=["']([^"']*)["']/i);
-    images.push({
-      url: rawSrc,
-      alt: altMatch ? decodeEntities(altMatch[1].trim()) : '',
-      caption: '',
-      sourceUrl: pageUrl
-    });
+  const registerImg = (src: string, alt: string, caption: string) => {
+    if (!src) return;
+    if (!seenImg.has(src)) {
+      seenImg.add(src);
+      images.push({ url: src, alt, caption, sourceUrl: pageUrl });
+    }
+    blocks.push({ type: 'image', src, alt, ...(caption ? { caption } : {}) });
+  };
+
+  // Match semantic elements in exact document order
+  const tokenRe =
+    /<(h[2-6])\b[^>]*>([\s\S]*?)<\/\1>|<figure\b[^>]*>([\s\S]*?)<\/figure>|<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>|<(ul|ol)\b[^>]*>([\s\S]*?)<\/\5>|<p\b[^>]*>([\s\S]*?)<\/p>|<img\b[^>]*>/gi;
+
+  let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(mainHtml)) !== null) {
+    if (m[1]) {
+      const level = Math.min(6, Math.max(2, Number(m[1].slice(1)) || 2));
+      const text = stripTags(m[2]);
+      if (text.length >= 2) blocks.push({ type: 'heading', level, text });
+    } else if (m[3] !== undefined) {
+      const figHtml = m[3];
+      const imgTag = figHtml.match(/<img\b[^>]*>/i)?.[0] || '';
+      const capMatch = figHtml.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
+      const caption = capMatch ? stripTags(capMatch[1]) : '';
+      if (imgTag) {
+        const src = resolveImgUrlFromTag(imgTag, pageUrl);
+        const alt = decodeEntities(imgTag.match(/\balt=["']([^"']*)["']/i)?.[1]?.trim() || '') || caption;
+        registerImg(src, alt, caption);
+      }
+    } else if (m[4] !== undefined) {
+      const text = stripTags(m[4]);
+      if (text.length >= 8) blocks.push({ type: 'quote', text });
+    } else if (m[5]) {
+      const style = m[5].toLowerCase() === 'ol' ? 'ordered' : 'unordered';
+      const items: string[] = [];
+      const liRe = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
+      let li: RegExpExecArray | null;
+      while ((li = liRe.exec(m[6])) !== null) {
+        const t = stripTags(li[1]);
+        if (t) items.push(t);
+      }
+      if (items.length > 0) blocks.push({ type: 'list', style, items });
+    } else if (m[7] !== undefined) {
+      const pHtml = m[7];
+      // If paragraph embeds an image, extract image first
+      const innerImg = pHtml.match(/<img\b[^>]*>/i)?.[0];
+      if (innerImg) {
+        const src = resolveImgUrlFromTag(innerImg, pageUrl);
+        const alt = decodeEntities(innerImg.match(/\balt=["']([^"']*)["']/i)?.[1]?.trim() || '');
+        const pText = stripTags(pHtml);
+        registerImg(src, alt, pText.length > 0 && pText.length < 180 ? pText : '');
+        if (pText.length >= 180) blocks.push({ type: 'paragraph', text: pText });
+      } else {
+        const text = stripTags(pHtml);
+        if (text.length >= 10) blocks.push({ type: 'paragraph', text });
+      }
+    } else {
+      const src = resolveImgUrlFromTag(m[0], pageUrl);
+      const alt = decodeEntities(m[0].match(/\balt=["']([^"']*)["']/i)?.[1]?.trim() || '');
+      if (src && !seenImg.has(src)) {
+        registerImg(src, alt, '');
+      }
+    }
   }
 
-  // Extract YouTube video links (from <iframe>, <a href>, or raw text) and keep original URLs
+  return { blocks, images };
+}
+
+export function extractMainArticleFromHtml(html: string, pageUrl: string): ExtractedArticleData {
+  const ld = extractJsonLdArticle(html);
+
+  const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const titleTagMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const rawTitle =
+    (typeof ld?.headline === 'string' && ld.headline.trim()) ||
+    (h1Match ? stripTags(h1Match[1]) : '') ||
+    extractMetaContent(html, ['og:title', 'twitter:title']) ||
+    (titleTagMatch ? stripTags(titleTagMatch[1]) : '');
+  const title = decodeEntities(rawTitle).replace(/\s*[|\-–—]\s*[^|\-–—]{2,40}$/, '').trim() || rawTitle.trim();
+
+  const siteName =
+    extractMetaContent(html, ['og:site_name']) ||
+    new URL(pageUrl).hostname.replace(/^www\./, '');
+
+  const metaDesc =
+    (typeof ld?.description === 'string' && ld.description.trim()) ||
+    extractMetaContent(html, ['og:description', 'description', 'twitter:description']);
+
+  let author = '';
+  if (ld?.author) {
+    const a = Array.isArray(ld.author) ? ld.author[0] : ld.author;
+    if (typeof a === 'string') author = a.trim();
+    else if (a && typeof a === 'object' && typeof (a as Record<string, unknown>).name === 'string') {
+      author = String((a as Record<string, unknown>).name).trim();
+    }
+  }
+  if (!author) author = extractMetaContent(html, ['author', 'article:author']);
+
+  let category = '';
+  if (typeof ld?.articleSection === 'string') category = ld.articleSection.trim();
+  else if (Array.isArray(ld?.articleSection) && typeof ld.articleSection[0] === 'string') {
+    category = ld.articleSection[0].trim();
+  }
+  if (!category) category = extractMetaContent(html, ['article:section']);
+
+  const tags: string[] = [];
+  if (typeof ld?.keywords === 'string') {
+    tags.push(...ld.keywords.split(',').map((s) => s.trim()).filter(Boolean));
+  } else if (Array.isArray(ld?.keywords)) {
+    tags.push(...ld.keywords.map((s) => String(s).trim()).filter(Boolean));
+  }
+  const tagMeta = extractMetaContent(html, ['article:tag', 'news_keywords']);
+  if (tagMeta && tags.length === 0) {
+    tags.push(...tagMeta.split(',').map((s) => s.trim()).filter(Boolean));
+  }
+
+  const publishedAt =
+    (typeof ld?.datePublished === 'string' && ld.datePublished.trim()) ||
+    extractMetaContent(html, ['article:published_time', 'og:updated_time', 'pubdate']);
+
+  let featuredImageUrl = extractMetaContent(html, ['og:image', 'twitter:image']);
+  if (!featuredImageUrl && ld?.image) {
+    const imgObj = Array.isArray(ld.image) ? ld.image[0] : ld.image;
+    if (typeof imgObj === 'string') featuredImageUrl = imgObj;
+    else if (imgObj && typeof imgObj === 'object' && typeof (imgObj as Record<string, unknown>).url === 'string') {
+      featuredImageUrl = String((imgObj as Record<string, unknown>).url);
+    }
+  }
+  if (featuredImageUrl) {
+    try {
+      featuredImageUrl = new URL(featuredImageUrl, pageUrl).toString();
+    } catch {
+      featuredImageUrl = '';
+    }
+  }
+
+  const cleanedDoc = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ');
+
+  // Score candidate containers using Readability-style density heuristic
+  const candidateRules: Array<{ re: RegExp; bonus: number }> = [
+    { re: /<div\b[^>]+class=["'][^"']*elementor-widget-theme-post-content[^"']*["'][^>]*>/i, bonus: 500 },
+    {
+      re: /<(?:div|section)\b[^>]+class=["'][^"']*(?:entry-content|post-content|article-content|article-body|detail-content|fck_detail|cms-body|singular-content|content-detail|article__body|main-content-body)[^"']*["'][^>]*>/i,
+      bonus: 400
+    },
+    { re: /<article\b[^>]*>/i, bonus: 250 },
+    { re: /<main\b[^>]*>/i, bonus: 150 }
+  ];
+
+  let bestHtml = '';
+  let bestScore = -1;
+  for (const rule of candidateRules) {
+    const matches = extractAllBalancedElements(cleanedDoc, rule.re);
+    for (const cand of matches) {
+      const score = scoreContentCandidate(cand, rule.bonus);
+      if (score > bestScore) {
+        bestScore = score;
+        bestHtml = cand;
+      }
+    }
+  }
+  const mainHtml = removeNoiseBlocks(bestHtml || cleanedDoc);
+  const { blocks, images } = htmlToStructuredBlocks(mainHtml, pageUrl);
+
+  // Extract YouTube video links and preserve original URLs
   const ytLinks: string[] = [];
   const seenYt = new Set<string>();
   const addYt = (rawUrl: string) => {
@@ -191,42 +480,58 @@ function extractMainArticleFromHtml(html: string, pageUrl: string) {
     if (!clean) return;
     if (clean.startsWith('//')) clean = `https:${clean}`;
     const embedM = clean.match(/youtube(?:-nocookie)?\.com\/embed\/([a-zA-Z0-9_-]{6,})/i);
-    if (embedM) {
-      clean = `https://www.youtube.com/watch?v=${embedM[1]}`;
-    }
+    if (embedM) clean = `https://www.youtube.com/watch?v=${embedM[1]}`;
     if (!/https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/|youtu\.be\/)/i.test(clean)) return;
     if (!seenYt.has(clean)) {
       seenYt.add(clean);
       ytLinks.push(clean);
     }
   };
-
   let ytM: RegExpExecArray | null;
   const iframeYtRe = /<iframe\b[^>]*\b(?:src|data-src)=["']([^"']*(?:youtube(?:-nocookie)?\.com|youtu\.be)[^"']*)["'][^>]*>/gi;
   while ((ytM = iframeYtRe.exec(mainHtml)) !== null) addYt(ytM[1]);
-
   const anchorYtRe = /<a\b[^>]*\bhref=["']([^"']*(?:youtube\.com|youtu\.be)[^"']*)["'][^>]*>/gi;
   while ((ytM = anchorYtRe.exec(mainHtml)) !== null) addYt(ytM[1]);
 
-  const rawYtRe = /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s<"']+|shorts\/[^\s<"']+|embed\/[^\s<"']+)|youtu\.be\/[^\s<"']+)/gi;
-  while ((ytM = rawYtRe.exec(mainHtml)) !== null) addYt(ytM[0]);
+  let text = blocks
+    .map((b) => {
+      if (b.type === 'list' && Array.isArray(b.items)) return (b.items as string[]).map((i) => `- ${i}`).join('\n');
+      if (b.type === 'image') return '';
+      return String(b.text || '');
+    })
+    .filter(Boolean)
+    .join('\n\n');
 
-  // Extract readable text preserving paragraph breaks
-  let text = decodeEntities(
-    mainHtml
-      .replace(/<\/(p|h1|h2|h3|h4|h5|h6|li|blockquote|tr|div)>/gi, '\n')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/[ \t]+/g, ' ')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim()
-  );
-
-  for (const yt of ytLinks) {
-    if (!text.includes(yt)) {
-      text += `\n\n[Video YouTube: ${yt}]`;
-    }
+  if (text.length < 150) {
+    text = decodeEntities(
+      mainHtml
+        .replace(/<\/(p|h1|h2|h3|h4|h5|h6|li|blockquote|tr|div)>/gi, '\n')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+    );
   }
 
-  return { title, siteName, text, images };
+  for (const yt of ytLinks) {
+    if (!text.includes(yt)) text += `\n\n[Video YouTube: ${yt}]`;
+  }
+
+  const firstPara = blocks.find((b) => b.type === 'paragraph' && String(b.text || '').length > 40);
+  const excerpt = metaDesc || (firstPara ? String(firstPara.text).slice(0, 220) : text.slice(0, 220));
+
+  return {
+    title,
+    excerpt,
+    siteName,
+    author,
+    category,
+    tags: tags.slice(0, 12),
+    publishedAt,
+    featuredImageUrl,
+    text,
+    blocks,
+    images
+  };
 }
