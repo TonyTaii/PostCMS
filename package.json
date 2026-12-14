@@ -2,7 +2,17 @@
   "name": "postcms-universal-newsroom",
   "version": "1.0.0",
   "private": true,
-  "description": "Universal Headless CMS (Google Sheets + AI Newsroom) Content & SEO Distribution System",
+  "description": "PostCMS Studio — Local-First AI Newsroom, StaticPress & Bunny CDN Platform",
+  "author": {
+    "name": "TonyTaii",
+    "email": "nttai.v@gmail.com",
+    "url": "https://github.com/TonyTaii"
+  },
+  "homepage": "https://github.com/TonyTaii/PostCMS#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TonyTaii/PostCMS.git"
+  },
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.js",

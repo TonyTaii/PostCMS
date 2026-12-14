@@ -3,6 +3,9 @@ name = "staticpress"
 version = "0.2.0"
 edition = "2021"
 description = "Mirror a WordPress site into a portable static site with SEO, Bunny.net, and GitHub publishing"
+authors = ["TonyTaii <nttai.v@gmail.com>"]
+repository = "https://github.com/TonyTaii/PostCMS"
+homepage = "https://github.com/TonyTaii/PostCMS"
 
 [[bin]]
 name = "StaticPress"

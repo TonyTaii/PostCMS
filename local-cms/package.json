@@ -2,7 +2,16 @@
   "name": "postcms-local-cms",
   "version": "1.2.1",
   "description": "PostCMS Studio — Local Newsroom & StaticPress Engine (Windows + macOS)",
-  "author": "PostCMS",
+  "author": {
+    "name": "TonyTaii",
+    "email": "nttai.v@gmail.com",
+    "url": "https://github.com/TonyTaii"
+  },
+  "homepage": "https://github.com/TonyTaii/PostCMS",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TonyTaii/PostCMS.git"
+  },
   "private": true,
   "type": "module",
   "main": "electron/main.mjs",

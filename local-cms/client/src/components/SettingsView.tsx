@@ -476,6 +476,45 @@ export function SettingsView() {
           Sau khi thêm/đổi mặc định, bấm nút <strong>Lưu Settings</strong> ở góc trên bên phải để lưu vào SQLite.
         </p>
       </section>
+
+      {/* About & Author */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <img src="/brand/favicon.svg" alt="PostCMS Studio" className="h-11 w-11 rounded-xl shadow-xs" />
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">PostCMS Studio</h2>
+              <p className="text-xs text-slate-500">
+                Phát triển bởi <strong className="text-slate-800">TonyTaii</strong> · AI Newsroom, StaticPress &amp; Bunny CDN Platform
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <a
+              href="mailto:nttai.v@gmail.com"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+            >
+              ✉ nttai.v@gmail.com
+            </a>
+            <a
+              href="https://github.com/TonyTaii"
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+            >
+              GitHub: @TonyTaii
+            </a>
+            <a
+              href="https://github.com/TonyTaii/PostCMS"
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700"
+            >
+              Repo: TonyTaii/PostCMS
+            </a>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

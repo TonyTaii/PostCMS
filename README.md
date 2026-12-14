@@ -126,3 +126,13 @@ git push origin v1.2.2
 | [docs/BATCH_PUBLISHING.md](./docs/BATCH_PUBLISHING.md) | Quy trình xuất bản hàng loạt lên Bunny CDN / GitHub |
 | [docs/UNIVERSAL_CONTENT_SCHEMA.md](./docs/UNIVERSAL_CONTENT_SCHEMA.md) & [docs/SEO_SPECIFICATION.md](./docs/SEO_SPECIFICATION.md) | Chuẩn dữ liệu bài viết JSON & quy chuẩn SEO / JSON-LD / Sitemap |
 | [local-cms/README.md](./local-cms/README.md) & [publisher-worker/README.md](./publisher-worker/README.md) | Tài liệu nhanh cho từng package chính |
+
+---
+
+## Tác giả & Liên hệ
+
+- **Tác giả**: **TonyTaii**
+- **Email**: [nttai.v@gmail.com](mailto:nttai.v@gmail.com)
+- **GitHub**: [https://github.com/TonyTaii](https://github.com/TonyTaii)
+- **Repository**: [https://github.com/TonyTaii/PostCMS](https://github.com/TonyTaii/PostCMS)
+- **Bản phát hành (Releases)**: [https://github.com/TonyTaii/PostCMS/releases](https://github.com/TonyTaii/PostCMS/releases)
