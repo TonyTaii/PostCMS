@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="postcms-ring-grad" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1" />
+      <stop offset="60%" stop-color="#A855F7" />
+      <stop offset="100%" stop-color="#A855F7" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="postcms-plane-grad" x1="20" y1="20" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#A855F7" />
+    </linearGradient>
+  </defs>
+
+  <circle cx="32" cy="32" r="27" stroke="#334155" stroke-opacity="0.25" stroke-width="3" />
+
+  <circle cx="32" cy="32" r="27" stroke="url(#postcms-ring-grad)" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="65 35">
+    <animateTransform attributeName="transform" type="rotate" from="0 32 32" to="360 32 32" dur="1.1s" repeatCount="indefinite" />
+  </circle>
+
+  <rect x="13" y="13" width="38" height="38" rx="12" fill="#0F172A" />
+
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0 0; 1 -1; 0 0" dur="1.4s" repeatCount="indefinite" />
+    <path d="M21 31.8L42 22L34.8 42L30 34.5L21 31.8Z" fill="url(#postcms-plane-grad)" />
+    <path d="M30 34.5L42 22L32.5 36.5L30 34.5Z" fill="#E0E7FF" />
+    <path d="M30 34.5L32.5 36.5L31 40.5L30 34.5Z" fill="#4338CA" />
+  </g>
+</svg>

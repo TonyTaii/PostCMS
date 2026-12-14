@@ -55,11 +55,14 @@ export function OnboardingWizard({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
       <div className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b bg-slate-900 px-6 py-4 text-white">
-          <div>
-            <h2 className="text-base font-bold">Chào mừng đến với PostCMS Studio</h2>
-            <p className="text-xs text-slate-300">
-              Chọn cách bắt đầu phù hợp — hỗ trợ đồng bộ Cloud D1 &amp; ưu tiên dữ liệu trực tiếp từ Bunny CDN.
-            </p>
+          <div className="flex items-center gap-4">
+            <img src="/brand/logo-stacked.svg" alt="PostCMS Studio" className="h-14 w-auto rounded-lg bg-white/95 p-1.5 shadow-sm" />
+            <div>
+              <h2 className="text-base font-bold">Chào mừng đến với PostCMS Studio</h2>
+              <p className="text-xs text-slate-300">
+                Chọn cách bắt đầu phù hợp — hỗ trợ đồng bộ Cloud D1 &amp; ưu tiên dữ liệu trực tiếp từ Bunny CDN.
+              </p>
+            </div>
           </div>
           <button
             type="button"

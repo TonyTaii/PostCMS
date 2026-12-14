@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 130" width="200" height="130" fill="none">
+  <defs>
+    <linearGradient id="postcms-stack-grad" x1="72" y1="12" x2="128" y2="68" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#A855F7" />
+    </linearGradient>
+    <linearGradient id="postcms-stack-wing" x1="95" y1="22" x2="115" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0E7FF" />
+      <stop offset="100%" stop-color="#C084FC" />
+    </linearGradient>
+  </defs>
+
+  <rect x="68" y="8" width="64" height="64" rx="18" fill="#0F172A" />
+  <rect x="68.75" y="8.75" width="62.5" height="62.5" rx="17.25" stroke="#334155" stroke-width="1.5" />
+
+  <path d="M82 39.5L117 23L105 57L97 44L82 39.5Z" fill="url(#postcms-stack-grad)" />
+  <path d="M97 44L117 23L101 47.5L97 44Z" fill="url(#postcms-stack-wing)" />
+  <path d="M97 44L101 47.5L98.8 53.5L97 44Z" fill="#4338CA" />
+
+  <text x="100" y="106" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="800" fill="#0F172A" letter-spacing="-0.6">
+    Post<tspan fill="#6366F1" font-weight="600">CMS</tspan>
+  </text>
+</svg>

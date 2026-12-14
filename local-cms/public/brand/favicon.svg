@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="postcms-icon-grad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#A855F7" />
+    </linearGradient>
+    <linearGradient id="postcms-icon-wing" x1="28" y1="18" x2="46" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0E7FF" />
+      <stop offset="100%" stop-color="#C084FC" />
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#0F172A" />
+  <path d="M15 31.5L48 16L37 48L29.5 36L15 31.5Z" fill="url(#postcms-icon-grad)" />
+  <path d="M29.5 36L48 16L33.5 39L29.5 36Z" fill="url(#postcms-icon-wing)" />
+  <path d="M29.5 36L33.5 39L31.2 45L29.5 36Z" fill="#4338CA" />
+</svg>
