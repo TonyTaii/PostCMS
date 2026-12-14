@@ -657,18 +657,25 @@ export async function pushAllLocalToD1(): Promise<{ pushed: number; status: D1Sy
  * Generates a single-line Workspace Invite Token so a new team member on another machine/network
  * can join and pull all websites, articles, templates & Bunny settings in 1 click.
  */
-export function exportWorkspaceInviteToken(opts?: { includeBunnyAccountKey?: boolean; includeAiKey?: boolean }): string {
+export function exportWorkspaceInviteToken(opts?: {
+  includeBunnyAccountKey?: boolean;
+  includeAiKey?: boolean;
+  role?: 'admin' | 'editor';
+}): string {
   const workerUrl = getSetting('PUBLISHER_WORKER_URL').trim().replace(/\/+$/, '');
   const hmacSecret = getSetting('PUBLISHER_HMAC_SECRET').trim();
   if (!workerUrl || hmacSecret.length < 16) {
     throw new Error('Cần cấu hình Publisher Worker URL & HMAC Secret trước khi tạo Mã mời Workspace.');
   }
+  const role: 'admin' | 'editor' = opts?.role === 'editor' ? 'editor' : 'admin';
   const payload: Record<string, string> = {
     v: '1',
+    role,
     workerUrl,
     hmacSecret
   };
-  if (opts?.includeBunnyAccountKey) {
+  // Only include Bunny Account Key for Admin invites (or if explicitly requested)
+  if (opts?.includeBunnyAccountKey && role === 'admin') {
     const bunnyAcc = getSetting('BUNNY_ACCOUNT_KEY').trim();
     if (bunnyAcc) payload.bunnyAccountKey = bunnyAcc;
   }
@@ -682,6 +689,7 @@ export function exportWorkspaceInviteToken(opts?: { includeBunnyAccountKey?: boo
 
 export async function importWorkspaceInviteToken(rawToken: string): Promise<{
   workerUrl: string;
+  role: 'admin' | 'editor';
   pulled: number;
   applied: number;
   hasBunnyAccountKey: boolean;
@@ -690,7 +698,7 @@ export async function importWorkspaceInviteToken(rawToken: string): Promise<{
 }> {
   const trimmed = (rawToken || '').trim();
   const encoded = trimmed.startsWith('POSTCMS-WS1-') ? trimmed.slice('POSTCMS-WS1-'.length) : trimmed;
-  let parsed: { workerUrl?: string; hmacSecret?: string; bunnyAccountKey?: string; aiApiKey?: string };
+  let parsed: { workerUrl?: string; hmacSecret?: string; bunnyAccountKey?: string; aiApiKey?: string; role?: string };
   try {
     parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as typeof parsed;
   } catch {
@@ -701,12 +709,14 @@ export async function importWorkspaceInviteToken(rawToken: string): Promise<{
   if (!workerUrl || hmacSecret.length < 16) {
     throw new Error('Mã mời Workspace bị thiếu Worker URL hoặc HMAC Secret.');
   }
+  const role: 'admin' | 'editor' = parsed.role === 'editor' ? 'editor' : 'admin';
 
-  // Save credentials locally WITHOUT emitting default settings into outbox, then PULL-ONLY from D1!
+  // Save credentials & role locally WITHOUT emitting default settings into outbox, then PULL-ONLY from D1!
   withMutationSuppressed(() => {
     setSetting('PUBLISHER_WORKER_URL', workerUrl);
     setSetting('PUBLISHER_HMAC_SECRET', hmacSecret);
-    if (parsed.bunnyAccountKey?.trim()) {
+    setSetting('WORKSPACE_ROLE', role);
+    if (parsed.bunnyAccountKey?.trim() && role === 'admin') {
       setSetting('BUNNY_ACCOUNT_KEY', parsed.bunnyAccountKey.trim());
     }
     if (parsed.aiApiKey?.trim()) {
@@ -720,9 +730,10 @@ export async function importWorkspaceInviteToken(rawToken: string): Promise<{
   const res = await syncWithD1Now(true, { pullOnly: true });
   return {
     workerUrl,
+    role,
     pulled: res.pulled,
     applied: res.applied,
-    hasBunnyAccountKey: Boolean(parsed.bunnyAccountKey?.trim()),
+    hasBunnyAccountKey: Boolean(parsed.bunnyAccountKey?.trim() && role === 'admin'),
     hasAiApiKey: Boolean(parsed.aiApiKey?.trim()),
     status: res.status
   };

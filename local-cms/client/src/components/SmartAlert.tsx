@@ -48,6 +48,18 @@ export function diagnoseAlert(rawMessage: string, forcedSeverity?: AlertSeverity
           : 'info';
 
   // Pattern-matched actionable fix guides
+  if (/rbac_forbidden|vai trò biên tập viên/i.test(raw)) {
+    return {
+      severity: 'warning',
+      title: 'Tài khoản Biên tập viên (Editor) không có quyền thực hiện thao tác này',
+      detail: raw,
+      steps: [
+        'Biên tập viên có thể viết bài, chạy AI Rewrite/SEO và bấm "Gửi duyệt (In Review)".',
+        'Các thao tác quản trị (cấu hình Website/Bunny/SSL, chỉnh Template, Xuất bản Web Live) yêu cầu quyền Quản trị viên (Admin).'
+      ]
+    };
+  }
+
   if (/publisher_worker_url|publisher_hmac_secret|chưa cấu hình.*worker/i.test(raw)) {
     return {
       severity: 'warning',

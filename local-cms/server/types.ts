@@ -55,6 +55,8 @@ export interface WebsiteRecord {
   origin_type?: 'manual' | 'wp_convert';
 }
 
+export type WorkspaceRole = 'admin' | 'editor';
+
 export interface ArticleRecord {
   id: number;
   article_id: string;
@@ -102,6 +104,7 @@ export interface ArticleRecord {
   validation_status: string;
   validation_report: string;
   publication_date: string;
+  scheduled_at: string;
   last_commit_id: string;
   deployment_status: string;
   publish_status: string;
@@ -183,6 +186,7 @@ export interface PublicSettings {
   availableTones: readonly string[];
   authors: AuthorProfile[];
   defaultAuthor: string;
+  workspaceRole: WorkspaceRole;
 }
 
 export function slugify(input: string): string {

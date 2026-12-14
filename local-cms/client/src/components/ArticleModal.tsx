@@ -168,6 +168,7 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
       tags: target.tags,
       author: target.author,
       publication_date: target.publication_date,
+      scheduled_at: target.scheduled_at || '',
       editorial_status: target.editorial_status,
       rewrite_mode: target.rewrite_mode,
       rewrite_tone: target.rewrite_tone,
@@ -775,7 +776,7 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-600">Tác giả / Admin hiển thị</label>
                   <div className="mt-1 flex gap-1.5">
@@ -797,7 +798,7 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-600">
-                    Ngày phát hành (<code>publication.publishedAt</code>)
+                    Ngày phát hành (<code>publishedAt</code>)
                   </label>
                   <input
                     type="date"
@@ -807,6 +808,38 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                       updateForm({ publication_date: d ? `${d}T09:00:00.000Z` : '' });
                     }}
                     className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-indigo-700">⏰ Hẹn giờ tự động đăng</label>
+                    {form.scheduled_at && (
+                      <button
+                        type="button"
+                        onClick={() => updateForm({ scheduled_at: '' })}
+                        className="text-[10px] font-semibold text-rose-600 hover:underline"
+                      >
+                        Hủy hẹn giờ
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="datetime-local"
+                    value={
+                      form.scheduled_at
+                        ? (() => {
+                            const dt = new Date(form.scheduled_at);
+                            if (Number.isNaN(dt.getTime())) return '';
+                            const pad = (n: number) => String(n).padStart(2, '0');
+                            return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+                          })()
+                        : ''
+                    }
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      updateForm({ scheduled_at: v ? new Date(v).toISOString() : '' });
+                    }}
+                    className="mt-1 w-full rounded border border-indigo-200 px-2.5 py-1.5 text-sm"
                   />
                 </div>
               </div>

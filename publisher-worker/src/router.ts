@@ -366,6 +366,86 @@ export function createRouter(deps: AppDependencies = {}) {
         return jsonResp({ ok: true, accepted: result.accepted, server_time: result.server_time, last_seq: result.last_seq }, 200);
       }
 
+      // POST /api/v1/schedules (Register or update a scheduled article publish for Cron Trigger)
+      if (method === 'POST' && pathname === '/api/v1/schedules') {
+        const parsed = parseJsonBody(rawBody) as {
+          schedule_id?: string;
+          website_id?: string;
+          article_id?: string;
+          scheduled_at?: string;
+          website?: PublishWebsitePayload;
+          article?: unknown;
+        };
+        if (!parsed.schedule_id || !parsed.website_id || !parsed.article_id || !parsed.scheduled_at || !parsed.website || !parsed.article) {
+          throw new PublisherError('VALIDATION_ERROR', 'schedule_id, website_id, article_id, scheduled_at, website, and article are required', 400, false);
+        }
+        if (env.DB) {
+          await env.DB.exec(
+            `CREATE TABLE IF NOT EXISTS scheduled_publishes (
+              schedule_id TEXT PRIMARY KEY,
+              website_id TEXT NOT NULL,
+              article_id TEXT NOT NULL,
+              scheduled_at TEXT NOT NULL,
+              payload_json TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'PENDING',
+              last_error TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            )`
+          );
+          const now = new Date().toISOString();
+          await env.DB.prepare(
+            `INSERT INTO scheduled_publishes (schedule_id, website_id, article_id, scheduled_at, payload_json, status, last_error, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'PENDING', '', ?, ?)
+             ON CONFLICT(schedule_id) DO UPDATE SET
+               scheduled_at = excluded.scheduled_at,
+               payload_json = excluded.payload_json,
+               status = 'PENDING',
+               last_error = '',
+               updated_at = excluded.updated_at`
+          )
+            .bind(
+              parsed.schedule_id,
+              parsed.website_id,
+              parsed.article_id,
+              parsed.scheduled_at,
+              JSON.stringify({ website: parsed.website, article: parsed.article }),
+              now,
+              now
+            )
+            .run();
+        }
+        return jsonResp({ ok: true, schedule_id: parsed.schedule_id, scheduled_at: parsed.scheduled_at, status: 'PENDING' }, 200);
+      }
+
+      // GET /api/v1/schedules (List scheduled publishes)
+      if (method === 'GET' && pathname === '/api/v1/schedules') {
+        if (!env.DB) return jsonResp({ ok: true, schedules: [] }, 200);
+        try {
+          const rows = await env.DB.prepare(
+            `SELECT schedule_id, website_id, article_id, scheduled_at, status, last_error, created_at, updated_at
+             FROM scheduled_publishes ORDER BY scheduled_at ASC LIMIT 100`
+          ).all();
+          return jsonResp({ ok: true, schedules: rows.results || [] }, 200);
+        } catch {
+          return jsonResp({ ok: true, schedules: [] }, 200);
+        }
+      }
+
+      // DELETE /api/v1/schedules/:id (Cancel a scheduled publish)
+      const schDelMatch = method === 'DELETE' ? pathname.match(/^\/api\/v1\/schedules\/([^/]+)$/) : null;
+      if (schDelMatch) {
+        const scheduleId = decodeURIComponent(schDelMatch[1]);
+        if (env.DB) {
+          try {
+            await env.DB.prepare('DELETE FROM scheduled_publishes WHERE schedule_id = ?').bind(scheduleId).run();
+          } catch {
+            // table may not exist yet
+          }
+        }
+        return jsonResp({ ok: true, schedule_id: scheduleId, deleted: true }, 200);
+      }
+
       return jsonResp({ ok: false, error: { code: 'NOT_FOUND', message: `Route ${method} ${pathname} not found` } }, 404);
     } catch (err) {
       if (err instanceof PublisherError) {

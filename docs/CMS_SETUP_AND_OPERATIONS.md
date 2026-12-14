@@ -98,6 +98,11 @@ git push origin v1.2.2
 ```
 *(Có thể chạy build thử không tạo Release bằng cách vào tab **Actions → Release PostCMS Desktop → Run workflow**).*
 
+### Ký số ứng dụng Desktop (Code Signing — Tùy chọn)
+Workflow đã sẵn sàng tự động ký số khi bạn thêm các GitHub Repository Secrets sau (nếu chưa thêm, bản build vẫn chạy không ký số bình thường):
+- **Windows (Authenticode)**: `WIN_CSC_LINK` (file `.pfx` base64 hoặc URL) và `WIN_CSC_KEY_PASSWORD`.
+- **macOS (Apple Developer ID + Notarization)**: `MAC_CSC_LINK` (file `.p12` base64), `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
+
 ---
 
 ## 5. Sao lưu & Khôi phục

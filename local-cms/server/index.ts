@@ -13,6 +13,7 @@ import {
   getPublicSettings,
   getSetting,
   getWebsite,
+  getWorkspaceRole,
   listArticles,
   listBatches,
   listPublishLogs,
@@ -61,6 +62,11 @@ import {
   updateBunnyDomainSsl
 } from './services/publisher.js';
 import {
+  startScheduledPublishLoop,
+  stopScheduledPublishLoop,
+  syncArticleScheduleToWorker
+} from './services/scheduler.js';
+import {
   cancelStaticPressJob,
   discoverWpUrls,
   getStaticPressJob,
@@ -101,8 +107,17 @@ import type { ArticleRecord, WebsiteRecord } from './types.js';
 
 const app = new Hono();
 
+function assertAdmin(actionLabel?: string): void {
+  if (getWorkspaceRole() !== 'admin') {
+    throw new Error(
+      `[RBAC_FORBIDDEN] Tính năng ${actionLabel ? `"${actionLabel}" ` : ''}chỉ dành cho Quản trị viên (Admin). Máy này đang hoạt động ở vai trò Biên tập viên (Editor).`
+    );
+  }
+}
+
 app.onError((err, c) => {
-  return c.json({ ok: false, error: err.message || 'Unexpected server error' }, 400);
+  const status = err.message?.includes('[RBAC_FORBIDDEN]') ? 403 : 400;
+  return c.json({ ok: false, error: err.message || 'Unexpected server error' }, status);
 });
 
 // --- SETTINGS ---
@@ -162,14 +177,20 @@ app.post('/api/d1-sync/sync', async (c) => {
 });
 
 app.post('/api/d1-sync/push-all', async (c) => {
+  assertAdmin('Đẩy toàn bộ dữ liệu lên Cloud D1');
   const result = await pushAllLocalToD1();
   return c.json({ ok: true, ...result });
 });
 
 app.post('/api/workspace/invite-token', async (c) => {
-  const body = (await c.req.json().catch(() => ({}))) as { includeBunnyAccountKey?: boolean; includeAiKey?: boolean };
+  assertAdmin('Tạo Mã mời Workspace');
+  const body = (await c.req.json().catch(() => ({}))) as {
+    includeBunnyAccountKey?: boolean;
+    includeAiKey?: boolean;
+    role?: 'admin' | 'editor';
+  };
   const token = exportWorkspaceInviteToken(body);
-  return c.json({ ok: true, token });
+  return c.json({ ok: true, token, role: body.role === 'editor' ? 'editor' : 'admin' });
 });
 
 app.post('/api/workspace/join', async (c) => {
@@ -271,6 +292,7 @@ app.post('/api/websites/:websiteId/sync-bunny-live', async (c) => {
 });
 
 app.post('/api/websites', async (c) => {
+  assertAdmin('Lưu cấu hình Website');
   const body = (await c.req.json()) as WebsiteRecord & { bunny_storage_key?: string };
   if (!body.website_id?.trim()) throw new Error('Website ID là bắt buộc.');
   upsertWebsite(body);
@@ -288,6 +310,7 @@ app.post('/api/websites', async (c) => {
 });
 
 app.delete('/api/websites/:websiteId', async (c) => {
+  assertAdmin('Xóa Website');
   const id = c.req.param('websiteId');
   deleteWebsite(id);
   await deleteWebsiteConfigOnWorker(id);
@@ -305,6 +328,7 @@ app.post('/api/websites/:websiteId/purge-cache', async (c) => {
 });
 
 app.post('/api/websites/:websiteId/provision-bunny', async (c) => {
+  assertAdmin('Khởi tạo Bunny tự động');
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json().catch(() => ({}))) as {
     zoneName?: string;
@@ -447,8 +471,16 @@ app.patch('/api/websites/:websiteId/articles/:articleId', async (c) => {
   const websiteId = c.req.param('websiteId');
   const articleId = c.req.param('articleId');
   const fields = (await c.req.json()) as Partial<ArticleRecord>;
+  if (getWorkspaceRole() !== 'admin' && fields.editorial_status === 'approved') {
+    // Editors submit articles to 'in_review' instead of self-approving for live publish
+    fields.editorial_status = 'in_review';
+  }
   updateArticleFields(websiteId, articleId, { ...fields, modified_date: new Date().toISOString() });
-  return c.json({ ok: true, article: getArticle(websiteId, articleId) });
+  let scheduleSync: { synced: boolean; warning?: string } | undefined;
+  if ('scheduled_at' in fields || 'editorial_status' in fields) {
+    scheduleSync = await syncArticleScheduleToWorker(websiteId, articleId);
+  }
+  return c.json({ ok: true, article: getArticle(websiteId, articleId), scheduleSync });
 });
 
 app.delete('/api/websites/:websiteId/articles/:articleId', (c) => {
@@ -492,6 +524,7 @@ app.get('/api/websites/:websiteId/articles/:articleId/universal-json', (c) => {
 
 // --- BATCH PUBLISHING & LOGS ---
 app.post('/api/publish/batch', async (c) => {
+  assertAdmin('Xuất bản Web Live');
   const body = (await c.req.json()) as { websiteId: string; articleIds: string[]; runImmediately?: boolean };
   const created = createBatch(body.websiteId, body.articleIds);
   const run = body.runImmediately !== false ? await processBatch(created.batchId) : null;
@@ -657,6 +690,7 @@ app.post('/api/templates/:websiteId/build-local', async (c) => {
 });
 
 app.post('/api/templates/:websiteId/publish-bunny', async (c) => {
+  assertAdmin('Xuất bản Template lên Bunny Live');
   const res = await publishWebsiteTemplateToBunny(c.req.param('websiteId'));
   return c.json({ ok: true, result: res });
 });
@@ -843,6 +877,7 @@ export async function startServer(preferredPort = Number(process.env.PORT || '30
   }
 
   startD1RealtimeSyncLoop();
+  startScheduledPublishLoop();
   // Auto-sync live Bunny Pull Zone domain & SSL status in background on startup (if Bunny Account API Key is configured)
   if (getSetting('BUNNY_ACCOUNT_KEY').trim()) {
     void syncAllBunnySitesStatus().catch(() => {
@@ -853,6 +888,7 @@ export async function startServer(preferredPort = Number(process.env.PORT || '30
   return {
     port: bound.port,
     close: async () => {
+      stopScheduledPublishLoop();
       stopD1RealtimeSyncLoop();
       await flushD1OutboxSafe(3000);
       stopAllStaticPressProcesses();

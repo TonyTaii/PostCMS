@@ -553,14 +553,19 @@ export const api = {
         remoteChangeVersion: number;
       };
     }>('/api/d1-sync/push-all', { method: 'POST' }),
-  exportWorkspaceInviteToken: (opts?: { includeBunnyAccountKey?: boolean; includeAiKey?: boolean }) =>
-    req<{ token: string }>('/api/workspace/invite-token', {
+  exportWorkspaceInviteToken: (opts?: {
+    includeBunnyAccountKey?: boolean;
+    includeAiKey?: boolean;
+    role?: 'admin' | 'editor';
+  }) =>
+    req<{ token: string; role: 'admin' | 'editor' }>('/api/workspace/invite-token', {
       method: 'POST',
       body: JSON.stringify(opts || {})
     }),
   joinWorkspace: (token: string) =>
     req<{
       workerUrl: string;
+      role: 'admin' | 'editor';
       pulled: number;
       applied: number;
       hasBunnyAccountKey: boolean;

@@ -11,7 +11,8 @@ import {
   type PublishBatchRecord,
   type PublishLogRecord,
   type PublishQueueRecord,
-  type WebsiteRecord
+  type WebsiteRecord,
+  type WorkspaceRole
 } from './types.js';
 
 export const DATA_ROOT = process.env.POSTCMS_DATA_DIR
@@ -105,6 +106,7 @@ CREATE TABLE IF NOT EXISTS articles (
   validation_status TEXT NOT NULL DEFAULT '',
   validation_report TEXT NOT NULL DEFAULT '',
   publication_date TEXT NOT NULL DEFAULT '',
+  scheduled_at TEXT NOT NULL DEFAULT '',
   last_commit_id TEXT NOT NULL DEFAULT '',
   deployment_status TEXT NOT NULL DEFAULT '',
   publish_status TEXT NOT NULL DEFAULT '',
@@ -236,6 +238,11 @@ try {
 } catch {
   // Column already exists
 }
+try {
+  db.exec("ALTER TABLE articles ADD COLUMN scheduled_at TEXT NOT NULL DEFAULT '';");
+} catch {
+  // Column already exists
+}
 
 // Fresh installations start clean (no auto-seeded dummy sites that could pollute team D1 sync).
 
@@ -351,6 +358,11 @@ export function setSetting(key: string, value: string): void {
   }
 }
 
+export function getWorkspaceRole(): WorkspaceRole {
+  const raw = getSetting('WORKSPACE_ROLE').trim().toLowerCase();
+  return raw === 'editor' ? 'editor' : 'admin';
+}
+
 export function getPublicSettings(): PublicSettings {
   let authors: Array<{ id: string; name: string; role?: string; isDefault?: boolean }> = [
     { id: 'author-default', name: 'Ban Biên Tập', role: 'Biên tập viên', isDefault: true }
@@ -387,7 +399,8 @@ export function getPublicSettings(): PublicSettings {
     hasPublisherHmacSecret: Boolean(getSetting('PUBLISHER_HMAC_SECRET')),
     availableTones: REWRITE_TONES,
     authors,
-    defaultAuthor
+    defaultAuthor,
+    workspaceRole: getWorkspaceRole()
   };
 }
 
@@ -543,6 +556,7 @@ export function upsertArticleFull(article: ArticleRecord): void {
     'validation_status',
     'validation_report',
     'publication_date',
+    'scheduled_at',
     'last_commit_id',
     'deployment_status',
     'publish_status',

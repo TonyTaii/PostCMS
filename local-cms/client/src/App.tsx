@@ -65,6 +65,8 @@ export function App() {
   const lastRemoteVersionRef = useRef<number>(0);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const onboardingCheckedRef = useRef(false);
+  const [workspaceRole, setWorkspaceRole] = useState<'admin' | 'editor'>('admin');
+  const isAdmin = workspaceRole === 'admin';
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light'
   );
@@ -131,6 +133,12 @@ export function App() {
 
   useEffect(() => {
     void loadWebsites();
+    void api
+      .getSettings()
+      .then((res) => {
+        if (res.settings?.workspaceRole) setWorkspaceRole(res.settings.workspaceRole);
+      })
+      .catch(() => {});
   }, [loadWebsites]);
 
   // Poll D1 Realtime Sync status every 10s (local memory read, 0 D1 cost); auto-refresh UI when remote changes arrive
@@ -358,6 +366,7 @@ export function App() {
       validation_status: '',
       validation_report: '',
       publication_date: '',
+      scheduled_at: '',
       last_commit_id: '',
       deployment_status: '',
       publish_status: '',
@@ -507,11 +516,29 @@ export function App() {
         </div>
 
         <nav className={`flex-1 space-y-1 overflow-y-auto py-4 text-[13px] font-medium ${sidebarCollapsed ? 'px-2' : 'px-3'}`}>
+          {!sidebarCollapsed && (
+            <div className="mb-2 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-900/70">
+              <span className="font-semibold text-slate-500 dark:text-slate-400">Vai trò</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  isAdmin ? 'bg-indigo-100 text-indigo-800' : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {isAdmin ? '👑 Admin' : '✍️ Editor'}
+              </span>
+            </div>
+          )}
           <NavBtn collapsed={sidebarCollapsed} active={view === 'dashboard'} onClick={() => setView('dashboard')} icon={<LayoutDashboard className="h-4 w-4 shrink-0" />} label="Tổng quan" />
           <NavBtn collapsed={sidebarCollapsed} active={view === 'websites'} onClick={() => setView('websites')} icon={<Globe className="h-4 w-4 shrink-0" />} label="Quản lý Websites" />
-          <NavBtn collapsed={sidebarCollapsed} active={view === 'staticpress'} onClick={() => setView('staticpress')} icon={<Zap className="h-4 w-4 shrink-0" />} label="Convert WP → Static" />
-          <NavBtn collapsed={sidebarCollapsed} active={view === 'templates'} onClick={() => setView('templates')} icon={<LayoutTemplate className="h-4 w-4 shrink-0" />} label="Template Studio" />
-          <NavBtn collapsed={sidebarCollapsed} active={view === 'migration'} onClick={() => setView('migration')} icon={<ArrowRightLeft className="h-4 w-4 shrink-0" />} label="WP / Static Migration" />
+          {isAdmin && (
+            <NavBtn collapsed={sidebarCollapsed} active={view === 'staticpress'} onClick={() => setView('staticpress')} icon={<Zap className="h-4 w-4 shrink-0" />} label="Convert WP → Static" />
+          )}
+          {isAdmin && (
+            <NavBtn collapsed={sidebarCollapsed} active={view === 'templates'} onClick={() => setView('templates')} icon={<LayoutTemplate className="h-4 w-4 shrink-0" />} label="Template Studio" />
+          )}
+          {isAdmin && (
+            <NavBtn collapsed={sidebarCollapsed} active={view === 'migration'} onClick={() => setView('migration')} icon={<ArrowRightLeft className="h-4 w-4 shrink-0" />} label="WP / Static Migration" />
+          )}
           <NavBtn collapsed={sidebarCollapsed} active={view === 'batches'} onClick={() => setView('batches')} icon={<ListChecks className="h-4 w-4 shrink-0" />} label="Publish Queue" />
           <NavBtn collapsed={sidebarCollapsed} active={view === 'logs'} onClick={() => setView('logs')} icon={<ScrollText className="h-4 w-4 shrink-0" />} label="Lịch sử Publish" />
           <NavBtn collapsed={sidebarCollapsed} active={view === 'settings'} onClick={() => setView('settings')} icon={<Settings className="h-4 w-4 shrink-0" />} label="Cài đặt & Keys" />
@@ -1045,19 +1072,33 @@ export function App() {
                     <RefreshCw className="h-3.5 w-3.5" /> Rewrite lại
                   </button>
 
-                  <button
-                    disabled={Boolean(busyState)}
-                    onClick={() =>
-                      runBulk('Duyệt bài', async (id) => {
-                        await api.updateArticle(activeSiteId, id, { editorial_status: 'approved' });
-                      })
-                    }
-                    className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Duyệt (Approved)
-                  </button>
+                  {isAdmin ? (
+                    <button
+                      disabled={Boolean(busyState)}
+                      onClick={() =>
+                        runBulk('Duyệt bài', async (id) => {
+                          await api.updateArticle(activeSiteId, id, { editorial_status: 'approved' });
+                        })
+                      }
+                      className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Duyệt (Approved)
+                    </button>
+                  ) : (
+                    <button
+                      disabled={Boolean(busyState)}
+                      onClick={() =>
+                        runBulk('Gửi duyệt', async (id) => {
+                          await api.updateArticle(activeSiteId, id, { editorial_status: 'in_review' });
+                        })
+                      }
+                      className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Gửi duyệt (In Review)
+                    </button>
+                  )}
 
-                  {activeSite.static_folder_path && (
+                  {isAdmin && activeSite.static_folder_path && (
                     <button
                       disabled={Boolean(busyState)}
                       onClick={() => void handleBuildLocalAndPreview()}
@@ -1068,14 +1109,16 @@ export function App() {
                     </button>
                   )}
 
-                  <button
-                    disabled={Boolean(busyState)}
-                    onClick={handlePublishBatch}
-                    title="Chỉ đẩy các bài đã tích chọn (+ ảnh /media/ + cập nhật Grid trang chủ, Trang Tin tức & sitemap.xml) lên Bunny và tự Purge Cache"
-                    className="ml-auto flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-1.5 font-bold text-white shadow-sm shadow-rose-500/20 transition hover:from-rose-700 hover:to-pink-700 disabled:opacity-50"
-                  >
-                    <Rocket className="h-3.5 w-3.5" /> Xuất bản / Cập nhật Web Live
-                  </button>
+                  {isAdmin && (
+                    <button
+                      disabled={Boolean(busyState)}
+                      onClick={handlePublishBatch}
+                      title="Chỉ đẩy các bài đã tích chọn (+ ảnh /media/ + cập nhật Grid trang chủ, Trang Tin tức & sitemap.xml) lên Bunny và tự Purge Cache"
+                      className="ml-auto flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-1.5 font-bold text-white shadow-sm shadow-rose-500/20 transition hover:from-rose-700 hover:to-pink-700 disabled:opacity-50"
+                    >
+                      <Rocket className="h-3.5 w-3.5" /> Xuất bản / Cập nhật Web Live
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1147,6 +1190,14 @@ export function App() {
                                   {a.rewrite_count > 0 && (
                                     <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
                                       RW×{a.rewrite_count}
+                                    </span>
+                                  )}
+                                  {a.scheduled_at && a.publish_status !== 'PUBLISHED' && (
+                                    <span
+                                      title={`Tự động xuất bản lúc ${new Date(a.scheduled_at).toLocaleString('vi-VN')}`}
+                                      className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-indigo-200"
+                                    >
+                                      ⏰ {new Date(a.scheduled_at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
                                     </span>
                                   )}
                                 </div>

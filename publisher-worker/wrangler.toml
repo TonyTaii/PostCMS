@@ -15,6 +15,10 @@ binding = "DB"
 database_name = "postcms-publisher-db"
 database_id = "1bc7591a-50f1-4fa5-9bce-b87899754f1f"
 
+# Cloudflare Cron Trigger: automatically publishes scheduled articles every 5 minutes even when desktop app is closed
+[triggers]
+crons = ["*/5 * * * *"]
+
 # Configure Secrets via `wrangler secret put`:
 # - PUBLISHER_HMAC_SECRET   (required, >= 32 random chars)
 # - BUNNY_ACCOUNT_API_KEY   (recommended, enables 1-Click Bunny CDN Purge)

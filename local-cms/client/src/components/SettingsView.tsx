@@ -18,6 +18,7 @@ export function SettingsView() {
   const [status, setStatus] = useState('');
   const [inviteTokenOut, setInviteTokenOut] = useState('');
   const [inviteTokenIn, setInviteTokenIn] = useState('');
+  const [inviteRole, setInviteRole] = useState<'admin' | 'editor'>('editor');
   const [includeBunnyInToken, setIncludeBunnyInToken] = useState(true);
   const [includeAiInToken, setIncludeAiInToken] = useState(false);
 
@@ -82,10 +83,21 @@ export function SettingsView() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 p-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">Cài đặt hệ thống (Local SQLite)</h1>
-          <p className="text-xs text-slate-500">Toàn bộ API keys & secrets được lưu cục bộ trong data/cms.db (gitignored).</p>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-bold text-slate-900">Cài đặt hệ thống (Local SQLite)</h1>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                settings.workspaceRole === 'admin'
+                  ? 'bg-indigo-100 text-indigo-800'
+                  : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {settings.workspaceRole === 'admin' ? '👑 Quản trị viên (Admin)' : '✍️ Biên tập viên (Editor)'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500">Toàn bộ API keys &amp; secrets được lưu cục bộ trong data/cms.db (gitignored).</p>
         </div>
         <button
           onClick={handleSave}
@@ -260,17 +272,29 @@ export function SettingsView() {
 
           {/* 1-Click Workspace Invite Token */}
           <div className="grid grid-cols-1 gap-3 border-t border-indigo-200/80 pt-3 md:grid-cols-2">
-            <div className="space-y-1.5 rounded-lg border border-indigo-200/80 bg-white p-2.5">
-              <div className="text-[11px] font-bold text-slate-800">Mời thành viên mới (Tạo Mã kết nối 1-Click)</div>
+            <div className="space-y-2 rounded-lg border border-indigo-200/80 bg-white p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-bold text-slate-800">Mời thành viên mới (Tạo Mã kết nối 1-Click)</div>
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as 'admin' | 'editor')}
+                  className="rounded border bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700"
+                >
+                  <option value="editor">✍️ Quyền Biên tập viên (Editor)</option>
+                  <option value="admin">👑 Quyền Quản trị (Admin)</option>
+                </select>
+              </div>
               <div className="flex flex-wrap gap-3 text-[11px] text-slate-600">
-                <label className="inline-flex items-center gap-1 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeBunnyInToken}
-                    onChange={(e) => setIncludeBunnyInToken(e.target.checked)}
-                  />
-                  Kèm Bunny Account Key
-                </label>
+                {inviteRole === 'admin' && (
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeBunnyInToken}
+                      onChange={(e) => setIncludeBunnyInToken(e.target.checked)}
+                    />
+                    Kèm Bunny Account Key
+                  </label>
+                )}
                 <label className="inline-flex items-center gap-1 cursor-pointer">
                   <input
                     type="checkbox"
@@ -283,20 +307,24 @@ export function SettingsView() {
               <div className="flex gap-1.5">
                 <button
                   type="button"
+                  disabled={settings.workspaceRole !== 'admin'}
                   onClick={async () => {
                     try {
                       const res = await api.exportWorkspaceInviteToken({
-                        includeBunnyAccountKey: includeBunnyInToken,
+                        role: inviteRole,
+                        includeBunnyAccountKey: inviteRole === 'admin' && includeBunnyInToken,
                         includeAiKey: includeAiInToken
                       });
                       setInviteTokenOut(res.token);
                       await navigator.clipboard?.writeText(res.token).catch(() => {});
-                      setStatus('✅ Đã tạo & sao chép Mã mời Workspace! Gửi mã này cho máy mới để tham gia trong 10 giây.');
+                      setStatus(
+                        `✅ Đã tạo & sao chép Mã mời Workspace (${res.role === 'editor' ? 'Biên tập viên' : 'Quản trị viên'})! Gửi mã này cho máy mới để tham gia trong 10 giây.`
+                      );
                     } catch (e) {
                       setStatus(`Lỗi: ${e instanceof Error ? e.message : String(e)}`);
                     }
                   }}
-                  className="rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+                  className="rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
                 >
                   Tạo &amp; Copy Mã mời
                 </button>
