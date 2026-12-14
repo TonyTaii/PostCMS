@@ -35,6 +35,7 @@ import { ArticleModal } from './components/ArticleModal.js';
 import { MigrationView } from './components/MigrationView.js';
 import { OnboardingWizard } from './components/OnboardingWizard.js';
 import { SettingsView } from './components/SettingsView.js';
+import { SmartAlert } from './components/SmartAlert.js';
 import { StaticPressView } from './components/StaticPressView.js';
 import { TemplateStudioView } from './components/TemplateStudioView.js';
 import { WebsitesView } from './components/WebsitesView.js';
@@ -860,10 +861,11 @@ export function App() {
                   {activeSite.framework === 'static' && activeSite.storage_type === 'bunny' && (
                     <button
                       disabled={Boolean(busyState)}
-                      onClick={handleRebuild}
-                      className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-50"
+                      onClick={() => setView('templates')}
+                      title="Mở Template Studio để chỉnh giao diện, xem thử Live và đồng bộ toàn bộ bài viết lên Bunny"
+                      className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 shadow-xs hover:bg-indigo-100 disabled:opacity-50"
                     >
-                      <Hammer className="h-3.5 w-3.5" /> Rebuild Website
+                      <LayoutTemplate className="h-3.5 w-3.5" /> Template Studio
                     </button>
                   )}
                 </div>
@@ -1164,6 +1166,24 @@ export function App() {
                                     <ExternalLink className="h-2.5 w-2.5" /> Local: {computeArticleRelPath(a)}
                                   </button>
                                 )}
+                                {(a.error_message || a.last_publish_error) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      notify(
+                                        'error',
+                                        `[${a.article_id}] ${a.last_publish_error || a.error_message}`
+                                      )
+                                    }
+                                    title="Nhấp để xem chi tiết lỗi & hướng dẫn khắc phục"
+                                    className="mt-1 inline-flex max-w-full items-center gap-1 rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
+                                  >
+                                    <AlertCircle className="h-3 w-3 shrink-0" />
+                                    <span className="truncate">
+                                      Lỗi: {(a.last_publish_error || a.error_message).slice(0, 70)} (bấm xem cách sửa)
+                                    </span>
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -1272,6 +1292,7 @@ export function App() {
           {view === 'templates' && (
             <TemplateStudioView
               websites={websites}
+              initialWebsiteId={activeSiteId}
               onWebsitesChanged={() => void loadWebsites()}
               remoteChangeVersion={d1Sync?.remoteChangeVersion || 0}
             />
@@ -1416,18 +1437,19 @@ export function App() {
         </div>
       </main>
 
-      {/* Floating Toast */}
+      {/* Floating Smart Toast (with visual error/warning diagnosis & fix guidance) */}
       {toast && (
-        <div className="fixed right-5 bottom-5 z-50 flex max-w-md items-start gap-2.5 rounded-xl border bg-white px-4 py-3 text-xs shadow-xl ring-1 ring-slate-900/5">
-          {toast.type === 'error' ? (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-          ) : (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-          )}
-          <span className="flex-1 leading-relaxed font-medium text-slate-800">{toast.text}</span>
-          <button onClick={() => setToast(null)} className="text-slate-400 hover:text-slate-700">
-            <X className="h-4 w-4" />
-          </button>
+        <div className="fixed right-5 bottom-5 z-50 w-full max-w-md shadow-2xl">
+          <SmartAlert
+            message={toast.text}
+            severity={toast.type === 'error' ? 'error' : toast.type === 'success' ? 'success' : undefined}
+            compact
+            onDismiss={() => setToast(null)}
+            onAction={(target) => {
+              setView(target);
+              setToast(null);
+            }}
+          />
         </div>
       )}
 

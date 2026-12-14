@@ -20,6 +20,7 @@ import type {
   ScannedMigrationItem
 } from '../../../server/services/migration.js';
 import { api, type WebsiteWithStats } from '../api.js';
+import { SmartAlert } from './SmartAlert.js';
 
 interface Props {
   websites: WebsiteWithStats[];
@@ -322,11 +323,7 @@ export function MigrationView({ websites, onDone }: Props) {
       </div>
 
       {/* Status / Warnings */}
-      {resultMsg && (
-        <div className={`rounded-xl border px-4 py-3 text-xs font-medium ${resultMsg.startsWith('Lỗi') ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-blue-200 bg-blue-50 text-blue-900'}`}>
-          {resultMsg}
-        </div>
-      )}
+      {resultMsg && <SmartAlert message={resultMsg} onDismiss={() => setResultMsg('')} />}
       {warnings.length > 0 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
           <strong>Lưu ý khi quét ({warnings.length}):</strong>

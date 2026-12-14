@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Cloud, ExternalLink, Globe, Loader2, Lock, Plus, RefreshCw, ShieldCheck, Trash2, X, Zap } from 'lucide-react';
 import type { WebsiteRecord } from '../../../server/types.js';
 import { api, type WebsiteWithStats } from '../api.js';
+import { SmartAlert } from './SmartAlert.js';
 
 interface Props {
   websites: WebsiteWithStats[];
@@ -233,7 +234,7 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
         </div>
       </div>
 
-      {msg && <div className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">{msg}</div>}
+      {msg && <SmartAlert message={msg} onDismiss={() => setMsg('')} />}
 
       {/* Bunny Custom Domain & SSL/HTTPS Management Panel */}
       {domainPanelSiteId && (

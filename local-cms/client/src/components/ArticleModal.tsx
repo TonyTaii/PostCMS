@@ -18,6 +18,7 @@ import {
 import type { ArticleRecord } from '../../../server/types.js';
 import { REWRITE_TONES, slugify } from '../../../server/types.js';
 import { api } from '../api.js';
+import { SmartAlert } from './SmartAlert.js';
 
 interface Props {
   article: ArticleRecord;
@@ -672,9 +673,15 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
           </div>
         </div>
 
-        {(busy || msg) && (
-          <div className={`px-5 py-1.5 text-xs font-medium ${msg.startsWith('Lỗi') ? 'bg-red-50 text-red-700' : 'bg-blue-50 text-blue-700'}`}>
-            {busy ? `Đang xử lý: ${busy}...` : msg}
+        {busy && (
+          <div className="flex items-center gap-2 border-b border-indigo-200 bg-indigo-50 px-5 py-2 text-xs font-semibold text-indigo-800">
+            <img src="/brand/spinner-loading.svg" alt="Đang xử lý..." className="h-5 w-5 shrink-0" />
+            <span>Đang xử lý: {busy}...</span>
+          </div>
+        )}
+        {!busy && msg && (
+          <div className="border-b px-5 py-2">
+            <SmartAlert message={msg} onDismiss={() => setMsg('')} compact />
           </div>
         )}
 

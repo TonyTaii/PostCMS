@@ -37,9 +37,11 @@ import type {
   CrawlTemplateResult
 } from '../../../server/services/templateCrawler.js';
 import { api, type LiveBunnyTemplateInfo, type WebsiteWithStats } from '../api.js';
+import { SmartAlert } from './SmartAlert.js';
 
 interface Props {
   websites: WebsiteWithStats[];
+  initialWebsiteId?: string;
   onWebsitesChanged?: () => void;
   remoteChangeVersion?: number;
 }
@@ -144,8 +146,8 @@ const PLACEHOLDERS: Record<SourceFileTab, Array<{ tag: string; desc: string }>> 
   ]
 };
 
-export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVersion = 0 }: Props) {
-  const [websiteId, setWebsiteId] = useState(websites[0]?.website_id || '');
+export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChanged, remoteChangeVersion = 0 }: Props) {
+  const [websiteId, setWebsiteId] = useState(initialWebsiteId || websites[0]?.website_id || '');
   const [tpl, setTpl] = useState<WebsiteTemplateRecord | null>(null);
   const [workflow, setWorkflow] = useState<TemplateWorkflowAnalysis | null>(null);
   const [library, setLibrary] = useState<SavedTemplateRecord[]>([]);
@@ -855,20 +857,13 @@ export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVe
         </div>
       )}
 
-      {(busy || msg) && (
-        <div
-          className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium ${
-            msg.startsWith('Lỗi')
-              ? 'border-rose-200 bg-rose-50 text-rose-800'
-              : busy
-                ? 'border-indigo-200 bg-indigo-50 text-indigo-800'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-900'
-          }`}
-        >
-          {busy && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
-          <span>{busy || msg}</span>
+      {busy && (
+        <div className="flex items-center gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-semibold text-indigo-800">
+          <img src="/brand/spinner-loading.svg" alt="Đang xử lý..." className="h-5 w-5 shrink-0" />
+          <span>{busy}</span>
         </div>
       )}
+      {!busy && msg && <SmartAlert message={msg} onDismiss={() => setMsg('')} compact />}
 
       {/* Main Workspace */}
       <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">

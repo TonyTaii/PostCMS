@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Activity, Plus, RefreshCw, Save, Star, Trash2, Users } from 'lucide-react';
 import type { PublicSettings } from '../../../server/types.js';
 import { api } from '../api.js';
+import { SmartAlert } from './SmartAlert.js';
 
 export function SettingsView() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
@@ -94,11 +95,7 @@ export function SettingsView() {
         </button>
       </div>
 
-      {status && (
-        <div className={`rounded-lg border px-4 py-2.5 text-xs font-medium ${status.startsWith('Lỗi') ? 'border-red-200 bg-red-50 text-red-700' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
-          {status}
-        </div>
-      )}
+      {status && <SmartAlert message={status} onDismiss={() => setStatus('')} />}
 
       {/* AI Provider */}
       <section className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
