@@ -782,12 +782,12 @@ export function App() {
                       </span>
                       {activeSite.storage_type === 'bunny' && activeSite.bunny_live_mode === 'custom' && (
                         <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
-                          Custom Domain · {activeSite.bunny_ssl_enabled ? 'SSL ✓' : 'Chưa SSL'}
+                          ✓ Custom Domain · {activeSite.bunny_ssl_enabled ? 'SSL ✓' : 'Chưa SSL'}
                         </span>
                       )}
                       {activeSite.storage_type === 'bunny' && activeSite.bunny_live_mode === 'default' && (
-                        <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700 ring-1 ring-sky-200">
-                          Bunny mặc định (.b-cdn.net) · SSL ✓
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200">
+                          Chưa có Custom Domain · Mặc định Bunny
                         </span>
                       )}
                     </div>

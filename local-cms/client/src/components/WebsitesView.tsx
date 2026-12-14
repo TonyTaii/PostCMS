@@ -650,7 +650,7 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
                         {w.bunny_live_mode === 'custom' ? (
                           <>
                             <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700 ring-1 ring-emerald-200">
-                              Custom Domain
+                              ✓ Đã gắn Custom Domain
                             </span>
                             {w.bunny_ssl_enabled ? (
                               <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">
@@ -664,11 +664,11 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
                           </>
                         ) : w.bunny_live_mode === 'default' ? (
                           <>
-                            <span className="rounded-full bg-sky-50 px-2 py-0.5 font-bold text-sky-700 ring-1 ring-sky-200">
-                              Domain mặc định (.b-cdn.net)
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 font-bold text-slate-700 ring-1 ring-slate-200">
+                              Chưa có Custom Domain
                             </span>
-                            <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
-                              <Lock className="h-2.5 w-2.5" /> SSL mặc định
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-700">
+                              <Lock className="h-2.5 w-2.5" /> Đang dùng mặc định Bunny
                             </span>
                           </>
                         ) : (

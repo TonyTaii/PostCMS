@@ -204,31 +204,23 @@ app.get('/api/websites', (c) => {
       (s.preview_url && /\.b-cdn\.net/i.test(s.preview_url) ? s.preview_url.replace(/\/+$/, '') : '') ||
       (s.bunny_storage_zone ? `https://${s.bunny_storage_zone}.b-cdn.net` : '');
     const activeLiveUrl = getWebsiteActiveLiveUrl(s);
-    const inferredCustom =
-      liveSnap?.mode === 'custom' ||
-      (!liveSnap &&
-        Boolean(s.domain?.trim()) &&
-        !/\.b-cdn\.net/i.test(s.domain) &&
-        Boolean(s.bunny_pull_zone_id?.trim()));
+    // Only mark as 'custom' when confirmed by Bunny API (liveSnap.mode === 'custom').
+    // Never guess 'custom' from an old WordPress domain!
     const bunnyLiveMode: 'custom' | 'default' | 'unconfigured' =
-      liveSnap?.mode ||
-      (s.storage_type !== 'bunny' || !s.bunny_storage_zone
+      s.storage_type !== 'bunny' || !s.bunny_storage_zone
         ? 'unconfigured'
-        : inferredCustom
+        : liveSnap?.mode === 'custom'
           ? 'custom'
-          : 'default');
-    const bunnyCustomDomain =
-      liveSnap?.customDomain ||
-      (bunnyLiveMode === 'custom'
-        ? s.domain.replace(/^https?:\/\//i, '').replace(/\/.*$/, '')
-        : '');
+          : 'default';
+    const bunnyCustomDomain = bunnyLiveMode === 'custom' ? liveSnap?.customDomain || '' : '';
     const bunnySslEnabled =
-      liveSnap !== undefined
-        ? Boolean(liveSnap.hasSsl)
-        : bunnyLiveMode === 'default'
-          ? true
-          : /^https:\/\//i.test(s.domain || '');
-    const bunnyForceSsl = liveSnap !== undefined ? Boolean(liveSnap.forceSsl) : bunnySslEnabled;
+      bunnyLiveMode === 'custom'
+        ? Boolean(liveSnap?.hasSsl)
+        : bunnyLiveMode === 'default';
+    const bunnyForceSsl =
+      bunnyLiveMode === 'custom'
+        ? Boolean(liveSnap?.forceSsl)
+        : bunnyLiveMode === 'default';
     const inferredOrigin = s.origin_type === 'wp_convert' || hasLocalStatic ? 'wp_convert' : 'manual';
     return {
       ...s,
@@ -851,6 +843,12 @@ export async function startServer(preferredPort = Number(process.env.PORT || '30
   }
 
   startD1RealtimeSyncLoop();
+  // Auto-sync live Bunny Pull Zone domain & SSL status in background on startup (if Bunny Account API Key is configured)
+  if (getSetting('BUNNY_ACCOUNT_KEY').trim()) {
+    void syncAllBunnySitesStatus().catch(() => {
+      // non-fatal on offline startup
+    });
+  }
   console.log(`PostCMS Local Newsroom running at http://127.0.0.1:${bound.port}`);
   return {
     port: bound.port,

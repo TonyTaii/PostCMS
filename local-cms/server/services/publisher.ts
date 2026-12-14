@@ -400,13 +400,17 @@ export function getWebsiteActiveLiveUrl(site: WebsiteRecord): string {
   if (meta.bunnyLiveStatus?.activeLiveUrl) {
     return meta.bunnyLiveStatus.activeLiveUrl.replace(/\/+$/, '');
   }
+  // For Bunny websites without a synced Bunny API snapshot yet, ALWAYS default to the authoritative *.b-cdn.net URL
+  // (never wrongly assume an unverified WordPress source domain is already attached on Bunny!)
+  if (site.storage_type === 'bunny') {
+    const preview = (site.preview_url || '').trim().replace(/\/+$/, '');
+    if (preview && /\.b-cdn\.net/i.test(preview)) return preview;
+    if (site.bunny_storage_zone?.trim()) {
+      return `https://${site.bunny_storage_zone.trim()}.b-cdn.net`;
+    }
+  }
   const domain = (site.domain || '').trim().replace(/\/+$/, '');
   if (domain && /^https?:\/\//i.test(domain)) return domain;
-  const preview = (site.preview_url || '').trim().replace(/\/+$/, '');
-  if (preview && /^https?:\/\//i.test(preview)) return preview;
-  if (site.bunny_storage_zone?.trim()) {
-    return `https://${site.bunny_storage_zone.trim()}.b-cdn.net`;
-  }
   return domain ? `https://${domain}` : '';
 }
 
@@ -540,22 +544,30 @@ export function syncPublishedArticleUrlsForWebsite(site: WebsiteRecord): number 
   let updated = 0;
   for (const art of articles) {
     if (!art.slug?.trim()) continue;
+    const nextUrl = computeArticleLiveUrl(site, art.slug);
+    if (!nextUrl) continue;
     const isLive =
       art.publish_status === 'PUBLISHED' ||
       art.editorial_status === 'published' ||
       Boolean(art.published_url?.trim());
-    if (!isLive) continue;
-    const nextUrl = computeArticleLiveUrl(site, art.slug);
-    if (!nextUrl) continue;
-    const needsUpdate =
-      art.published_url !== nextUrl ||
-      art.canonical !== nextUrl ||
-      art.publish_status !== 'PUBLISHED';
-    if (needsUpdate) {
+
+    if (isLive) {
+      const needsUpdate =
+        art.published_url !== nextUrl ||
+        art.canonical !== nextUrl ||
+        art.publish_status !== 'PUBLISHED';
+      if (needsUpdate) {
+        updateArticleFields(site.website_id, art.article_id, {
+          published_url: nextUrl,
+          canonical: nextUrl,
+          publish_status: 'PUBLISHED'
+        });
+        updated++;
+      }
+    } else if (art.canonical !== nextUrl) {
+      // Also keep SEO canonical in sync with active domain (custom domain or default *.b-cdn.net) for draft/approved posts
       updateArticleFields(site.website_id, art.article_id, {
-        published_url: nextUrl,
-        canonical: nextUrl,
-        publish_status: 'PUBLISHED'
+        canonical: nextUrl
       });
       updated++;
     }
