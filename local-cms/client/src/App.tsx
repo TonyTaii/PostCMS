@@ -825,6 +825,31 @@ export function App() {
                   {activeSite.storage_type === 'bunny' && (
                     <button
                       disabled={Boolean(busyState)}
+                      onClick={async () => {
+                        setBusyState({ text: `Đang đối chiếu bài đang Live & Domain/SSL trên Bunny cho ${activeSite.website_id}...` });
+                        try {
+                          const r = await api.syncWebsiteBunnyLive(activeSite.website_id);
+                          await loadWebsites();
+                          await loadArticles(activeSite.website_id);
+                          notify(
+                            'success',
+                            `Đã đối chiếu ${r.checkedLiveSlugs} bài live trên Bunny → cập nhật ${r.updatedArticlesCount} bài sang PUBLISHED & đồng bộ link!`
+                          );
+                        } catch (err) {
+                          notify('error', `Lỗi đồng bộ Bunny Live: ${err instanceof Error ? err.message : String(err)}`);
+                        } finally {
+                          setBusyState(null);
+                        }
+                      }}
+                      title="Đối chiếu trực tiếp posts-index.json / sitemap.xml trên Bunny để cập nhật trạng thái PUBLISHED & link bài viết"
+                      className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 shadow-xs hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Đồng bộ bài Live
+                    </button>
+                  )}
+                  {activeSite.storage_type === 'bunny' && (
+                    <button
+                      disabled={Boolean(busyState)}
                       onClick={handlePurgeCache}
                       title="Xóa toàn bộ cache Bunny CDN Pull Zone của website này"
                       className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 shadow-xs hover:bg-amber-100 disabled:opacity-50"

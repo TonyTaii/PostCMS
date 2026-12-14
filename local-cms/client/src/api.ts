@@ -87,6 +87,11 @@ export const api = {
         error?: string;
       }>;
     }>('/api/websites/sync-bunny-all', { method: 'POST' }),
+  syncWebsiteBunnyLive: (websiteId: string) =>
+    req<{ checkedLiveSlugs: number; updatedArticlesCount: number }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/sync-bunny-live`,
+      { method: 'POST' }
+    ),
   saveWebsite: (site: WebsiteRecord & { bunny_storage_key?: string }) =>
     req<{ website: WebsiteRecord; workerSync?: { synced: boolean; hasKey?: boolean; warning?: string } }>('/api/websites', {
       method: 'POST',

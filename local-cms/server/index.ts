@@ -53,6 +53,7 @@ import {
   publishWebsiteTemplateToBunny,
   purgeWebsiteCache,
   rebuildWebsite,
+  reconcileBunnyPublishedArticles,
   removeBunnyCustomDomain,
   retryFailedJobs,
   syncAllBunnySitesStatus,
@@ -263,6 +264,18 @@ app.get('/api/websites', (c) => {
 app.post('/api/websites/sync-bunny-all', async (c) => {
   const results = await syncAllBunnySitesStatus();
   return c.json({ ok: true, results });
+});
+
+app.post('/api/websites/:websiteId/sync-bunny-live', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  let domainInfo = null;
+  try {
+    domainInfo = await getBunnyPullZoneInfo(websiteId);
+  } catch {
+    // Allow live article reconciliation even if Bunny Account API Key isn't configured on this machine
+  }
+  const reconciled = await reconcileBunnyPublishedArticles(websiteId);
+  return c.json({ ok: true, domainInfo, ...reconciled });
 });
 
 app.post('/api/websites', async (c) => {

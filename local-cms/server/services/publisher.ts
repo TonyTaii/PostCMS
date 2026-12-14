@@ -423,6 +423,118 @@ export function computeArticleLiveUrl(site: WebsiteRecord, slug: string): string
   return `${base}${normalizedRel}`;
 }
 
+export async function reconcileBunnyPublishedArticles(websiteId: string): Promise<{
+  checkedLiveSlugs: number;
+  updatedArticlesCount: number;
+}> {
+  const site = getWebsite(websiteId);
+  if (!site || site.storage_type !== 'bunny') {
+    return { checkedLiveSlugs: 0, updatedArticlesCount: 0 };
+  }
+
+  const origins = Array.from(
+    new Set(
+      [
+        site.bunny_storage_zone ? `https://${site.bunny_storage_zone}.b-cdn.net` : '',
+        site.preview_url ? site.preview_url.replace(/\/+$/, '') : '',
+        getWebsiteActiveLiveUrl(site)
+      ].filter((u) => /^https?:\/\//i.test(u))
+    )
+  );
+  if (origins.length === 0) return { checkedLiveSlugs: 0, updatedArticlesCount: 0 };
+
+  const liveSlugs = new Set<string>();
+  const bust = `?t=${Date.now()}`;
+
+  // 1. Fetch posts-index.json from Bunny CDN
+  for (const origin of origins) {
+    try {
+      const resp = await fetch(`${origin}/posts-index.json${bust}`, {
+        headers: { 'Cache-Control': 'no-cache' }
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as unknown;
+        const list = Array.isArray(data)
+          ? data
+          : data && typeof data === 'object' && Array.isArray((data as { posts?: unknown[] }).posts)
+            ? (data as { posts: unknown[] }).posts
+            : [];
+        for (const item of list) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as { slug?: string; relPath?: string; url?: string };
+          const slug = String(rec.slug || '').trim().toLowerCase();
+          if (slug) liveSlugs.add(slug);
+          const rel = String(rec.relPath || rec.url || '').trim();
+          const m = rel.match(/\/([^/?#]+)\/?$/);
+          if (m && m[1]) liveSlugs.add(m[1].toLowerCase());
+        }
+        if (liveSlugs.size > 0) break;
+      }
+    } catch {
+      // try next origin
+    }
+  }
+
+  // 2. Also merge slugs from sitemap.xml / post-sitemap.xml
+  for (const sitemapFile of ['post-sitemap.xml', 'sitemap.xml']) {
+    for (const origin of origins) {
+      try {
+        const resp = await fetch(`${origin}/${sitemapFile}${bust}`, {
+          headers: { 'Cache-Control': 'no-cache' }
+        });
+        if (!resp.ok) continue;
+        const xml = await resp.text();
+        const locRe = /<loc>([^<]+)<\/loc>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = locRe.exec(xml)) !== null) {
+          try {
+            const u = new URL(m[1].trim());
+            const segs = u.pathname.split('/').filter(Boolean);
+            const last = segs[segs.length - 1];
+            if (last && !/\.(xml|html|json)$/i.test(last)) {
+              liveSlugs.add(decodeURIComponent(last).toLowerCase());
+            }
+          } catch {
+            // ignore invalid loc
+          }
+        }
+        break;
+      } catch {
+        // try next origin
+      }
+    }
+  }
+
+  if (liveSlugs.size === 0) {
+    return { checkedLiveSlugs: 0, updatedArticlesCount: 0 };
+  }
+
+  const articles = listArticles(websiteId);
+  let updatedArticlesCount = 0;
+  for (const art of articles) {
+    const slugLower = (art.slug || '').trim().toLowerCase();
+    if (!slugLower || !liveSlugs.has(slugLower)) continue;
+    const liveUrl = computeArticleLiveUrl(site, art.slug);
+    const needsUpdate =
+      art.publish_status !== 'PUBLISHED' ||
+      art.editorial_status !== 'published' ||
+      (liveUrl && art.published_url !== liveUrl) ||
+      (liveUrl && art.canonical !== liveUrl);
+    if (needsUpdate) {
+      updateArticleFields(websiteId, art.article_id, {
+        editorial_status: 'published',
+        publish_status: 'PUBLISHED',
+        published_url: liveUrl || art.published_url,
+        canonical: liveUrl || art.canonical,
+        deployment_status: art.deployment_status || 'bunny_live_verified'
+      });
+      updatedArticlesCount++;
+    }
+  }
+
+  return { checkedLiveSlugs: liveSlugs.size, updatedArticlesCount };
+}
+
 export function syncPublishedArticleUrlsForWebsite(site: WebsiteRecord): number {
   const articles = listArticles(site.website_id);
   let updated = 0;
@@ -579,7 +691,8 @@ export async function getBunnyPullZoneInfo(websiteId: string): Promise<BunnyPull
   } catch {
     // non-fatal
   }
-  const updatedArticlesCount = syncPublishedArticleUrlsForWebsite(nextSite);
+  const reconciled = await reconcileBunnyPublishedArticles(websiteId);
+  const updatedArticlesCount = Math.max(syncPublishedArticleUrlsForWebsite(nextSite), reconciled.updatedArticlesCount);
 
   return {
     websiteId,
