@@ -28,7 +28,8 @@ const EMPTY_SITE: WebsiteRecord = {
   publishing_status: 'active',
   template_id: 'NEWS01',
   template_version: '1.0.0',
-  route_pattern: '/news/{slug}'
+  route_pattern: '/news/{slug}',
+  origin_type: 'manual'
 };
 
 export function WebsitesView({ websites, onChanged }: Props) {
@@ -432,11 +433,40 @@ export function WebsitesView({ websites, onChanged }: Props) {
 
       {editing && (
         <div className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
-          <h3 className="text-sm font-bold text-slate-800">Thông tin Website</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                {editing.website_id ? `Cập nhật Website: ${editing.website_id}` : 'Tạo Website mới'}
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Phân biệt rõ website tự tạo trong CMS và website được convert từ WordPress → Static để quản lý Route &amp; Bunny chuẩn xác.
+              </p>
+            </div>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                editing.origin_type === 'wp_convert'
+                  ? 'bg-violet-100 text-violet-800'
+                  : 'bg-sky-100 text-sky-800'
+              }`}
+            >
+              {editing.origin_type === 'wp_convert' ? '⚡ Nguồn: Convert WordPress → Static' : '🌐 Nguồn: Tự tạo trong CMS'}
+            </span>
+          </div>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <Input label="Website ID *" value={editing.website_id} onChange={(v) => setEditing({ ...editing, website_id: v })} />
-            <Input label="Website Name" value={editing.website_name} onChange={(v) => setEditing({ ...editing, website_name: v })} />
-            <Input label="Domain (https://...)" value={editing.domain} onChange={(v) => setEditing({ ...editing, domain: v })} />
+            <Input label="Tên hiển thị (Website Name)" value={editing.website_name} onChange={(v) => setEditing({ ...editing, website_name: v })} />
+            <Input label="Domain chính (https://...)" value={editing.domain} onChange={(v) => setEditing({ ...editing, domain: v })} />
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Nguồn khởi tạo Website</label>
+              <select
+                value={editing.origin_type || 'manual'}
+                onChange={(e) => setEditing({ ...editing, origin_type: e.target.value as 'manual' | 'wp_convert' })}
+                className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
+              >
+                <option value="manual">🌐 Tự tạo mới từ tab Website</option>
+                <option value="wp_convert">⚡ Convert từ WordPress → Static</option>
+              </select>
+            </div>
             <div>
               <label className="text-xs font-semibold text-slate-600">Framework</label>
               <select
@@ -526,84 +556,135 @@ export function WebsitesView({ websites, onChanged }: Props) {
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-900 text-white">
             <tr>
-              <th className="px-4 py-3">Website ID</th>
-              <th className="px-4 py-3">Tên dự án</th>
-              <th className="px-4 py-3">Framework / Storage</th>
-              <th className="px-4 py-3">Đích lưu (Bunny / GitHub)</th>
-              <th className="px-4 py-3">Template</th>
+              <th className="px-4 py-3">Website &amp; Nguồn khởi tạo</th>
+              <th className="px-4 py-3">Domain &amp; Bunny CDN</th>
+              <th className="px-4 py-3">Chế độ Dữ liệu &amp; Bài viết</th>
+              <th className="px-4 py-3">Template &amp; Route</th>
               <th className="px-4 py-3 text-right">Thao tác</th>
             </tr>
           </thead>
           <tbody className="divide-y">
+            {websites.length === 0 && (
+              <tr>
+                <td colSpan={5} className="px-6 py-10 text-center text-slate-500">
+                  Chưa có Website nào. Bạn có thể bấm <strong>+ Thêm Website</strong> ở góc phải, dùng tab <strong>Convert WP → Static</strong>, hoặc dán <strong>Mã mời Workspace</strong> trong Cài đặt để tải dữ liệu từ nhóm.
+                </td>
+              </tr>
+            )}
             {websites.map((w) => (
               <tr key={w.website_id} className="hover:bg-slate-50">
-                <td className="px-4 py-3 font-mono font-bold text-slate-900">{w.website_id}</td>
                 <td className="px-4 py-3">
-                  <div className="font-semibold text-slate-800">{w.website_name}</div>
-                  <div className="text-[11px] text-slate-600">{w.domain || '(Chưa có domain)'}</div>
-                  {w.storage_type === 'bunny' && (() => {
-                    const bcdn =
-                      (w.preview_url && w.preview_url.includes('.b-cdn.net') ? w.preview_url : '') ||
-                      (w.bunny_storage_zone ? `https://${w.bunny_storage_zone}.b-cdn.net` : '');
-                    const usingCustom = Boolean(
-                      w.domain && !w.domain.toLowerCase().includes('.b-cdn.net')
-                    );
-                    return bcdn ? (
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                        <span className="font-mono text-slate-400">Gốc: {bcdn.replace(/^https?:\/\//, '')}</span>
-                        {usingCustom ? (
-                          <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700 ring-1 ring-emerald-200">
-                            Đang dùng Custom Domain
-                          </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-bold text-slate-900">{w.website_id}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        w.origin_type === 'wp_convert'
+                          ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-200'
+                          : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
+                      }`}
+                    >
+                      {w.origin_type === 'wp_convert' ? '⚡ Convert WP' : '🌐 Tự tạo CMS'}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 font-semibold text-slate-800">{w.website_name}</div>
+                  <div className="mt-0.5 text-[10px] uppercase text-slate-400">
+                    {w.framework} / {w.storage_type}
+                  </div>
+                </td>
+                <td className="px-4 py-3">
+                  <div className="font-semibold text-slate-800">{w.domain || '(Chưa gắn domain chính)'}</div>
+                  {w.storage_type === 'bunny' ? (
+                    <div className="mt-1 space-y-1">
+                      <div className="font-mono text-[11px] text-slate-600">
+                        Zone: <strong>{w.bunny_storage_zone || '(chưa có)'}</strong> ({w.bunny_region || 'sg'})
+                        {w.bunny_pull_zone_id ? ` · PZ #${w.bunny_pull_zone_id}` : ''}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                        {w.bunny_cdn_url ? (
+                          <a
+                            href={w.bunny_cdn_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 font-mono text-indigo-600 hover:underline"
+                          >
+                            {w.bunny_cdn_url.replace(/^https?:\/\//, '')} <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
                         ) : (
-                          <span className="rounded-full bg-sky-50 px-1.5 py-0.5 font-semibold text-sky-700 ring-1 ring-sky-200">
-                            Đang dùng .b-cdn.net
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700">
+                            Chưa khởi tạo Bunny
                           </span>
                         )}
                       </div>
-                    ) : null;
-                  })()}
-                </td>
-                <td className="px-4 py-3">
-                  <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold uppercase">
-                    {w.framework} / {w.storage_type}
-                  </span>
-                </td>
-                <td className="px-4 py-3 font-mono text-slate-600">
-                  {w.storage_type === 'bunny' ? `Bunny: ${w.bunny_storage_zone} (${w.bunny_region})` : `GitHub: ${w.github_repo}`}
-                </td>
-                <td className="px-4 py-3">
-                  <div className="font-mono font-semibold text-indigo-700">
-                    {w.active_template_name || w.template_id || 'NEWS01'}
-                    {w.template_version ? <span className="text-slate-400">@{w.template_version}</span> : null}
-                  </div>
-                  {w.static_folder_path && (
-                    <div className="mt-0.5 max-w-[220px] truncate font-mono text-[10px] text-slate-500" title={w.static_folder_path}>
-                      📁 {w.static_folder_path}
                     </div>
+                  ) : (
+                    <div className="mt-1 font-mono text-[11px] text-slate-600">GitHub: {w.github_repo || '(chưa điền)'}</div>
                   )}
+                </td>
+                <td className="px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {w.has_local_static ? (
+                      <span
+                        title={`Thư mục Static trên máy này: ${w.static_folder_path}`}
+                        className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200"
+                      >
+                        💻 Local + ☁ Bunny
+                      </span>
+                    ) : w.bunny_storage_zone ? (
+                      <span
+                        title="Máy này chưa có thư mục Static Local — tự động ưu tiên hiển thị ảnh/CSS và xuất bản trực tiếp qua Bunny CDN."
+                        className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-indigo-200"
+                      >
+                        ☁ Ưu tiên Bunny CDN
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                        Chưa có Bunny / Static
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1.5 text-[11px] text-slate-600">
+                    Tổng <strong>{w.stats.total}</strong> · Duyệt <strong className="text-amber-700">{w.stats.approved}</strong> · Live{' '}
+                    <strong className="text-emerald-700">{w.stats.published}</strong>
+                  </div>
+                </td>
+                <td className="px-4 py-3">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-semibold text-indigo-700">
+                      {w.active_template_name || w.template_id || 'NEWS01'}
+                    </span>
+                    {w.template_ready ? (
+                      <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                        Sẵn sàng
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                        Thiếu {w.template_missing_count || 1} mục
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-slate-500">Route: {w.route_pattern || '/news/{slug}'}</div>
                 </td>
                 <td className="px-4 py-3 text-right whitespace-nowrap">
                   {w.storage_type === 'bunny' && (
                     <button
                       disabled={provisioningId === w.website_id}
                       onClick={() => void handleProvisionBunny(w)}
-                      title="Tự động tạo Storage Zone + Pull Zone CDN trên Bunny, tự lấy Password và đồng bộ lên D1 (không cần vào Bunny Dashboard)"
-                      className="mr-2 rounded bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                      title="Tự động tạo hoặc đồng bộ lại Storage Zone + Pull Zone CDN trên Bunny & mã hóa Password lên Worker D1"
+                      className="mr-1.5 rounded bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
                     >
                       {provisioningId === w.website_id ? (
                         <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <Cloud className="mr-1 inline h-3.5 w-3.5" />
                       )}
-                      {w.bunny_pull_zone_id ? 'Đồng bộ Bunny' : 'Tạo Bunny Auto'}
+                      {w.bunny_pull_zone_id ? 'Cấu hình Bunny Auto' : 'Khởi tạo Bunny (1-Click)'}
                     </button>
                   )}
                   {w.storage_type === 'bunny' && (
                     <button
                       onClick={() => void openBunnyDomainsPanel(w.website_id)}
                       title="Quản lý trang gốc .b-cdn.net, gắn Custom Domain riêng và cài đặt chứng chỉ SSL/HTTPS trên Bunny"
-                      className="mr-2 rounded bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800 hover:bg-indigo-100"
+                      className="mr-1.5 rounded bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800 hover:bg-indigo-100"
                     >
                       <ShieldCheck className="mr-1 inline h-3.5 w-3.5" /> Domain &amp; SSL
                     </button>
@@ -611,21 +692,22 @@ export function WebsitesView({ websites, onChanged }: Props) {
                   {w.storage_type === 'bunny' && (
                     <button
                       onClick={() => void handlePurge(w.website_id)}
-                      title="Xóa toàn bộ cache Bunny CDN Pull Zone"
-                      className="mr-2 rounded bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-100"
+                      title="Xóa toàn bộ cache Bunny CDN Pull Zone để web live nhận giao diện/bài viết mới ngay"
+                      className="mr-1.5 rounded bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-100"
                     >
-                      <Zap className="mr-1 inline h-3.5 w-3.5" /> Purge Cache
+                      <Zap className="mr-1 inline h-3.5 w-3.5" /> Xóa Cache CDN
                     </button>
                   )}
                   <button
                     onClick={() => setEditing(w)}
-                    className="mr-2 rounded bg-slate-100 px-2.5 py-1 font-semibold hover:bg-slate-200"
+                    className="mr-1.5 rounded bg-slate-100 px-2.5 py-1 font-semibold hover:bg-slate-200"
                   >
-                    <Globe className="mr-1 inline h-3.5 w-3.5" /> Sửa
+                    <Globe className="mr-1 inline h-3.5 w-3.5" /> Chỉnh sửa
                   </button>
                   <button
                     onClick={() => handleDelete(w.website_id)}
                     className="rounded bg-red-50 px-2 py-1 text-red-600 hover:bg-red-100"
+                    title="Xóa website"
                   >
                     <Trash2 className="inline h-3.5 w-3.5" />
                   </button>

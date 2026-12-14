@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   FolderOpen,
+  Globe,
   HardDrive,
   LayoutTemplate,
   Library,
@@ -30,14 +31,20 @@ import type {
   TemplateWorkflowAnalysis,
   WebsiteTemplateRecord
 } from '../../../server/services/templates.js';
+import type {
+  CrawlRenderMode,
+  CrawlTargetPart,
+  CrawlTemplateResult
+} from '../../../server/services/templateCrawler.js';
 import { api, type WebsiteWithStats } from '../api.js';
 
 interface Props {
   websites: WebsiteWithStats[];
   onWebsitesChanged?: () => void;
+  remoteChangeVersion?: number;
 }
 
-type StudioTab = 'workflow' | 'preview' | 'source' | 'library';
+type StudioTab = 'workflow' | 'crawler' | 'preview' | 'source' | 'library';
 type SourceFileTab = 'post' | 'card' | 'home' | 'archive';
 type PreviewDevice = 'desktop' | 'tablet' | 'mobile';
 
@@ -77,39 +84,67 @@ const PRESET_CARDS: Array<{ id: string; title: string; tag: string; desc: string
 const PLACEHOLDERS: Record<SourceFileTab, Array<{ tag: string; desc: string }>> = {
   post: [
     { tag: '{{SEO_HEAD}}', desc: 'Title, Meta, Canonical, OG, JSON-LD' },
+    { tag: '{{POST_BREADCRUMBS}}', desc: 'Breadcrumb chuẩn WP (Trang chủ / Chuyên mục / Bài)' },
+    { tag: '{{POST_ID}}', desc: 'Mã bài viết (WP Post ID)' },
     { tag: '{{POST_TITLE}}', desc: 'Tiêu đề H1 bài viết' },
-    { tag: '{{POST_EXCERPT}}', desc: 'Đoạn tóm tắt ngắn' },
+    { tag: '{{POST_SLUG}}', desc: 'Slug đường dẫn bài viết' },
+    { tag: '{{POST_URL}}', desc: 'URL đầy đủ (Canonical)' },
+    { tag: '{{POST_EXCERPT}}', desc: 'Đoạn tóm tắt ngắn (Sapo)' },
     { tag: '{{POST_CONTENT}}', desc: 'Toàn bộ nội dung blocks bài viết' },
-    { tag: '{{POST_IMAGE}}', desc: 'Ảnh đại diện bài viết' },
+    { tag: '{{POST_IMAGE}}', desc: 'Ảnh đại diện (Featured Image)' },
+    { tag: '{{POST_IMAGE_ALT}}', desc: 'Thuộc tính Alt ảnh đại diện' },
+    { tag: '{{POST_IMAGE_CAPTION}}', desc: 'Chú thích ảnh đại diện' },
+    { tag: '{{POST_IMAGE_CREDIT}}', desc: 'Nguồn ảnh đại diện' },
     { tag: '{{POST_CATEGORY}}', desc: 'Tên chuyên mục' },
-    { tag: '{{POST_AUTHOR}}', desc: 'Tác giả' },
-    { tag: '{{POST_DATE}}', desc: 'Ngày đăng' },
-    { tag: '{{RELATED_POSTS}}', desc: 'Khối lưới Bài viết liên quan' }
+    { tag: '{{POST_CATEGORY_SLUG}}', desc: 'Slug chuyên mục' },
+    { tag: '{{POST_CATEGORY_URL}}', desc: 'Link lọc theo chuyên mục' },
+    { tag: '{{POST_TAGS}}', desc: 'Danh sách thẻ Tags (HTML pills)' },
+    { tag: '{{POST_AUTHOR}}', desc: 'Tên tác giả' },
+    { tag: '{{POST_AUTHOR_ROLE}}', desc: 'Chức danh tác giả (từ Settings)' },
+    { tag: '{{POST_DATE}}', desc: 'Ngày đăng (DD/MM/YYYY)' },
+    { tag: '{{POST_DATE_ISO}}', desc: 'Ngày đăng ISO-8601 (thẻ <time>)' },
+    { tag: '{{POST_MODIFIED_DATE}}', desc: 'Ngày cập nhật gần nhất' },
+    { tag: '{{POST_READING_TIME}}', desc: 'Thời gian đọc ước tính' },
+    { tag: '{{RELATED_POSTS}}', desc: 'Khối lưới Bài viết liên quan' },
+    { tag: '{{SITE_NAME}}', desc: 'Tên website' },
+    { tag: '{{SITE_URL}}', desc: 'Tên miền gốc website' }
   ],
   card: [
     { tag: '{{CARD_URL}}', desc: 'Link bài viết (đúng Slug WP)' },
+    { tag: '{{CARD_FULL_URL}}', desc: 'Link đầy đủ kèm domain' },
     { tag: '{{CARD_IMAGE}}', desc: 'Ảnh thumbnail của card' },
-    { tag: '{{CARD_ALT}}', desc: 'Alt ảnh' },
+    { tag: '{{CARD_ALT}}', desc: 'Alt ảnh đại diện' },
     { tag: '{{CARD_TITLE}}', desc: 'Tiêu đề bài viết' },
-    { tag: '{{CARD_EXCERPT}}', desc: 'Mô tả ngắn' },
-    { tag: '{{CARD_DATE}}', desc: 'Ngày đăng' },
-    { tag: '{{CARD_CATEGORY}}', desc: 'Chuyên mục' }
+    { tag: '{{CARD_EXCERPT}}', desc: 'Mô tả ngắn (Excerpt)' },
+    { tag: '{{CARD_CATEGORY}}', desc: 'Chuyên mục chính' },
+    { tag: '{{CARD_CATEGORY_URL}}', desc: 'Link chuyên mục' },
+    { tag: '{{CARD_AUTHOR}}', desc: 'Tên tác giả' },
+    { tag: '{{CARD_DATE}}', desc: 'Ngày đăng (DD/MM/YYYY)' },
+    { tag: '{{CARD_DATE_ISO}}', desc: 'Ngày đăng ISO-8601' },
+    { tag: '{{CARD_READING_TIME}}', desc: 'Thời gian đọc ước tính' },
+    { tag: '{{CARD_TAGS}}', desc: 'Thẻ Tags HTML' },
+    { tag: '{{CARD_TAGS_TEXT}}', desc: 'Chuỗi Tags (cho data-pcms-tags)' }
   ],
   home: [
     { tag: '{{SITE_NAME}}', desc: 'Tên website' },
+    { tag: '{{SITE_URL}}', desc: 'URL gốc website' },
+    { tag: '{{ARCHIVE_URL}}', desc: 'Đường dẫn trang Tin tức (/tin-tuc/)' },
     { tag: '{{NEWS_GRID_CARDS}}', desc: 'Vị trí chèn Grid Loop Cards tin mới nhất' }
   ],
   archive: [
     { tag: '{{SEO_HEAD}}', desc: 'Title, Meta, Canonical trang Tin tức' },
     { tag: '{{SITE_NAME}}', desc: 'Tên website' },
     { tag: '{{ARCHIVE_TITLE}}', desc: 'Tiêu đề H1 trang Tin tức' },
+    { tag: '{{ARCHIVE_TOTAL_POSTS}}', desc: 'Tổng số bài viết' },
+    { tag: '{{ARCHIVE_PAGE_CURRENT}}', desc: 'Số trang hiện tại' },
+    { tag: '{{ARCHIVE_PAGE_TOTAL}}', desc: 'Tổng số trang' },
     { tag: '{{ARCHIVE_CATEGORIES}}', desc: 'Nút lọc Chuyên mục tức thì' },
     { tag: '{{ARCHIVE_GRID_CARDS}}', desc: 'Lưới danh sách bài viết của trang hiện tại' },
     { tag: '{{ARCHIVE_PAGINATION}}', desc: 'Thanh phân trang (1, 2, 3...)' }
   ]
 };
 
-export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
+export function TemplateStudioView({ websites, onWebsitesChanged, remoteChangeVersion = 0 }: Props) {
   const [websiteId, setWebsiteId] = useState(websites[0]?.website_id || '');
   const [tpl, setTpl] = useState<WebsiteTemplateRecord | null>(null);
   const [workflow, setWorkflow] = useState<TemplateWorkflowAnalysis | null>(null);
@@ -127,6 +162,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
   const [studioTab, setStudioTab] = useState<StudioTab>('workflow');
   const [previewTarget, setPreviewTarget] = useState<'post' | 'home' | 'archive'>('post');
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('desktop');
+  const [previewSource, setPreviewSource] = useState<'bunny' | 'local'>('bunny');
   const [sourceTab, setSourceTab] = useState<SourceFileTab>('post');
   const [previewNonce, setPreviewNonce] = useState(1);
   const [forceRawPreview, setForceRawPreview] = useState(false);
@@ -138,6 +174,17 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [extractReport, setExtractReport] = useState<string[]>([]);
+
+  // Universal AI Website Template Crawler state
+  const [crawlSourceUrl, setCrawlSourceUrl] = useState('');
+  const [crawlArchiveUrl, setCrawlArchiveUrl] = useState('');
+  const [crawlPostUrl, setCrawlPostUrl] = useState('');
+  const [crawlRenderMode, setCrawlRenderMode] = useState<CrawlRenderMode>('auto');
+  const [crawlTargets, setCrawlTargets] = useState<CrawlTargetPart[]>(['card', 'archive', 'post', 'home']);
+  const [crawlStyleNotes, setCrawlStyleNotes] = useState('');
+  const [crawlSaveToLib, setCrawlSaveToLib] = useState(true);
+  const [crawlLibName, setCrawlLibName] = useState('');
+  const [crawlResult, setCrawlResult] = useState<CrawlTemplateResult | null>(null);
 
   const loadLibrary = useCallback(async () => {
     const res = await api.listSavedTemplates();
@@ -181,6 +228,14 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
   useEffect(() => {
     if (websiteId) void loadTemplate(websiteId, true);
   }, [websiteId, loadTemplate]);
+
+  // Auto-reload Template Studio whenever Cloud D1 pulls a remote update from another machine
+  useEffect(() => {
+    if (remoteChangeVersion > 0 && websiteId) {
+      void loadTemplate(websiteId, false);
+      void loadLibrary();
+    }
+  }, [remoteChangeVersion, websiteId, loadTemplate, loadLibrary]);
 
   if (!tpl) return <div className="p-8 text-sm text-slate-500">Đang tải Template Studio...</div>;
 
@@ -344,6 +399,53 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
     }
   }
 
+  function toggleCrawlTarget(part: CrawlTargetPart) {
+    setCrawlTargets((prev) =>
+      prev.includes(part) ? (prev.length > 1 ? prev.filter((x) => x !== part) : prev) : [...prev, part]
+    );
+  }
+
+  async function handleCrawlFromUrl() {
+    if (!websiteId) return;
+    if (!crawlSourceUrl.trim()) {
+      setMsg('Lỗi: Vui lòng nhập URL website mẫu cần AI crawl.');
+      return;
+    }
+    setBusy('AI đang crawl giao diện (hỗ trợ Static / WordPress / React / Next.js) & sinh bộ Template chuẩn WP...');
+    setMsg('');
+    try {
+      const res = await api.crawlTemplateFromUrl(websiteId, {
+        sourceUrl: crawlSourceUrl.trim(),
+        archiveUrl: crawlArchiveUrl.trim() || undefined,
+        samplePostUrl: crawlPostUrl.trim() || undefined,
+        renderMode: crawlRenderMode,
+        targets: crawlTargets,
+        styleNotes: crawlStyleNotes.trim() || undefined,
+        archivePath: tpl?.archive_path || '/tin-tuc/',
+        archivePerPage: tpl?.archive_per_page || 9,
+        homeGridLimit: tpl?.home_grid_limit || 6,
+        relatedLimit: tpl?.related_limit || 4,
+        saveToLibrary: crawlSaveToLib,
+        libraryName: crawlLibName.trim() || undefined
+      });
+      setTpl(res.template);
+      setCrawlResult(res);
+      setExtractReport(res.report);
+      syncUiFromWorkflow(res.workflow, false);
+      if (res.savedLibraryItem) await loadLibrary();
+      setPreviewNonce((n) => n + 1);
+      setMsg(
+        `Đã crawl & tạo bộ Template từ ${crawlSourceUrl.trim()} (${res.detectedTech.framework}${
+          res.usedAi ? ' · AI Synthesized' : ' · Token Fallback'
+        })!`
+      );
+    } catch (err) {
+      setMsg(`Lỗi AI Crawl Website: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function handleAutoFixSlots() {
     if (!tpl) return;
     setBusy('Đang kiểm tra & tự bổ sung các Slot còn thiếu...');
@@ -432,7 +534,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
   const activeTplName =
     library.find((t) => t.id === tpl.active_template_id)?.name ||
     (tpl.active_template_id === 'CUSTOM' ? 'Custom riêng của web' : tpl.active_template_id);
-  const previewUrl = `/api/templates/${encodeURIComponent(websiteId)}/preview/${previewTarget}?v=${previewNonce}`;
+  const previewUrl = `/api/templates/${encodeURIComponent(websiteId)}/preview/${previewTarget}?source=${previewSource}&v=${previewNonce}`;
   const previewWidthClass =
     previewDevice === 'mobile' ? 'w-[390px]' : previewDevice === 'tablet' ? 'w-[768px]' : 'w-full';
 
@@ -499,7 +601,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
             onClick={handleSaveForWebsite}
             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
           >
-            <Save className="h-3.5 w-3.5" /> Lưu
+            <Save className="h-3.5 w-3.5" /> Lưu Template (D1)
           </button>
           <button
             disabled={Boolean(busy) || stage !== 'ready' || !workflow?.sources.hasLocalFolder}
@@ -516,7 +618,7 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
             className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:from-rose-700 hover:to-pink-700 disabled:opacity-40"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}
-            Đẩy lên Bunny
+            Xuất bản Template Live
           </button>
         </div>
       </div>
@@ -551,6 +653,83 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
         </div>
       )}
 
+      {/* Smart Readiness & Missing-Info Checklist (Auto-guides new users & Bunny-first machines) */}
+      {workflow?.readinessChecklist && workflow.readinessChecklist.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+              <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+              Kiểm tra tình trạng đồng bộ &amp; sẵn sàng Template
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-slate-500">Nguồn tải CSS/Ảnh Xem thử:</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewSource('bunny');
+                  setPreviewNonce((n) => n + 1);
+                }}
+                className={`rounded-md px-2 py-0.5 font-semibold ${
+                  previewSource === 'bunny'
+                    ? 'bg-indigo-600 text-white'
+                    : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                ☁ Ưu tiên Bunny CDN
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewSource('local');
+                  setPreviewNonce((n) => n + 1);
+                }}
+                className={`rounded-md px-2 py-0.5 font-semibold ${
+                  previewSource === 'local'
+                    ? 'bg-slate-900 text-white'
+                    : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                💻 Local Static
+              </button>
+              {workflow.missingParts.length > 0 && (
+                <button
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() => void handleAutoFixSlots()}
+                  className="ml-1 inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-0.5 font-bold text-white hover:bg-amber-600 disabled:opacity-50"
+                >
+                  <Wrench className="h-3 w-3" /> Tự điền {workflow.missingParts.length} phần thiếu
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-4">
+            {workflow.readinessChecklist.map((item) => (
+              <div
+                key={item.key}
+                className={`rounded-lg border px-2.5 py-2 text-[11px] ${
+                  item.ok
+                    ? 'border-emerald-200/80 bg-emerald-50/40 text-emerald-950'
+                    : item.severity === 'error'
+                      ? 'border-rose-200 bg-rose-50/60 text-rose-950'
+                      : 'border-amber-200 bg-amber-50/60 text-amber-950'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 font-bold">
+                  {item.ok ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  ) : (
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  )}
+                  <span className="truncate">{item.label}</span>
+                </div>
+                <p className="mt-0.5 text-[10px] leading-snug opacity-85">{item.hint}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {(busy || msg) && (
         <div
           className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium ${
@@ -582,6 +761,15 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
               {stage !== 'ready' && (
                 <span className="ml-0.5 h-2 w-2 rounded-full bg-amber-400" />
               )}
+            </button>
+            <button
+              onClick={() => setStudioTab('crawler')}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                studioTab === 'crawler' ? 'bg-indigo-600 text-white shadow-xs' : 'text-indigo-700 hover:bg-indigo-50'
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              AI Crawl Web mẫu
             </button>
             <button
               onClick={() => {
@@ -1344,6 +1532,294 @@ export function TemplateStudioView({ websites, onWebsitesChanged }: Props) {
                 })}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* TAB: UNIVERSAL AI WEBSITE TEMPLATE CRAWLER (Static / WP / React / Next.js / Vue / Webflow) */}
+        {studioTab === 'crawler' && (
+          <div className="space-y-5 p-5">
+            <div className="rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50/80 via-white to-sky-50/70 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                    <Sparkles className="h-3 w-3" /> Universal AI Template Cloner
+                  </div>
+                  <h2 className="mt-1.5 text-base font-bold text-slate-900">
+                    Crawl &amp; tạo bộ Template từ bất kỳ Website nào (Static HTML, WordPress, React, Next.js, Vue, Webflow...)
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    AI sẽ tự động đọc DOM thực tế (tự kích hoạt Chrome Headless nếu là web React/SPA), trích xuất bảng màu, font chữ,
+                    bố cục <strong>Card Grid Post Loop</strong>, <strong>Trang Tin tức + Phân trang JS/CSS</strong>,{' '}
+                    <strong>Trang Bài viết chi tiết</strong> và <strong>Khối Tin liên quan</strong> rồi gắn đầy đủ các trường động chuẩn WordPress.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              {/* Left 2 cols: Crawl Inputs */}
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 lg:col-span-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-800">
+                    1. URL Website mẫu chính (Trang chủ hoặc Trang Tin tức) <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="url"
+                    value={crawlSourceUrl}
+                    onChange={(e) => setCrawlSourceUrl(e.target.value)}
+                    placeholder="https://example.com hoặc https://example.com/tin-tuc"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      URL Trang Tin tức / Archive riêng (tùy chọn)
+                    </label>
+                    <input
+                      type="url"
+                      value={crawlArchiveUrl}
+                      onChange={(e) => setCrawlArchiveUrl(e.target.value)}
+                      placeholder="https://example.com/blog (để học Grid & Phân trang)"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      URL 1 Bài viết mẫu chi tiết (tùy chọn)
+                    </label>
+                    <input
+                      type="url"
+                      value={crawlPostUrl}
+                      onChange={(e) => setCrawlPostUrl(e.target.value)}
+                      placeholder="https://example.com/bai-viet-mau (để học Bài chi tiết & Tin liên quan)"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Cơ chế đọc trang (hỗ trợ React / SPA)
+                    </label>
+                    <select
+                      value={crawlRenderMode}
+                      onChange={(e) => setCrawlRenderMode(e.target.value as CrawlRenderMode)}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="auto">Tự động (Static tải nhanh · React/Next/Vue tự bật Chrome Headless)</option>
+                      <option value="headless_chrome">Bắt buộc Chrome Headless (Chạy full JS cho SPA phức tạp)</option>
+                      <option value="fetch_only">Chỉ tải HTML trực tiếp (Nhanh cho Static / WordPress)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Ghi chú phong cách cho AI (tùy chọn)
+                    </label>
+                    <input
+                      type="text"
+                      value={crawlStyleNotes}
+                      onChange={(e) => setCrawlStyleNotes(e.target.value)}
+                      placeholder="VD: Card 3 cột bo góc 14px, phân trang tối giản, có thanh tìm kiếm..."
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    2. Thành phần Template cần AI sinh &amp; gắn trường động chuẩn WP
+                  </label>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {(
+                      [
+                        { id: 'card', label: 'Card Post Loop', sub: 'Thẻ bài viết (Grid/Related)' },
+                        { id: 'archive', label: 'Trang Tin tức', sub: 'Lọc chuyên mục + Phân trang JS' },
+                        { id: 'post', label: 'Trang Bài viết', sub: 'Full WP fields + Tin liên quan' },
+                        { id: 'home', label: 'Trang Chủ', sub: 'Header/Footer + Grid mới nhất' }
+                      ] as Array<{ id: CrawlTargetPart; label: string; sub: string }>
+                    ).map((item) => {
+                      const active = crawlTargets.includes(item.id);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => toggleCrawlTarget(item.id)}
+                          className={`rounded-lg border p-2.5 text-left transition ${
+                            active
+                              ? 'border-indigo-500 bg-indigo-50/70 text-indigo-950'
+                              : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between text-xs font-bold">
+                            <span>{item.label}</span>
+                            <span>{active ? '✓' : '+'}</span>
+                          </div>
+                          <div className="mt-0.5 text-[10px] opacity-80">{item.sub}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={crawlSaveToLib}
+                        onChange={(e) => setCrawlSaveToLib(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-600"
+                      />
+                      Lưu bản sao vào Thư viện dùng chung (D1)
+                    </label>
+                    {crawlSaveToLib && (
+                      <input
+                        type="text"
+                        value={crawlLibName}
+                        onChange={(e) => setCrawlLibName(e.target.value)}
+                        placeholder="Tên mẫu (để trống = tự đặt theo domain)"
+                        className="rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none"
+                      />
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={Boolean(busy) || !crawlSourceUrl.trim()}
+                    onClick={() => void handleCrawlFromUrl()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                    Bắt đầu AI Crawl &amp; Tạo Template
+                  </button>
+                </div>
+              </div>
+
+              {/* Right col: WP Dynamic Fields Coverage Guide */}
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="text-xs font-bold text-slate-900">
+                  Trường dữ liệu động chuẩn WordPress được hỗ trợ tự động
+                </div>
+                <div className="space-y-2 text-[11px] text-slate-600">
+                  <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                    <div className="font-bold text-slate-800">Bài viết chi tiết (Single Post)</div>
+                    <div className="mt-1 font-mono text-[10px] leading-relaxed text-indigo-700">
+                      {'{{POST_BREADCRUMBS}}, {{POST_TITLE}}, {{POST_EXCERPT}}, {{POST_CONTENT}}, {{POST_IMAGE}}, {{POST_IMAGE_CAPTION}}, {{POST_CATEGORY}}, {{POST_TAGS}}, {{POST_AUTHOR}}, {{POST_AUTHOR_ROLE}}, {{POST_DATE}}, {{POST_MODIFIED_DATE}}, {{POST_READING_TIME}}, {{RELATED_POSTS}}'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                    <div className="font-bold text-slate-800">Thẻ Grid Card &amp; Tin liên quan</div>
+                    <div className="mt-1 font-mono text-[10px] leading-relaxed text-sky-700">
+                      {'{{CARD_URL}}, {{CARD_IMAGE}}, {{CARD_ALT}}, {{CARD_CATEGORY}}, {{CARD_TITLE}}, {{CARD_EXCERPT}}, {{CARD_AUTHOR}}, {{CARD_DATE}}, {{CARD_READING_TIME}}, {{CARD_TAGS}}'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                    <div className="font-bold text-slate-800">Trang Tin tức &amp; Phân trang JS/CSS</div>
+                    <div className="mt-1 font-mono text-[10px] leading-relaxed text-emerald-700">
+                      {'{{ARCHIVE_TITLE}}, {{ARCHIVE_TOTAL_POSTS}}, {{ARCHIVE_PAGE_CURRENT}}/{{ARCHIVE_PAGE_TOTAL}}, {{ARCHIVE_CATEGORIES}}, {{ARCHIVE_GRID_CARDS}}, {{ARCHIVE_PAGINATION}}'}
+                    </div>
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      Tự động nhúng bộ điều khiển lọc chuyên mục, tìm kiếm nhanh &amp; phân trang hoạt động ngay trên Static/Bunny CDN.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Crawl Result Summary */}
+            {crawlResult && (
+              <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                      <CheckCircle2 className="h-3 w-3" /> Crawl thành công
+                    </span>
+                    <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-800 ring-1 ring-slate-200">
+                      Công nghệ: {crawlResult.detectedTech.framework}
+                    </span>
+                    {crawlResult.detectedTech.usedHeadlessChrome && (
+                      <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
+                        Chrome Headless JS
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200">
+                      Màu gốc:
+                      <span
+                        className="inline-block h-3 w-3 rounded-full border border-slate-300"
+                        style={{ backgroundColor: crawlResult.detectedTech.primaryColor }}
+                      />
+                      <code>{crawlResult.detectedTech.primaryColor}</code>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewTarget('archive');
+                        setStudioTab('preview');
+                        setPreviewNonce((n) => n + 1);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      <Eye className="h-3.5 w-3.5" /> Xem thử Trang Tin tức
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewTarget('post');
+                        setStudioTab('preview');
+                        setPreviewNonce((n) => n + 1);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                      <Eye className="h-3.5 w-3.5" /> Xem thử Bài viết
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudioTab('source')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      <Code2 className="h-3.5 w-3.5" /> Sửa Source HTML
+                    </button>
+                  </div>
+                </div>
+
+                <ul className="space-y-1 text-xs text-slate-700">
+                  {crawlResult.report.map((line, idx) => (
+                    <li key={idx}>• {line}</li>
+                  ))}
+                </ul>
+
+                <div className="grid grid-cols-1 gap-2 pt-1 md:grid-cols-2 xl:grid-cols-4">
+                  {(
+                    [
+                      ['Card Loop', crawlResult.dynamicFieldsMapped.card],
+                      ['Trang Tin tức', crawlResult.dynamicFieldsMapped.archive],
+                      ['Bài viết chi tiết', crawlResult.dynamicFieldsMapped.post],
+                      ['Trang chủ', crawlResult.dynamicFieldsMapped.home]
+                    ] as Array<[string, string[]]>
+                  ).map(([label, tags]) => (
+                    <div key={label} className="rounded-lg border border-emerald-200/80 bg-white p-2.5 text-[11px]">
+                      <div className="font-bold text-slate-800">
+                        {label} ({tags.length} trường động)
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {tags.slice(0, 8).map((t) => (
+                          <span key={t} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-700">
+                            {t}
+                          </span>
+                        ))}
+                        {tags.length > 8 && (
+                          <span className="text-[10px] text-slate-400">+{tags.length - 8}</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

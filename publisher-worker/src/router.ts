@@ -39,8 +39,10 @@ export function createRouter(deps: AppDependencies = {}) {
       return jsonResp({
         ok: true,
         service: 'postcms-publisher-worker',
-        api_version: '1.0',
-        persistence: env.DB ? 'd1' : 'memory'
+        api_version: '1.1',
+        persistence: env.DB ? 'd1' : 'memory',
+        server_time: new Date().toISOString(),
+        server_timestamp_sec: Math.floor(Date.now() / 1000)
       });
     }
 
@@ -287,31 +289,36 @@ export function createRouter(deps: AppDependencies = {}) {
 
       // POST /api/v1/cms/sync/pull (Realtime multi-device D1 CMS pull — HMAC-signed body)
       if (method === 'POST' && pathname === '/api/v1/cms/sync/pull') {
-        const parsed = rawBody ? (parseJsonBody(rawBody) as { since?: string; limit?: number }) : {};
+        const parsed = rawBody ? (parseJsonBody(rawBody) as { since?: string; since_seq?: number; limit?: number }) : {};
         const since = String(parsed.since || '').trim();
+        const sinceSeq = typeof parsed.since_seq === 'number' && Number.isFinite(parsed.since_seq) ? parsed.since_seq : undefined;
         const limit = Number(parsed.limit || 200);
-        const result = await store.listCmsSyncRecords(since, limit);
+        const result = await store.listCmsSyncRecords(since, limit, sinceSeq);
         return jsonResp(
           {
             ok: true,
             records: result.records,
             has_more: result.has_more,
+            last_seq: result.last_seq,
             server_time: new Date().toISOString()
           },
           200
         );
       }
 
-      // GET /api/v1/cms/sync?since=<iso>&limit=<n> (Alias)
+      // GET /api/v1/cms/sync?since=<iso>&since_seq=<n>&limit=<n> (Alias)
       if (method === 'GET' && pathname === '/api/v1/cms/sync') {
         const since = (url.searchParams.get('since') || '').trim();
+        const rawSeq = url.searchParams.get('since_seq');
+        const sinceSeq = rawSeq !== null && rawSeq !== '' && Number.isFinite(Number(rawSeq)) ? Number(rawSeq) : undefined;
         const limit = Number(url.searchParams.get('limit') || '200');
-        const result = await store.listCmsSyncRecords(since, limit);
+        const result = await store.listCmsSyncRecords(since, limit, sinceSeq);
         return jsonResp(
           {
             ok: true,
             records: result.records,
             has_more: result.has_more,
+            last_seq: result.last_seq,
             server_time: new Date().toISOString()
           },
           200
@@ -356,7 +363,7 @@ export function createRouter(deps: AppDependencies = {}) {
           });
         }
         const result = await store.upsertCmsSyncRecords(valid);
-        return jsonResp({ ok: true, accepted: result.accepted, server_time: result.server_time }, 200);
+        return jsonResp({ ok: true, accepted: result.accepted, server_time: result.server_time, last_seq: result.last_seq }, 200);
       }
 
       return jsonResp({ ok: false, error: { code: 'NOT_FOUND', message: `Route ${method} ${pathname} not found` } }, 404);

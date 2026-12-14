@@ -183,8 +183,36 @@ function extractMainArticleFromHtml(html: string, pageUrl: string) {
     });
   }
 
+  // Extract YouTube video links (from <iframe>, <a href>, or raw text) and keep original URLs
+  const ytLinks: string[] = [];
+  const seenYt = new Set<string>();
+  const addYt = (rawUrl: string) => {
+    let clean = decodeEntities((rawUrl || '').trim()).replace(/["'<>]+$/, '');
+    if (!clean) return;
+    if (clean.startsWith('//')) clean = `https:${clean}`;
+    const embedM = clean.match(/youtube(?:-nocookie)?\.com\/embed\/([a-zA-Z0-9_-]{6,})/i);
+    if (embedM) {
+      clean = `https://www.youtube.com/watch?v=${embedM[1]}`;
+    }
+    if (!/https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/|youtu\.be\/)/i.test(clean)) return;
+    if (!seenYt.has(clean)) {
+      seenYt.add(clean);
+      ytLinks.push(clean);
+    }
+  };
+
+  let ytM: RegExpExecArray | null;
+  const iframeYtRe = /<iframe\b[^>]*\b(?:src|data-src)=["']([^"']*(?:youtube(?:-nocookie)?\.com|youtu\.be)[^"']*)["'][^>]*>/gi;
+  while ((ytM = iframeYtRe.exec(mainHtml)) !== null) addYt(ytM[1]);
+
+  const anchorYtRe = /<a\b[^>]*\bhref=["']([^"']*(?:youtube\.com|youtu\.be)[^"']*)["'][^>]*>/gi;
+  while ((ytM = anchorYtRe.exec(mainHtml)) !== null) addYt(ytM[1]);
+
+  const rawYtRe = /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s<"']+|shorts\/[^\s<"']+|embed\/[^\s<"']+)|youtu\.be\/[^\s<"']+)/gi;
+  while ((ytM = rawYtRe.exec(mainHtml)) !== null) addYt(ytM[0]);
+
   // Extract readable text preserving paragraph breaks
-  const text = decodeEntities(
+  let text = decodeEntities(
     mainHtml
       .replace(/<\/(p|h1|h2|h3|h4|h5|h6|li|blockquote|tr|div)>/gi, '\n')
       .replace(/<br\s*\/?>/gi, '\n')
@@ -193,6 +221,12 @@ function extractMainArticleFromHtml(html: string, pageUrl: string) {
       .replace(/\n{3,}/g, '\n\n')
       .trim()
   );
+
+  for (const yt of ytLinks) {
+    if (!text.includes(yt)) {
+      text += `\n\n[Video YouTube: ${yt}]`;
+    }
+  }
 
   return { title, siteName, text, images };
 }

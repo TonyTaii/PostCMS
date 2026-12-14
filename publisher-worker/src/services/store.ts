@@ -33,8 +33,12 @@ export interface PublisherStore {
   upsertWebsiteConfig(cfg: StoredWebsiteConfig): Promise<void>;
   deleteWebsiteConfig(websiteId: string): Promise<void>;
 
-  listCmsSyncRecords(since?: string, limit?: number): Promise<{ records: CmsSyncRecord[]; has_more: boolean }>;
-  upsertCmsSyncRecords(records: CmsSyncRecord[]): Promise<{ accepted: number; server_time: string }>;
+  listCmsSyncRecords(
+    since?: string,
+    limit?: number,
+    sinceSeq?: number
+  ): Promise<{ records: CmsSyncRecord[]; has_more: boolean; last_seq: number }>;
+  upsertCmsSyncRecords(records: CmsSyncRecord[]): Promise<{ accepted: number; server_time: string; last_seq: number }>;
 }
 
 interface RawJobRow {
@@ -124,12 +128,38 @@ export class D1PublisherStore implements PublisherStore {
           deleted INTEGER NOT NULL DEFAULT 0,
           updated_at TEXT NOT NULL,
           updated_by TEXT NOT NULL DEFAULT '',
+          seq INTEGER NOT NULL DEFAULT 0,
+          rev INTEGER NOT NULL DEFAULT 1,
           PRIMARY KEY (entity_type, entity_key)
         )`
       )
       .run();
+    for (const ddl of [
+      'ALTER TABLE cms_sync_records ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE cms_sync_records ADD COLUMN rev INTEGER NOT NULL DEFAULT 1'
+    ]) {
+      try {
+        await this.db.prepare(ddl).run();
+      } catch {
+        // column already exists
+      }
+    }
+    await this.db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS cms_sync_meta (
+          key TEXT PRIMARY KEY,
+          int_value INTEGER NOT NULL DEFAULT 0
+        )`
+      )
+      .run();
+    await this.db
+      .prepare("INSERT OR IGNORE INTO cms_sync_meta (key, int_value) VALUES ('sync_seq', 0)")
+      .run();
     await this.db
       .prepare('CREATE INDEX IF NOT EXISTS idx_cms_sync_updated_at ON cms_sync_records(updated_at)')
+      .run();
+    await this.db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_cms_sync_seq ON cms_sync_records(seq)')
       .run();
     this.cmsSyncReady = true;
   }
@@ -381,27 +411,43 @@ export class D1PublisherStore implements PublisherStore {
     await this.db.prepare('DELETE FROM website_configs WHERE website_id = ?').bind(websiteId).run();
   }
 
-  async listCmsSyncRecords(since = '', limit = 200): Promise<{ records: CmsSyncRecord[]; has_more: boolean }> {
+  async listCmsSyncRecords(
+    since = '',
+    limit = 200,
+    sinceSeq?: number
+  ): Promise<{ records: CmsSyncRecord[]; has_more: boolean; last_seq: number }> {
     await this.ensureCmsSyncTable();
     const safeLimit = Math.min(Math.max(limit || 200, 1), 500);
-    const query = since
+    const useSeq = typeof sinceSeq === 'number' && Number.isFinite(sinceSeq) && sinceSeq >= 0;
+
+    const query = useSeq
       ? this.db
           .prepare(
-            `SELECT entity_type, entity_key, payload_json, deleted, updated_at, updated_by
+            `SELECT entity_type, entity_key, payload_json, deleted, updated_at, updated_by, seq, rev
              FROM cms_sync_records
-             WHERE updated_at > ?
-             ORDER BY updated_at ASC, entity_type ASC, entity_key ASC
+             WHERE seq > ? OR (seq = 0 AND ? = 0)
+             ORDER BY seq ASC, updated_at ASC, entity_type ASC, entity_key ASC
              LIMIT ?`
           )
-          .bind(since, safeLimit + 1)
-      : this.db
-          .prepare(
-            `SELECT entity_type, entity_key, payload_json, deleted, updated_at, updated_by
-             FROM cms_sync_records
-             ORDER BY updated_at ASC, entity_type ASC, entity_key ASC
-             LIMIT ?`
-          )
-          .bind(safeLimit + 1);
+          .bind(sinceSeq, sinceSeq, safeLimit + 1)
+      : since
+        ? this.db
+            .prepare(
+              `SELECT entity_type, entity_key, payload_json, deleted, updated_at, updated_by, seq, rev
+               FROM cms_sync_records
+               WHERE updated_at > ?
+               ORDER BY updated_at ASC, seq ASC, entity_type ASC, entity_key ASC
+               LIMIT ?`
+            )
+            .bind(since, safeLimit + 1)
+        : this.db
+            .prepare(
+              `SELECT entity_type, entity_key, payload_json, deleted, updated_at, updated_by, seq, rev
+               FROM cms_sync_records
+               ORDER BY seq ASC, updated_at ASC, entity_type ASC, entity_key ASC
+               LIMIT ?`
+            )
+            .bind(safeLimit + 1);
 
     const rows = await query.all<{
       entity_type: CmsSyncEntityType;
@@ -410,47 +456,79 @@ export class D1PublisherStore implements PublisherStore {
       deleted: number;
       updated_at: string;
       updated_by: string;
+      seq?: number;
+      rev?: number;
     }>();
     const raw = rows.results || [];
     const has_more = raw.length > safeLimit;
     const sliced = has_more ? raw.slice(0, safeLimit) : raw;
+
+    const metaRow = await this.db
+      .prepare("SELECT int_value FROM cms_sync_meta WHERE key = 'sync_seq'")
+      .first<{ int_value?: number }>();
+    const maxRowSeq = sliced.reduce((acc, r) => Math.max(acc, Number(r.seq || 0)), 0);
+    const last_seq = has_more ? maxRowSeq : Math.max(Number(metaRow?.int_value || 0), maxRowSeq, sinceSeq || 0);
+
     return {
       has_more,
+      last_seq,
       records: sliced.map((r) => ({
         entity_type: r.entity_type,
         entity_key: r.entity_key,
         payload_json: r.payload_json,
         deleted: r.deleted !== 0,
         updated_at: r.updated_at,
-        updated_by: r.updated_by || ''
+        updated_by: r.updated_by || '',
+        seq: Number(r.seq || 0),
+        rev: Number(r.rev || 1)
       }))
     };
   }
 
-  async upsertCmsSyncRecords(records: CmsSyncRecord[]): Promise<{ accepted: number; server_time: string }> {
+  async upsertCmsSyncRecords(records: CmsSyncRecord[]): Promise<{ accepted: number; server_time: string; last_seq: number }> {
     await this.ensureCmsSyncTable();
     const serverTime = new Date().toISOString();
+    const metaRow = await this.db
+      .prepare("SELECT int_value FROM cms_sync_meta WHERE key = 'sync_seq'")
+      .first<{ int_value?: number }>();
+    const maxExistingRow = await this.db
+      .prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM cms_sync_records')
+      .first<{ max_seq?: number }>();
+    let currentSeq = Math.max(Number(metaRow?.int_value || 0), Number(maxExistingRow?.max_seq || 0));
+
     if (records.length === 0) {
-      return { accepted: 0, server_time: serverTime };
+      return { accepted: 0, server_time: serverTime, last_seq: currentSeq };
     }
+
+    // Reserve a strictly monotonic range of sequence numbers for this push batch
+    const endSeq = currentSeq + records.length;
+    await this.db
+      .prepare("INSERT INTO cms_sync_meta (key, int_value) VALUES ('sync_seq', ?) ON CONFLICT(key) DO UPDATE SET int_value = MAX(cms_sync_meta.int_value, excluded.int_value)")
+      .bind(endSeq)
+      .run();
+
     const stmt = this.db.prepare(
-      `INSERT INTO cms_sync_records (entity_type, entity_key, payload_json, deleted, updated_at, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO cms_sync_records (entity_type, entity_key, payload_json, deleted, updated_at, updated_by, seq, rev)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1)
        ON CONFLICT(entity_type, entity_key) DO UPDATE SET
          payload_json = excluded.payload_json,
          deleted = excluded.deleted,
          updated_at = excluded.updated_at,
-         updated_by = excluded.updated_by`
+         updated_by = excluded.updated_by,
+         seq = excluded.seq,
+         rev = cms_sync_records.rev + 1`
     );
     const smallBatch: D1PreparedStatement[] = [];
     for (const r of records) {
+      currentSeq += 1;
       const bound = stmt.bind(
         r.entity_type,
         r.entity_key,
         r.payload_json,
         r.deleted ? 1 : 0,
         serverTime,
-        r.updated_by || ''
+        r.updated_by || '',
+        currentSeq
       );
       // Execute large HTML template payloads individually to avoid D1 batch payload limits
       if (r.payload_json.length > 40_000) {
@@ -465,7 +543,7 @@ export class D1PublisherStore implements PublisherStore {
     if (smallBatch.length > 0) {
       await this.db.batch(smallBatch);
     }
-    return { accepted: records.length, server_time: serverTime };
+    return { accepted: records.length, server_time: serverTime, last_seq: currentSeq };
   }
 }
 
@@ -476,6 +554,7 @@ export class MemoryPublisherStore implements PublisherStore {
   private readonly articles = new Map<string, PublishedArticleIndexEntry>();
   private readonly websiteConfigs = new Map<string, StoredWebsiteConfig>();
   private readonly cmsSync = new Map<string, CmsSyncRecord>();
+  private cmsSyncSeq = 0;
 
   async consumeNonce(nonce: string, expiresAtSec: number): Promise<boolean> {
     const now = Math.floor(Date.now() / 1000);
@@ -571,29 +650,42 @@ export class MemoryPublisherStore implements PublisherStore {
     this.websiteConfigs.delete(websiteId);
   }
 
-  async listCmsSyncRecords(since = '', limit = 200): Promise<{ records: CmsSyncRecord[]; has_more: boolean }> {
+  async listCmsSyncRecords(
+    since = '',
+    limit = 200,
+    sinceSeq?: number
+  ): Promise<{ records: CmsSyncRecord[]; has_more: boolean; last_seq: number }> {
     const safeLimit = Math.min(Math.max(limit || 200, 1), 500);
+    const useSeq = typeof sinceSeq === 'number' && Number.isFinite(sinceSeq) && sinceSeq >= 0;
     const filtered = Array.from(this.cmsSync.values())
-      .filter((r) => !since || r.updated_at > since)
+      .filter((r) => (useSeq ? (r.seq || 0) > sinceSeq : !since || r.updated_at > since))
       .sort((a, b) =>
+        (a.seq || 0) - (b.seq || 0) ||
         a.updated_at.localeCompare(b.updated_at) ||
         a.entity_type.localeCompare(b.entity_type) ||
         a.entity_key.localeCompare(b.entity_key)
       );
     const has_more = filtered.length > safeLimit;
     const records = (has_more ? filtered.slice(0, safeLimit) : filtered).map((r) => structuredClone(r));
-    return { records, has_more };
+    const maxRowSeq = records.reduce((acc, r) => Math.max(acc, Number(r.seq || 0)), 0);
+    const last_seq = has_more ? maxRowSeq : Math.max(this.cmsSyncSeq, maxRowSeq, sinceSeq || 0);
+    return { records, has_more, last_seq };
   }
 
-  async upsertCmsSyncRecords(records: CmsSyncRecord[]): Promise<{ accepted: number; server_time: string }> {
+  async upsertCmsSyncRecords(records: CmsSyncRecord[]): Promise<{ accepted: number; server_time: string; last_seq: number }> {
     const serverTime = new Date().toISOString();
     for (const r of records) {
-      this.cmsSync.set(`${r.entity_type}::${r.entity_key}`, {
+      const k = `${r.entity_type}::${r.entity_key}`;
+      const prev = this.cmsSync.get(k);
+      this.cmsSyncSeq += 1;
+      this.cmsSync.set(k, {
         ...structuredClone(r),
-        updated_at: serverTime
+        updated_at: serverTime,
+        seq: this.cmsSyncSeq,
+        rev: (prev?.rev || 0) + 1
       });
     }
-    return { accepted: records.length, server_time: serverTime };
+    return { accepted: records.length, server_time: serverTime, last_seq: this.cmsSyncSeq };
   }
 }
 

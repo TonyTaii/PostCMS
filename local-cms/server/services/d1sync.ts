@@ -1,12 +1,17 @@
 import crypto from 'node:crypto';
 import {
+  clearAllSyncOutbox,
+  clearSyncOutboxIfVersion,
+  countSyncOutbox,
   db,
   deleteArticle,
   deleteWebsite,
+  enqueueSyncOutbox,
   getArticle,
   getSetting,
   getWebsite,
   isSharedSyncSetting,
+  listSyncOutbox,
   listWebsites,
   onDbMutation,
   setSetting,
@@ -26,6 +31,8 @@ interface RemoteSyncRecord {
   deleted: boolean;
   updated_at: string;
   updated_by: string;
+  seq?: number;
+  rev?: number;
 }
 
 export interface D1SyncStatus {
@@ -33,6 +40,7 @@ export interface D1SyncStatus {
   syncing: boolean;
   clientId: string;
   cursor: string;
+  seqCursor: number;
   lastSyncAt: string;
   lastPushAt: string;
   lastPullCount: number;
@@ -52,8 +60,6 @@ const SHARED_SETTING_KEYS = [
   'AI_MODEL',
   'AI_TEMPERATURE'
 ];
-
-const outbox = new Map<string, { entity_type: DbMutationEntityType; entity_key: string; deleted: boolean }>();
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -78,22 +84,40 @@ function getOrCreateClientId(): string {
   return id;
 }
 
+function getSeqCursor(): number {
+  const raw = getSetting('D1_SYNC_SEQ_CURSOR').trim();
+  if (!raw) return -1;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : -1;
+}
+
+function setSeqCursor(seq: number): void {
+  if (!Number.isFinite(seq) || seq < 0) return;
+  withMutationSuppressed(() => setSetting('D1_SYNC_SEQ_CURSOR', String(Math.floor(seq))));
+}
+
 export function isD1SyncConfigured(): boolean {
   const url = getSetting('PUBLISHER_WORKER_URL').trim();
   const secret = getSetting('PUBLISHER_HMAC_SECRET').trim();
   return Boolean(url && secret.length >= 16);
 }
 
+export function hasEverSyncedD1(): boolean {
+  return getSeqCursor() >= 0 || Boolean(getSetting('D1_SYNC_CURSOR').trim());
+}
+
 export function getD1SyncStatus(): D1SyncStatus {
+  const seq = getSeqCursor();
   return {
     configured: isD1SyncConfigured(),
     syncing: state.syncing,
     clientId: getOrCreateClientId(),
     cursor: getSetting('D1_SYNC_CURSOR').trim(),
+    seqCursor: seq >= 0 ? seq : 0,
     lastSyncAt: state.lastSyncAt,
     lastPushAt: state.lastPushAt,
     lastPullCount: state.lastPullCount,
-    pendingPushCount: outbox.size,
+    pendingPushCount: countSyncOutbox(),
     lastError: state.lastError,
     remoteChangeVersion: state.remoteChangeVersion
   };
@@ -296,21 +320,25 @@ function chunkRecordsByBytes<T extends { payload_json: string }>(
 }
 
 export async function flushD1Outbox(): Promise<number> {
-  if (!isD1SyncConfigured() || outbox.size === 0) return 0;
+  if (!isD1SyncConfigured()) return 0;
+  const rows = listSyncOutbox();
+  if (rows.length === 0) return 0;
 
-  const entries = Array.from(outbox.entries());
   const payloadRecords: Array<{
+    map_key: string;
+    dirty_version: number;
     entity_type: DbMutationEntityType;
     entity_key: string;
     payload_json: string;
     deleted: boolean;
   }> = [];
-  const keysToClear: string[] = [];
+  const emptyToClear: Array<{ map_key: string; dirty_version: number }> = [];
 
-  for (const [mapKey, item] of entries) {
-    keysToClear.push(mapKey);
+  for (const item of rows) {
     if (item.deleted) {
       payloadRecords.push({
+        map_key: item.map_key,
+        dirty_version: item.dirty_version,
         entity_type: item.entity_type,
         entity_key: item.entity_key,
         payload_json: '{}',
@@ -320,57 +348,100 @@ export async function flushD1Outbox(): Promise<number> {
       const json = serializeEntityForPush(item.entity_type, item.entity_key);
       if (json !== null) {
         payloadRecords.push({
+          map_key: item.map_key,
+          dirty_version: item.dirty_version,
           entity_type: item.entity_type,
           entity_key: item.entity_key,
           payload_json: json,
           deleted: false
         });
+      } else {
+        emptyToClear.push({ map_key: item.map_key, dirty_version: item.dirty_version });
       }
     }
   }
 
+  if (emptyToClear.length > 0) {
+    clearSyncOutboxIfVersion(emptyToClear);
+  }
   if (payloadRecords.length === 0) {
-    for (const k of keysToClear) outbox.delete(k);
     return 0;
   }
 
   const clientId = getOrCreateClientId();
   let totalAccepted = 0;
   for (const chunk of chunkRecordsByBytes(payloadRecords)) {
-    const res = await callPublisherWorker<{ accepted: number; server_time: string }>('POST', '/api/v1/cms/sync/push', {
-      client_id: clientId,
-      records: chunk
-    });
+    const wireRecords = chunk.map(({ entity_type, entity_key, payload_json, deleted }) => ({
+      entity_type,
+      entity_key,
+      payload_json,
+      deleted
+    }));
+    const res = await callPublisherWorker<{ accepted: number; server_time: string; last_seq?: number }>(
+      'POST',
+      '/api/v1/cms/sync/push',
+      {
+        client_id: clientId,
+        records: wireRecords
+      }
+    );
     totalAccepted += res.accepted || chunk.length;
+    // Clear each chunk ONLY if dirty_version did not change while network request was in flight!
+    clearSyncOutboxIfVersion(chunk.map((c) => ({ map_key: c.map_key, dirty_version: c.dirty_version })));
   }
 
-  for (const k of keysToClear) outbox.delete(k);
   state.lastPushAt = new Date().toISOString();
   state.lastError = '';
   return totalAccepted;
+}
+
+export async function flushD1OutboxSafe(timeoutMs = 3500): Promise<void> {
+  if (!isD1SyncConfigured() || countSyncOutbox() === 0) return;
+  try {
+    await Promise.race([
+      flushD1Outbox(),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))
+    ]);
+  } catch {
+    // Remaining items stay persisted in SQLite sync_outbox for next startup
+  }
 }
 
 export async function pullFromD1(fullResync = false): Promise<{ pulled: number; applied: number }> {
   if (!isD1SyncConfigured()) return { pulled: 0, applied: 0 };
 
   const clientId = getOrCreateClientId();
-  let cursor = fullResync ? '' : getSetting('D1_SYNC_CURSOR').trim();
+  let seqCursor = fullResync ? 0 : getSeqCursor();
+  let timeCursor = fullResync ? '' : getSetting('D1_SYNC_CURSOR').trim();
+  const useSeqMode = fullResync || seqCursor >= 0;
+
   let pulled = 0;
   let applied = 0;
   let safetyLoops = 0;
 
-  while (safetyLoops < 50) {
+  // Build set of currently dirty local keys so pull never silently clobbers unsynced local work
+  const pendingLocalKeys = new Set(listSyncOutbox().map((r) => r.map_key));
+
+  while (safetyLoops < 80) {
     safetyLoops++;
+    const body = useSeqMode
+      ? { since_seq: Math.max(0, seqCursor), limit: 200 }
+      : { since: timeCursor, limit: 200 };
+
     const res = await callPublisherWorker<{
       records: RemoteSyncRecord[];
       has_more: boolean;
+      last_seq?: number;
       server_time: string;
-    }>('POST', '/api/v1/cms/sync/pull', { since: cursor, limit: 200 });
+    }>('POST', '/api/v1/cms/sync/pull', body);
 
     const records = res.records || [];
     if (records.length === 0) {
-      if (!cursor && res.server_time) {
-        cursor = res.server_time;
+      if (typeof res.last_seq === 'number' && Number.isFinite(res.last_seq)) {
+        seqCursor = Math.max(seqCursor, res.last_seq);
+      }
+      if (!timeCursor && res.server_time) {
+        timeCursor = res.server_time;
       }
       break;
     }
@@ -378,8 +449,13 @@ export async function pullFromD1(fullResync = false): Promise<{ pulled: number; 
     pulled += records.length;
     withMutationSuppressed(() => {
       for (const rec of records) {
-        // Skip applying our own echo if we already have it, unless fullResync
+        // Skip applying our own echo unless fullResync
         if (!fullResync && rec.updated_by && rec.updated_by === clientId) {
+          continue;
+        }
+        // Protect locally edited unsynced record from being clobbered mid-flight
+        const mapKey = `${rec.entity_type}::${rec.entity_key}`;
+        if (!fullResync && pendingLocalKeys.has(mapKey)) {
           continue;
         }
         try {
@@ -391,17 +467,39 @@ export async function pullFromD1(fullResync = false): Promise<{ pulled: number; 
       }
     });
 
-    const lastRecordTime = records[records.length - 1]?.updated_at;
-    if (lastRecordTime && lastRecordTime !== cursor) {
-      cursor = lastRecordTime;
+    if (typeof res.last_seq === 'number' && Number.isFinite(res.last_seq)) {
+      const nextSeq = res.last_seq;
+      if (nextSeq > seqCursor) {
+        seqCursor = nextSeq;
+      } else if (res.has_more) {
+        // Legacy worker without seq populated yet: advance via updated_at
+        const lastRecordTime = records[records.length - 1]?.updated_at;
+        if (lastRecordTime && lastRecordTime !== timeCursor) {
+          timeCursor = lastRecordTime;
+        } else {
+          break;
+        }
+      }
     } else {
-      break;
+      const lastRecordTime = records[records.length - 1]?.updated_at;
+      if (lastRecordTime && lastRecordTime !== timeCursor) {
+        timeCursor = lastRecordTime;
+      } else {
+        break;
+      }
     }
+
+    const lastTime = records[records.length - 1]?.updated_at;
+    if (lastTime) timeCursor = lastTime;
+
     if (!res.has_more) break;
   }
 
-  if (cursor) {
-    withMutationSuppressed(() => setSetting('D1_SYNC_CURSOR', cursor));
+  if (seqCursor >= 0) {
+    setSeqCursor(seqCursor);
+  }
+  if (timeCursor) {
+    withMutationSuppressed(() => setSetting('D1_SYNC_CURSOR', timeCursor));
   }
   if (applied > 0) {
     state.remoteChangeVersion++;
@@ -412,7 +510,10 @@ export async function pullFromD1(fullResync = false): Promise<{ pulled: number; 
   return { pulled, applied };
 }
 
-export async function syncWithD1Now(fullResync = false): Promise<{
+export async function syncWithD1Now(
+  fullResync = false,
+  opts?: { pullOnly?: boolean }
+): Promise<{
   pushed: number;
   pulled: number;
   applied: number;
@@ -426,7 +527,8 @@ export async function syncWithD1Now(fullResync = false): Promise<{
   }
   state.syncing = true;
   try {
-    const pushed = await flushD1Outbox();
+    const pullOnly = Boolean(opts?.pullOnly);
+    const pushed = pullOnly ? 0 : await flushD1Outbox();
     const { pulled, applied } = await pullFromD1(fullResync);
     return { pushed, pulled, applied, status: getD1SyncStatus() };
   } catch (err) {
@@ -505,20 +607,20 @@ export async function pushAllLocalToD1(): Promise<{ pushed: number; status: D1Sy
 
     const clientId = getOrCreateClientId();
     let pushed = 0;
-    let lastServerTime = '';
     for (const chunk of chunkRecordsByBytes(records)) {
-      const res = await callPublisherWorker<{ accepted: number; server_time: string }>('POST', '/api/v1/cms/sync/push', {
-        client_id: clientId,
-        records: chunk
-      });
+      const res = await callPublisherWorker<{ accepted: number; server_time: string; last_seq?: number }>(
+        'POST',
+        '/api/v1/cms/sync/push',
+        {
+          client_id: clientId,
+          records: chunk
+        }
+      );
       pushed += res.accepted || chunk.length;
-      if (res.server_time) lastServerTime = res.server_time;
     }
 
-    outbox.clear();
-    if (lastServerTime) {
-      withMutationSuppressed(() => setSetting('D1_SYNC_CURSOR', lastServerTime));
-    }
+    clearAllSyncOutbox();
+    // Do NOT jump cursor past concurrent remote edits; let the next pull merge any concurrent changes cleanly.
     state.lastPushAt = new Date().toISOString();
     state.lastSyncAt = state.lastPushAt;
     state.lastError = '';
@@ -531,13 +633,83 @@ export async function pushAllLocalToD1(): Promise<{ pushed: number; status: D1Sy
   }
 }
 
-function handleLocalMutation(evt: DbMutationEvent) {
-  const mapKey = `${evt.entityType}::${evt.entityKey}`;
-  outbox.set(mapKey, {
-    entity_type: evt.entityType,
-    entity_key: evt.entityKey,
-    deleted: Boolean(evt.deleted)
+/**
+ * Generates a single-line Workspace Invite Token so a new team member on another machine/network
+ * can join and pull all websites, articles, templates & Bunny settings in 1 click.
+ */
+export function exportWorkspaceInviteToken(opts?: { includeBunnyAccountKey?: boolean; includeAiKey?: boolean }): string {
+  const workerUrl = getSetting('PUBLISHER_WORKER_URL').trim().replace(/\/+$/, '');
+  const hmacSecret = getSetting('PUBLISHER_HMAC_SECRET').trim();
+  if (!workerUrl || hmacSecret.length < 16) {
+    throw new Error('Cần cấu hình Publisher Worker URL & HMAC Secret trước khi tạo Mã mời Workspace.');
+  }
+  const payload: Record<string, string> = {
+    v: '1',
+    workerUrl,
+    hmacSecret
+  };
+  if (opts?.includeBunnyAccountKey) {
+    const bunnyAcc = getSetting('BUNNY_ACCOUNT_KEY').trim();
+    if (bunnyAcc) payload.bunnyAccountKey = bunnyAcc;
+  }
+  if (opts?.includeAiKey) {
+    const aiKey = getSetting('AI_API_KEY').trim();
+    if (aiKey) payload.aiApiKey = aiKey;
+  }
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  return `POSTCMS-WS1-${encoded}`;
+}
+
+export async function importWorkspaceInviteToken(rawToken: string): Promise<{
+  workerUrl: string;
+  pulled: number;
+  applied: number;
+  hasBunnyAccountKey: boolean;
+  hasAiApiKey: boolean;
+  status: D1SyncStatus;
+}> {
+  const trimmed = (rawToken || '').trim();
+  const encoded = trimmed.startsWith('POSTCMS-WS1-') ? trimmed.slice('POSTCMS-WS1-'.length) : trimmed;
+  let parsed: { workerUrl?: string; hmacSecret?: string; bunnyAccountKey?: string; aiApiKey?: string };
+  try {
+    parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as typeof parsed;
+  } catch {
+    throw new Error('Mã mời Workspace không hợp lệ. Hãy sao chép nguyên vẹn chuỗi bắt đầu bằng POSTCMS-WS1-.');
+  }
+  const workerUrl = (parsed.workerUrl || '').trim().replace(/\/+$/, '');
+  const hmacSecret = (parsed.hmacSecret || '').trim();
+  if (!workerUrl || hmacSecret.length < 16) {
+    throw new Error('Mã mời Workspace bị thiếu Worker URL hoặc HMAC Secret.');
+  }
+
+  // Save credentials locally WITHOUT emitting default settings into outbox, then PULL-ONLY from D1!
+  withMutationSuppressed(() => {
+    setSetting('PUBLISHER_WORKER_URL', workerUrl);
+    setSetting('PUBLISHER_HMAC_SECRET', hmacSecret);
+    if (parsed.bunnyAccountKey?.trim()) {
+      setSetting('BUNNY_ACCOUNT_KEY', parsed.bunnyAccountKey.trim());
+    }
+    if (parsed.aiApiKey?.trim()) {
+      setSetting('AI_API_KEY', parsed.aiApiKey.trim());
+    }
+    setSetting('D1_SYNC_SEQ_CURSOR', '');
+    setSetting('D1_SYNC_CURSOR', '');
   });
+  clearAllSyncOutbox();
+
+  const res = await syncWithD1Now(true, { pullOnly: true });
+  return {
+    workerUrl,
+    pulled: res.pulled,
+    applied: res.applied,
+    hasBunnyAccountKey: Boolean(parsed.bunnyAccountKey?.trim()),
+    hasAiApiKey: Boolean(parsed.aiApiKey?.trim()),
+    status: res.status
+  };
+}
+
+function handleLocalMutation(evt: DbMutationEvent) {
+  enqueueSyncOutbox(evt.entityType, evt.entityKey, Boolean(evt.deleted));
 
   if (!isD1SyncConfigured()) return;
 
@@ -562,11 +734,12 @@ export function startD1RealtimeSyncLoop(): void {
   initialTimer = setTimeout(() => {
     initialTimer = null;
     if (isD1SyncConfigured()) {
-      void syncWithD1Now(false).catch((err) => {
+      const pullOnly = !hasEverSyncedD1() && listWebsites().length === 0;
+      void syncWithD1Now(pullOnly, { pullOnly }).catch((err) => {
         state.lastError = err instanceof Error ? err.message : String(err);
       });
     }
-  }, 1500);
+  }, 1200);
 
   // Realtime incremental sync every 15s
   pollTimer = setInterval(() => {

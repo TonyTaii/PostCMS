@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -53,7 +54,8 @@ CREATE TABLE IF NOT EXISTS websites (
   publishing_status TEXT NOT NULL DEFAULT 'active',
   template_id TEXT NOT NULL DEFAULT 'NEWS01',
   template_version TEXT NOT NULL DEFAULT '1.0.0',
-  route_pattern TEXT NOT NULL DEFAULT '/news/{slug}'
+  route_pattern TEXT NOT NULL DEFAULT '/news/{slug}',
+  origin_type TEXT NOT NULL DEFAULT 'manual'
 );
 
 CREATE TABLE IF NOT EXISTS articles (
@@ -193,13 +195,27 @@ CREATE TABLE IF NOT EXISTS saved_templates (
   related_limit INTEGER NOT NULL DEFAULT 4,
   updated_at TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS sync_outbox (
+  map_key TEXT PRIMARY KEY,
+  entity_type TEXT NOT NULL,
+  entity_key TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  dirty_version INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT ''
+);
 `);
 
 // Safe schema upgrade for existing local cms.db
-try {
-  db.exec("ALTER TABLE websites ADD COLUMN route_pattern TEXT NOT NULL DEFAULT '/news/{slug}';");
-} catch {
-  // Column already exists
+for (const wddl of [
+  "ALTER TABLE websites ADD COLUMN route_pattern TEXT NOT NULL DEFAULT '/news/{slug}';",
+  "ALTER TABLE websites ADD COLUMN origin_type TEXT NOT NULL DEFAULT 'manual';"
+]) {
+  try {
+    db.exec(wddl);
+  } catch {
+    // Column already exists
+  }
 }
 for (const ddl of [
   "ALTER TABLE website_templates ADD COLUMN archive_path TEXT NOT NULL DEFAULT '/tin-tuc/';",
@@ -221,60 +237,7 @@ try {
   // Column already exists
 }
 
-// Seed example websites if empty
-const siteCount = (db.prepare('SELECT COUNT(*) as c FROM websites').get() as { c: number }).c;
-if (siteCount === 0) {
-  const insertSite = db.prepare(`
-    INSERT INTO websites (
-      website_id, website_name, domain, framework, storage_type,
-      github_repo, github_branch, bunny_storage_zone, bunny_region, bunny_pull_zone_id,
-      json_destination, image_destination, image_public_base_url, preview_url,
-      cloudflare_pages_project, website_config_json, publishing_status, template_id, template_version
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  insertSite.run(
-    'daily-brief-static',
-    'Daily Brief Static (Bunny)',
-    'https://dailybrief.example.com',
-    'static',
-    'bunny',
-    '',
-    '',
-    'daily-brief-storage',
-    'sg',
-    '',
-    'content/posts',
-    'media',
-    'https://cdn.dailybrief.example.com/media',
-    '',
-    '',
-    '',
-    'active',
-    'NEWS01',
-    '1.0.0'
-  );
-  insertSite.run(
-    'tech-pulse-next',
-    'TechPulse Next (GitHub)',
-    'https://techpulse.example.com',
-    'nextjs',
-    'github',
-    'your-org/techpulse-next',
-    'main',
-    '',
-    '',
-    '',
-    'content/posts',
-    'public/images/posts',
-    '/images/posts',
-    'https://techpulse.example.com/preview',
-    'techpulse-next',
-    '',
-    'active',
-    '',
-    ''
-  );
-}
+// Fresh installations start clean (no auto-seeded dummy sites that could pollute team D1 sync).
 
 export type DbMutationEntityType = 'website' | 'article' | 'website_template' | 'saved_template' | 'setting';
 
@@ -328,17 +291,62 @@ export function isSharedSyncSetting(key: string): boolean {
   return SHARED_SYNC_SETTINGS.has(key);
 }
 
+export interface SyncOutboxRow {
+  map_key: string;
+  entity_type: DbMutationEntityType;
+  entity_key: string;
+  deleted: number;
+  dirty_version: number;
+  updated_at: string;
+}
+
+export function enqueueSyncOutbox(entityType: DbMutationEntityType, entityKey: string, deleted = false): void {
+  const mapKey = `${entityType}::${entityKey}`;
+  db.prepare(`
+    INSERT INTO sync_outbox (map_key, entity_type, entity_key, deleted, dirty_version, updated_at)
+    VALUES (?, ?, ?, ?, 1, ?)
+    ON CONFLICT(map_key) DO UPDATE SET
+      deleted = excluded.deleted,
+      dirty_version = sync_outbox.dirty_version + 1,
+      updated_at = excluded.updated_at
+  `).run(mapKey, entityType, entityKey, deleted ? 1 : 0, new Date().toISOString());
+}
+
+export function listSyncOutbox(): SyncOutboxRow[] {
+  return db
+    .prepare('SELECT map_key, entity_type, entity_key, deleted, dirty_version, updated_at FROM sync_outbox ORDER BY updated_at ASC')
+    .all() as unknown as SyncOutboxRow[];
+}
+
+export function clearSyncOutboxIfVersion(entries: Array<{ map_key: string; dirty_version: number }>): void {
+  const stmt = db.prepare('DELETE FROM sync_outbox WHERE map_key = ? AND dirty_version = ?');
+  for (const e of entries) {
+    stmt.run(e.map_key, e.dirty_version);
+  }
+}
+
+export function countSyncOutbox(): number {
+  const row = db.prepare('SELECT COUNT(*) AS c FROM sync_outbox').get() as { c: number } | undefined;
+  return Number(row?.c || 0);
+}
+
+export function clearAllSyncOutbox(): void {
+  db.prepare('DELETE FROM sync_outbox').run();
+}
+
 export function getSetting(key: string): string {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
   return row ? row.value : '';
 }
 
 export function setSetting(key: string, value: string): void {
+  const prevRow = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+  const changed = !prevRow || prevRow.value !== value;
   db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
     key,
     value
   );
-  if (SHARED_SYNC_SETTINGS.has(key)) {
+  if (changed && SHARED_SYNC_SETTINGS.has(key)) {
     emitDbMutation({ entityType: 'setting', entityKey: key });
   }
 }
@@ -397,8 +405,8 @@ export function upsertWebsite(site: WebsiteRecord): void {
       website_id, website_name, domain, framework, storage_type,
       github_repo, github_branch, bunny_storage_zone, bunny_region, bunny_pull_zone_id,
       json_destination, image_destination, image_public_base_url, preview_url,
-      cloudflare_pages_project, website_config_json, publishing_status, template_id, template_version, route_pattern
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      cloudflare_pages_project, website_config_json, publishing_status, template_id, template_version, route_pattern, origin_type
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(website_id) DO UPDATE SET
       website_name = excluded.website_name,
       domain = excluded.domain,
@@ -418,7 +426,12 @@ export function upsertWebsite(site: WebsiteRecord): void {
       publishing_status = excluded.publishing_status,
       template_id = excluded.template_id,
       template_version = excluded.template_version,
-      route_pattern = excluded.route_pattern
+      route_pattern = excluded.route_pattern,
+      origin_type = CASE
+        WHEN excluded.origin_type = 'wp_convert' THEN 'wp_convert'
+        WHEN websites.origin_type = 'wp_convert' THEN 'wp_convert'
+        ELSE excluded.origin_type
+      END
   `).run(
     site.website_id.trim(),
     site.website_name || site.website_id,
@@ -439,7 +452,8 @@ export function upsertWebsite(site: WebsiteRecord): void {
     site.publishing_status || 'active',
     site.template_id || 'NEWS01',
     site.template_version || '1.0.0',
-    site.route_pattern || '/news/{slug}'
+    site.route_pattern || '/news/{slug}',
+    site.origin_type === 'wp_convert' ? 'wp_convert' : 'manual'
   );
   emitDbMutation({ entityType: 'website', entityKey: site.website_id.trim() });
 }
@@ -449,17 +463,12 @@ export function deleteWebsite(websiteId: string): void {
   emitDbMutation({ entityType: 'website', entityKey: websiteId, deleted: true });
 }
 
-export function generateNextArticleId(websiteId: string): string {
-  const rows = db.prepare('SELECT article_id FROM articles WHERE website_id = ?').all(websiteId) as Array<{ article_id: string }>;
-  let maxNum = 0;
-  for (const r of rows) {
-    const m = r.article_id.match(/^ART-(\d+)$/i);
-    if (m) {
-      const n = parseInt(m[1], 10);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  return `ART-${String(maxNum + 1).padStart(4, '0')}`;
+export function generateNextArticleId(_websiteId: string): string {
+  // Distributed collision-free ID (sortable base36 timestamp + 4-char crypto random)
+  // Prevents two users on different machines/networks from generating the same ART-xxxx ID.
+  const ts = Date.now().toString(36).toUpperCase();
+  const rnd = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `ART-${ts}-${rnd}`;
 }
 
 export function listArticles(websiteId: string): ArticleRecord[] {

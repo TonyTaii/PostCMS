@@ -8,14 +8,15 @@ BUNNY_STORAGE_REGION = "sg"
 BUNNY_CDN_DOMAIN = "https://cdn.example.com"
 ALLOWED_TIMESTAMP_SKEW_SECONDS = "300"
 
-# Bind Cloudflare D1 for persistent Job State, Batch State, Published Article Index, and Nonces:
- [[d1_databases]]
- binding = "DB"
- database_name = "postcms-publisher-db"
- database_id = "1bc7591a-50f1-4fa5-9bce-b87899754f1f"
+# Bind Cloudflare D1 for persistent Job State, Batch State, Published Article Index, Nonces & Realtime CMS Sync:
+# Run `npx wrangler d1 create postcms-publisher-db` and replace `<YOUR_D1_DATABASE_ID>` below with your own database_id.
+[[d1_databases]]
+binding = "DB"
+database_name = "postcms-publisher-db"
+database_id = "1bc7591a-50f1-4fa5-9bce-b87899754f1f"
 
 # Configure Secrets via `wrangler secret put`:
-# - PUBLISHER_HMAC_SECRET
-# - BUNNY_STORAGE_KEY
-# - BUNNY_ACCOUNT_API_KEY (optional, for Pull Zone CDN purge)
-# - WEBSITE_SECRETS_JSON (optional JSON map: { "<website_id>": { "bunnyStorageKey": "...", "bunnyStorageZone": "...", "bunnyRegion": "...", "bunnyPullZoneId": "...", "cdnDomain": "...", "siteUrl": "...", "siteName": "..." } })
+# - PUBLISHER_HMAC_SECRET   (required, >= 32 random chars)
+# - BUNNY_ACCOUNT_API_KEY   (recommended, enables 1-Click Bunny CDN Purge)
+# - BUNNY_STORAGE_KEY       (optional fallback if not using per-website encrypted keys in D1)
+# - WEBSITE_SECRETS_JSON    (optional JSON map for manual per-website Bunny keys)

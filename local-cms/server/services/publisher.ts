@@ -12,7 +12,15 @@ import {
   upsertWebsite
 } from '../db.js';
 import type { PublishQueueRecord, WebsiteRecord } from '../types.js';
-import { getWebsiteTemplate, renderWebsiteBundleForBunny } from './templates.js';
+import fs from 'node:fs';
+import { resolveBunnyStorageAccessKey } from './staticpress.js';
+import {
+  buildLocalStaticSite,
+  getArticleMediaCacheRoot,
+  getWebsiteTemplate,
+  localizeArticleImagesToStaticFolder,
+  renderWebsiteBundleForBunny
+} from './templates.js';
 import { buildUniversalJson, computeContentHash, validateArticle } from './universal.js';
 
 export function isWorkerStaticBunnySite(site: WebsiteRecord): boolean {
@@ -27,8 +35,31 @@ function getWorkerConfig() {
   return { baseUrl, secret };
 }
 
+let workerClockOffsetSec = 0;
+
+async function syncWorkerClockOffset(baseUrl: string): Promise<boolean> {
+  try {
+    const resp = await fetch(`${baseUrl}/api/v1/health`);
+    if (!resp.ok) return false;
+    const data = (await resp.json()) as { server_timestamp_sec?: number; server_time?: string };
+    let serverSec = typeof data.server_timestamp_sec === 'number' ? data.server_timestamp_sec : 0;
+    if (!serverSec && data.server_time) {
+      const ms = Date.parse(data.server_time);
+      if (Number.isFinite(ms)) serverSec = Math.floor(ms / 1000);
+    }
+    if (serverSec > 0) {
+      const localSec = Math.floor(Date.now() / 1000);
+      workerClockOffsetSec = serverSec - localSec;
+      return true;
+    }
+  } catch {
+    // ignore clock sync error
+  }
+  return false;
+}
+
 function signWorkerRequest(method: string, pathname: string, rawBody: string, secret: string) {
-  const timestamp = String(Math.floor(Date.now() / 1000));
+  const timestamp = String(Math.floor(Date.now() / 1000) + workerClockOffsetSec);
   const nonce = crypto.randomUUID();
   const signingInput = `${timestamp}.${nonce}.${method.toUpperCase()}.${pathname}.${rawBody}`;
   const signature = crypto.createHmac('sha256', secret).update(signingInput, 'utf8').digest('hex');
@@ -44,6 +75,7 @@ export async function callPublisherWorker<T>(method: string, pathname: string, b
   const rawBody = bodyObj !== undefined ? JSON.stringify(bodyObj) : '';
   const maxRetries = 2;
   let lastErr: Error | null = null;
+  let clockSynced = false;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const headers = signWorkerRequest(method, pathname, rawBody, cfg.secret);
@@ -67,6 +99,15 @@ export async function callPublisherWorker<T>(method: string, pathname: string, b
 
       const code = parsed.error?.code || `HTTP_${resp.status}`;
       const msg = parsed.error?.message || `HTTP ${resp.status}: ${text.slice(0, 250)}`;
+
+      // Auto-correct clock drift on Windows/macOS machines across networks
+      if (resp.status === 401 && /timestamp/i.test(msg) && !clockSynced) {
+        clockSynced = true;
+        if (await syncWorkerClockOffset(cfg.baseUrl)) {
+          continue;
+        }
+      }
+
       const retryable = Boolean(parsed.error?.retryable || resp.status === 429 || resp.status >= 500);
       lastErr = new Error(`[${code}] ${msg}`);
       if (retryable && attempt < maxRetries) {
@@ -91,7 +132,11 @@ export async function checkWorkerHealth() {
   if (!baseUrl) throw new Error('Chưa cấu hình Static Publisher Worker URL trong Settings.');
   const resp = await fetch(`${baseUrl}/api/v1/health`);
   if (!resp.ok) throw new Error(`Health check failed (HTTP ${resp.status})`);
-  return resp.json();
+  const data = (await resp.json()) as Record<string, unknown>;
+  if (typeof data.server_timestamp_sec === 'number') {
+    workerClockOffsetSec = data.server_timestamp_sec - Math.floor(Date.now() / 1000);
+  }
+  return { ...data, local_clock_offset_sec: workerClockOffsetSec };
 }
 
 export function buildWorkerWebsitePayload(site: WebsiteRecord) {
@@ -553,45 +598,93 @@ export async function purgeWebsiteCache(websiteId: string) {
  * Re-renders ALL approved/published articles + Homepage Grid + sitemap.xml using the website's
  * active Template Studio template and uploads them straight to Bunny Storage + purges Bunny CDN!
  */
+async function uploadSingleFileDirectToBunny(
+  endpoint: string,
+  accessKey: string,
+  relPath: string,
+  body: Buffer,
+  contentType: string
+): Promise<void> {
+  const cleanRel = relPath.replace(/^\/+/, '');
+  const url = `${endpoint}/${cleanRel.split('/').map((s) => encodeURIComponent(s)).join('/')}`;
+  let lastErr: Error | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const resp = await fetch(url, {
+        method: 'PUT',
+        signal: controller.signal,
+        headers: {
+          AccessKey: accessKey,
+          'Content-Type': contentType || 'application/octet-stream'
+        },
+        body: new Uint8Array(body)
+      });
+      if (resp.ok) return;
+      const errText = await resp.text().catch(() => '');
+      const err = new Error(`Bunny PUT ${cleanRel} thất bại (HTTP ${resp.status}): ${errText.slice(0, 160)}`);
+      if ((resp.status === 429 || resp.status >= 500) && attempt < 2) {
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
+        continue;
+      }
+      throw err;
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
+        continue;
+      }
+      throw lastErr;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr || new Error(`Upload ${cleanRel} thất bại`);
+}
+
 export async function publishWebsiteTemplateToBunny(websiteId: string, onlyArticleIds?: string[]) {
   const site = getWebsite(websiteId);
   if (!site || !isWorkerStaticBunnySite(site)) {
     throw new Error('Chỉ áp dụng cho website Static + Bunny.');
   }
 
-  const bundle = renderWebsiteBundleForBunny(websiteId, onlyArticleIds);
-  // Upload binary images in smaller chunks (2 per request) and HTML/JSON in chunks of 8
-  const binaryFiles = bundle.files.filter((f) => f.encoding === 'base64');
-  const textFiles = bundle.files.filter((f) => f.encoding !== 'base64');
-  const batches: Array<typeof bundle.files> = [];
-  for (let i = 0; i < binaryFiles.length; i += 2) {
-    batches.push(binaryFiles.slice(i, i + 2));
+  const zone = (site.bunny_storage_zone || '').trim();
+  if (!zone) {
+    throw new Error(`Website "${websiteId}" chưa cấu hình Bunny Storage Zone.`);
   }
-  for (let i = 0; i < textFiles.length; i += 8) {
-    batches.push(textFiles.slice(i, i + 8));
-  }
-
-  let totalUploaded = 0;
-  let cdnPurged = false;
-
-  for (let i = 0; i < batches.length; i++) {
-    const chunk = batches[i];
-    const isLast = i === batches.length - 1;
-    const res = await callPublisherWorker<{ ok: boolean; uploaded_count: number; cdn_purged: boolean }>(
-      'POST',
-      `/api/v1/websites/${encodeURIComponent(websiteId)}/bunny/upload`,
-      {
-        website: buildWorkerWebsitePayload(site),
-        files: chunk,
-        purgeCache: isLast
-      }
+  const accessKey = await resolveBunnyStorageAccessKey(websiteId, zone);
+  if (!accessKey) {
+    throw new Error(
+      `Thiếu Bunny Storage AccessKey cho "${websiteId}". Hãy nhập Bunny Account API Key / Storage Key trong Cài đặt hoặc nhập lại Mã mời Workspace.`
     );
-    totalUploaded += res.uploaded_count || chunk.length;
-    if (isLast) cdnPurged = Boolean(res.cdn_purged);
   }
+  const region = (site.bunny_region || 'sg').trim().toLowerCase();
+  const host = !region || region === 'de' ? 'storage.bunnycdn.com' : `${region}.storage.bunnycdn.com`;
+  const endpoint = `https://${host}/${zone}`;
 
-  // Also trigger direct Bunny purge if user stored BUNNY_ACCOUNT_KEY locally and Worker didn't purge
-  if (!cdnPurged && site.bunny_pull_zone_id && getSetting('BUNNY_ACCOUNT_KEY').trim()) {
+  const bundle = renderWebsiteBundleForBunny(websiteId, onlyArticleIds);
+  const files = bundle.files;
+  let totalUploaded = 0;
+
+  // Direct parallel upload from local-cms to Bunny Storage (concurrency = 6)
+  const concurrency = 6;
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(concurrency, Math.max(1, files.length)) }, async () => {
+    while (cursor < files.length) {
+      const idx = cursor++;
+      const f = files[idx];
+      const buf = f.encoding === 'base64' ? Buffer.from(f.content, 'base64') : Buffer.from(f.content, 'utf8');
+      await uploadSingleFileDirectToBunny(endpoint, accessKey, f.path, buf, f.contentType);
+      totalUploaded++;
+    }
+  });
+  await Promise.all(workers);
+
+  // Purge Bunny CDN directly if BUNNY_ACCOUNT_KEY is present; fall back to Worker purge only if needed
+  let cdnPurged = false;
+  if (site.bunny_pull_zone_id) {
     try {
       await purgeWebsiteCache(websiteId);
       cdnPurged = true;
@@ -603,7 +696,7 @@ export async function publishWebsiteTemplateToBunny(websiteId: string, onlyArtic
   appendPublishLog({
     article_id: 'TEMPLATE-SYNC',
     website_id: websiteId,
-    storage_type: 'bunny_worker',
+    storage_type: 'bunny_direct',
     commit_sha: `TPL-${Date.now()}`,
     published_files: `${totalUploaded} files (${bundle.articleCount} articles)`,
     image_files: '',
@@ -721,11 +814,19 @@ export function createBatch(websiteId: string, articleIds: string[]) {
 export async function processBatch(optionalBatchId?: string) {
   const pending = listQueueJobs(optionalBatchId).filter((j) => j.status === 'QUEUED' || j.status === 'RETRYING');
   if (pending.length === 0) {
-    return { processed: 0, succeeded: 0, failed: 0, finalizedWebsites: [] as string[] };
+    return {
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      finalizedWebsites: [] as string[],
+      localSyncedWebsites: [] as string[],
+      cdnPurgedWebsites: [] as string[],
+      finalizeWarnings: [] as string[]
+    };
   }
 
   const touched = new Map<string, Set<string>>();
-  const syncedConfigSites = new Set<string>();
+  const imageWarningsBySite = new Map<string, string[]>();
   let succeeded = 0;
   let failed = 0;
 
@@ -742,49 +843,48 @@ export async function processBatch(optionalBatchId?: string) {
       const article = getArticle(job.website_id, job.article_id);
       if (!site || !article) throw new Error('Không tìm thấy cấu hình website hoặc bài viết.');
 
-      // Ensure Worker D1 website_configs has normalized template_id ('NEWS01'/'NEWS02') before publishing
-      if (isWorkerStaticBunnySite(site) && !syncedConfigSites.has(site.website_id)) {
-        syncedConfigSites.add(site.website_id);
-        try {
-          await syncWebsiteConfigToWorker(site);
-        } catch {
-          // non-fatal: publish request itself still sends normalized payload
+      // Local-first Static+Bunny publish: localize images locally (non-fatal on 522/hotlink errors)
+      // and publish directly from local-cms to Bunny Storage + CDN Purge; CF Worker handles D1 sync only.
+      let localizedArticle = article;
+      if (isWorkerStaticBunnySite(site)) {
+        const mediaRoot = getArticleMediaCacheRoot(site.website_id);
+        const loc = await localizeArticleImagesToStaticFolder(article, site, mediaRoot);
+        localizedArticle = loc.article;
+        if (loc.warnings.length > 0) {
+          imageWarningsBySite.set(site.website_id, [
+            ...(imageWarningsBySite.get(site.website_id) || []),
+            ...loc.warnings
+          ]);
         }
       }
 
-      const universalJson = buildUniversalJson(article, site);
+      const universalJson = buildUniversalJson(localizedArticle, site);
       const contentHash = computeContentHash(universalJson);
 
       if (isWorkerStaticBunnySite(site)) {
-        const res = await callPublisherWorker<{
-          ok: boolean;
-          job: { job_id: string; status: string; article_url: string; uploaded_files: string[] };
-        }>('POST', '/api/v1/articles/publish', {
-          api_version: '1.0',
-          batch_id: job.batch_id,
-          job_id: job.job_id,
-          action: job.action || 'publish',
-          website: buildWorkerWebsitePayload(site),
-          article: {
-            article_id: job.article_id,
-            slug: universalJson.content.slug,
-            content_hash: contentHash,
-            content_json: universalJson,
-            images: []
-          }
-        });
-
-        if (!res.job || res.job.status !== 'PUBLISHED') {
-          throw new Error(`Worker trả về trạng thái chưa hoàn tất: ${res.job?.status || 'unknown'}`);
+        const zone = (site.bunny_storage_zone || '').trim();
+        if (!zone) {
+          throw new Error(`Website "${site.website_id}" chưa cấu hình Bunny Storage Zone.`);
         }
+        const accessKey = await resolveBunnyStorageAccessKey(site.website_id, zone);
+        if (!accessKey) {
+          throw new Error(
+            `Thiếu Bunny Storage AccessKey cho "${site.website_id}". Hãy nhập Bunny Account API Key hoặc Storage Key trong Cài đặt.`
+          );
+        }
+        const domain = (site.domain || '').replace(/\/+$/, '');
+        const relPath = universalJson.seo.canonical && domain && universalJson.seo.canonical.startsWith(domain)
+          ? universalJson.seo.canonical.slice(domain.length)
+          : `/${(site.route_pattern || '/news/{slug}').replace('{slug}', universalJson.content.slug).replace('{category}', universalJson.content.category?.slug || 'tin-tuc').replace(/^\/+|\/+$/g, '')}/`;
+        const articleUrl = domain ? `${domain}${relPath.startsWith('/') ? relPath : `/${relPath}`}` : relPath;
 
         markJobSuccess(job, {
-          workerJobId: res.job.job_id,
-          articleUrl: res.job.article_url,
-          uploadedFiles: res.job.uploaded_files || [],
+          workerJobId: job.job_id,
+          articleUrl,
+          uploadedFiles: [`${relPath.replace(/^\/+|\/+$/g, '')}/index.html`],
           contentHash,
-          storageType: 'bunny_worker',
-          deploymentStatus: 'published_via_worker'
+          storageType: 'bunny_direct',
+          deploymentStatus: 'published_direct_bunny'
         });
       } else if (site.storage_type === 'github') {
         const gh = await publishToGitHub(site, universalJson);
@@ -836,48 +936,60 @@ export async function processBatch(optionalBatchId?: string) {
 
   // Finalize ONCE per touched (batchId, websiteId) for Static+Bunny sites
   const finalizedWebsites: string[] = [];
+  const localSyncedWebsites: string[] = [];
+  const cdnPurgedWebsites: string[] = [];
+  const finalizeWarnings: string[] = [];
+
   for (const [batchId, siteIds] of touched.entries()) {
     for (const websiteId of siteIds) {
       const site = getWebsite(websiteId);
       if (!site || !isWorkerStaticBunnySite(site)) continue;
       const siteJobs = listQueueJobs(batchId).filter((j) => j.website_id === websiteId);
-      const anySucceeded = siteJobs.some((j) => j.status === 'PUBLISHED');
-      if (!anySucceeded) continue;
+      const publishedIds = siteJobs.filter((j) => j.status === 'PUBLISHED').map((j) => j.article_id);
+      if (publishedIds.length === 0) continue;
+
+      const tpl = getWebsiteTemplate(websiteId);
+      // 1. If this machine has a Local Static Folder, keep it in sync automatically before pushing delta to Bunny!
+      if (tpl.static_folder_path && fs.existsSync(tpl.static_folder_path)) {
+        try {
+          await buildLocalStaticSite(websiteId);
+          localSyncedWebsites.push(websiteId);
+        } catch (localErr) {
+          finalizeWarnings.push(
+            `[${websiteId}] Đồng bộ Local Static lỗi (vẫn tiếp tục đẩy Bunny): ${localErr instanceof Error ? localErr.message : String(localErr)}`
+          );
+        }
+      }
 
       try {
-        const fin = await callPublisherWorker<{ ok: boolean; finalize: { uploaded_files: string[] } }>(
-          'POST',
-          '/api/v1/batches/finalize',
-          {
-            batch_id: batchId,
-            website_id: websiteId,
-            action: 'finalize',
-            website: buildWorkerWebsitePayload(site)
-          }
-        );
-        // If website uses a Custom Template Studio template, overlay the exact Custom Template HTML + Home Grid onto Bunny!
-        const tpl = getWebsiteTemplate(websiteId);
-        if (tpl.template_mode === 'custom_wp' || tpl.active_template_id !== 'TPL-NEWS01') {
-          const publishedIds = siteJobs.filter((j) => j.status === 'PUBLISHED').map((j) => j.article_id);
-          await publishWebsiteTemplateToBunny(websiteId, publishedIds);
-        }
+        // 2. Render & upload directly from local-cms to Bunny Storage + Purge Bunny CDN (supports both NEWS01 and Custom WP/AI Templates)
+        const tplRes = await publishWebsiteTemplateToBunny(websiteId, publishedIds);
+        if (tplRes.cdnPurged) cdnPurgedWebsites.push(websiteId);
         finalizedWebsites.push(websiteId);
+
+        const siteImgWarnings = imageWarningsBySite.get(websiteId) || [];
+        for (const w of siteImgWarnings) {
+          finalizeWarnings.push(`${w} (đã giữ link ảnh gốc để bài vẫn xuất bản)`);
+        }
+
         appendPublishLog({
           article_id: 'BATCH-FINALIZE',
           website_id: websiteId,
-          storage_type: 'bunny_worker',
+          storage_type: 'bunny_direct',
           commit_sha: batchId,
-          published_files: (fin.finalize?.uploaded_files || []).join(', '),
+          published_files: `${tplRes.uploadedCount} files (${publishedIds.length} bài mới + index/archive/sitemap)`,
           image_files: '',
           publication_time: new Date().toISOString(),
           deployment_result: 'FINALIZED',
-          error_details: '',
+          error_details: siteImgWarnings.join(' | '),
           batch_id: batchId,
           job_id: `FINALIZE-${websiteId}`,
           action: 'finalize',
           article_url: site.domain
         });
       } catch (finErr) {
+        const errMsg = finErr instanceof Error ? finErr.message : String(finErr);
+        finalizeWarnings.push(`[${websiteId}] Đẩy trực tiếp Bunny/Purge CDN lỗi: ${errMsg}`);
         appendPublishLog({
           article_id: 'BATCH-FINALIZE',
           website_id: websiteId,
@@ -887,7 +999,7 @@ export async function processBatch(optionalBatchId?: string) {
           image_files: '',
           publication_time: new Date().toISOString(),
           deployment_result: 'FINALIZE_FAILED',
-          error_details: finErr instanceof Error ? finErr.message : String(finErr),
+          error_details: errMsg,
           batch_id: batchId,
           job_id: `FINALIZE-${websiteId}`,
           action: 'finalize',
@@ -897,7 +1009,15 @@ export async function processBatch(optionalBatchId?: string) {
     }
   }
 
-  return { processed: pending.length, succeeded, failed, finalizedWebsites };
+  return {
+    processed: pending.length,
+    succeeded,
+    failed,
+    finalizedWebsites,
+    localSyncedWebsites,
+    cdnPurgedWebsites,
+    finalizeWarnings
+  };
 }
 
 function markJobSuccess(

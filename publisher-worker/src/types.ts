@@ -269,6 +269,8 @@ export interface CmsSyncRecord {
   deleted: boolean;
   updated_at: string;
   updated_by: string;
+  seq?: number;
+  rev?: number;
 }
 
 export interface WebsiteRuntimeConfig {

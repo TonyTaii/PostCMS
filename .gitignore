@@ -16,6 +16,7 @@ local-cms/data/
 local-cms/dist-sites/
 local-cms/dist-server/
 local-cms/release/
+local-cms/staticpress-engine/
 staticpress-engine/target/
 
 # OS & editor files

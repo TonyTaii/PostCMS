@@ -1,3 +1,4 @@
+import type { CrawlTemplateRequest, CrawlTemplateResult } from '../../server/services/templateCrawler.js';
 import type {
   ArticleRecord,
   PublicSettings,
@@ -18,9 +19,15 @@ import type {
 } from '../../server/services/templates.js';
 
 export interface WebsiteWithStats extends WebsiteRecord {
+  origin_type?: 'manual' | 'wp_convert';
   active_template_id?: string;
   active_template_name?: string;
   static_folder_path?: string;
+  has_local_static?: boolean;
+  has_bunny_key?: boolean;
+  bunny_cdn_url?: string;
+  template_ready?: boolean;
+  template_missing_count?: number;
   stats: { total: number; published: number; approved: number; errors: number };
 }
 
@@ -176,7 +183,15 @@ export const api = {
   publishBatch: (websiteId: string, articleIds: string[]) =>
     req<{
       created: { batchId: string; queuedCount: number; skipped: string[] };
-      run: { processed: number; succeeded: number; failed: number; finalizedWebsites: string[] };
+      run: {
+        processed: number;
+        succeeded: number;
+        failed: number;
+        finalizedWebsites: string[];
+        localSyncedWebsites?: string[];
+        cdnPurgedWebsites?: string[];
+        finalizeWarnings?: string[];
+      };
     }>('/api/publish/batch', {
       method: 'POST',
       body: JSON.stringify({ websiteId, articleIds, runImmediately: true })
@@ -269,6 +284,11 @@ export const api = {
     req<{ template: WebsiteTemplateRecord; report: string[]; workflow: TemplateWorkflowAnalysis }>(
       `/api/templates/${encodeURIComponent(websiteId)}/apply-preset`,
       { method: 'POST', body: JSON.stringify({ presetId, scope }) }
+    ),
+  crawlTemplateFromUrl: (websiteId: string, payload: CrawlTemplateRequest) =>
+    req<CrawlTemplateResult>(
+      `/api/templates/${encodeURIComponent(websiteId)}/crawl-url`,
+      { method: 'POST', body: JSON.stringify(payload) }
     ),
 
   listSavedTemplates: () =>
@@ -479,6 +499,22 @@ export const api = {
         remoteChangeVersion: number;
       };
     }>('/api/d1-sync/push-all', { method: 'POST' }),
+  exportWorkspaceInviteToken: (opts?: { includeBunnyAccountKey?: boolean; includeAiKey?: boolean }) =>
+    req<{ token: string }>('/api/workspace/invite-token', {
+      method: 'POST',
+      body: JSON.stringify(opts || {})
+    }),
+  joinWorkspace: (token: string) =>
+    req<{
+      workerUrl: string;
+      pulled: number;
+      applied: number;
+      hasBunnyAccountKey: boolean;
+      hasAiApiKey: boolean;
+    }>('/api/workspace/join', {
+      method: 'POST',
+      body: JSON.stringify({ token })
+    }),
 
   // Bunny Pull Zone Hostnames & SSL/TLS
   getBunnyDomains: (websiteId: string) =>

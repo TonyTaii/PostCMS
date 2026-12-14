@@ -29,6 +29,7 @@ import { REWRITE_TONES } from '../../server/types.js';
 import { api, type WebsiteWithStats } from './api.js';
 import { ArticleModal } from './components/ArticleModal.js';
 import { MigrationView } from './components/MigrationView.js';
+import { OnboardingWizard } from './components/OnboardingWizard.js';
 import { SettingsView } from './components/SettingsView.js';
 import { StaticPressView } from './components/StaticPressView.js';
 import { TemplateStudioView } from './components/TemplateStudioView.js';
@@ -57,10 +58,18 @@ export function App() {
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [d1Sync, setD1Sync] = useState<Awaited<ReturnType<typeof api.getD1SyncStatus>>['status'] | null>(null);
   const lastRemoteVersionRef = useRef<number>(0);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const onboardingCheckedRef = useRef(false);
 
   const loadWebsites = useCallback(async () => {
     const res = await api.listWebsites();
     setWebsites(res.websites);
+    if (!onboardingCheckedRef.current) {
+      onboardingCheckedRef.current = true;
+      if (res.websites.length === 0) {
+        setShowOnboarding(true);
+      }
+    }
   }, []);
 
   const loadArticles = useCallback(async (siteId: string) => {
@@ -224,21 +233,34 @@ export function App() {
   async function handlePublishBatch() {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) {
-      notify('info', 'Hãy tích chọn các bài đã Duyệt (Approved) cần xuất bản.');
+      notify('info', 'Hãy tích chọn các bài đã Duyệt (Approved) hoặc Đã đăng (Published) cần xuất bản/cập nhật.');
       return;
     }
-    if (!confirm(`Xuất bản ${ids.length} bài viết đã chọn lên "${activeSiteId}"?`)) return;
-    setBusyState({ text: `Đang xuất bản Batch (${ids.length} bài) lên ${activeSiteId} & chạy Finalize...`, progress: 50 });
+    const currentSite = websites.find((w) => w.website_id === activeSiteId);
+    const modeNote = currentSite?.has_local_static
+      ? 'App sẽ tự động cập nhật đồng thời Thư mục Static Local + đẩy Bunny Live + Xóa Cache CDN.'
+      : 'Máy này chạy chế độ Bunny Cloud: App sẽ render theo Template Studio + đẩy thẳng lên Bunny Live + Xóa Cache CDN.';
+    if (!confirm(`Xuất bản / Cập nhật ${ids.length} bài viết đã chọn lên Web Live "${activeSiteId}"?\n\n${modeNote}`)) {
+      return;
+    }
+    setBusyState({
+      text: `Đang xuất bản ${ids.length} bài lên Web Live (${activeSiteId}) & cập nhật Trang chủ/Sitemap/CDN...`,
+      progress: 55
+    });
     try {
       const res = await api.publishBatch(activeSiteId, ids);
       await loadArticles(activeSiteId);
       await loadWebsites();
-      notify(
-        res.run.failed > 0 ? 'error' : 'success',
-        `Batch ${res.created.batchId}: ${res.run.succeeded} thành công, ${res.run.failed} lỗi` +
-          (res.run.finalizedWebsites.length ? ` · Đã Finalize: ${res.run.finalizedWebsites.join(', ')}` : '') +
-          (res.created.skipped.length ? ` · Bỏ qua: ${res.created.skipped.length}` : '')
-      );
+      const warnings = res.run.finalizeWarnings || [];
+      const hasIssue = res.run.failed > 0 || warnings.length > 0;
+      const parts = [
+        `Xuất bản xong (${res.created.batchId}): ${res.run.succeeded} thành công, ${res.run.failed} lỗi`
+      ];
+      if (res.run.localSyncedWebsites?.length) parts.push('Local Static: đã đồng bộ');
+      if (res.run.cdnPurgedWebsites?.length) parts.push('CDN Cache: đã xóa');
+      if (res.created.skipped.length) parts.push(`Bỏ qua: ${res.created.skipped.length}`);
+      if (warnings.length) parts.push(`⚠️ Cảnh báo Live Web: ${warnings.join(' | ')}`);
+      notify(hasIssue ? 'error' : 'success', parts.join(' · '));
     } catch (err) {
       notify('error', err instanceof Error ? err.message : String(err));
     } finally {
@@ -472,7 +494,11 @@ export function App() {
               }
               className="flex w-full items-center justify-between text-left hover:text-white disabled:opacity-70"
             >
-              <span>{d1Sync?.configured ? 'Cloudflare D1 Realtime' : 'SQLite Local Mode'}</span>
+              <span>
+                {d1Sync?.configured
+                  ? `☁ Cloud D1${d1Sync.pendingPushCount > 0 ? ` (${d1Sync.pendingPushCount} chờ đẩy)` : ''}`
+                  : 'Chế độ Local (chưa nối D1)'}
+              </span>
               <span
                 className={`flex items-center gap-1 ${
                   d1Sync?.lastError
@@ -769,6 +795,40 @@ export function App() {
                   </div>
                 </div>
 
+                {/* 4-Step Guided Editorial & Live Publishing Workflow Bar */}
+                <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2 text-[11px] lg:grid-cols-4">
+                  <div className="flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 shadow-2xs">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[10px] font-bold text-white">1</span>
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-800">Nhập / Viết bài</div>
+                      <div className="truncate text-[10px] text-slate-500">Dán URL hoặc Viết thủ công</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 shadow-2xs">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-bold text-white">2</span>
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-800">AI &amp; Biên tập SEO</div>
+                      <div className="truncate text-[10px] text-slate-500">Tích chọn bài → Chạy AI trọn gói</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 shadow-2xs">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-bold text-white">3</span>
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-800">Duyệt bài (Approved)</div>
+                      <div className="truncate text-[10px] text-slate-500">Kiểm tra &amp; chuyển trạng thái Duyệt</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 shadow-2xs">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-rose-600 text-[10px] font-bold text-white">4</span>
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-800">Xuất bản Web Live</div>
+                      <div className="truncate text-[10px] text-slate-500">
+                        {activeSite.has_local_static ? 'Tự đồng bộ Local + Bunny + Xóa Cache' : 'Ưu tiên Bunny Cloud + Xóa Cache'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Action Buttons */}
                 <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs">
                   <span className="rounded-md bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
@@ -848,7 +908,7 @@ export function App() {
                     title="Chỉ đẩy các bài đã tích chọn (+ ảnh /media/ + cập nhật Grid trang chủ, Trang Tin tức & sitemap.xml) lên Bunny và tự Purge Cache"
                     className="ml-auto flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-1.5 font-bold text-white shadow-sm shadow-rose-500/20 transition hover:from-rose-700 hover:to-pink-700 disabled:opacity-50"
                   >
-                    <Rocket className="h-3.5 w-3.5" /> Đẩy bài chọn lên Bunny
+                    <Rocket className="h-3.5 w-3.5" /> Xuất bản / Cập nhật Web Live
                   </button>
                 </div>
               </div>
@@ -1023,7 +1083,13 @@ export function App() {
             </div>
           )}
 
-          {view === 'templates' && <TemplateStudioView websites={websites} onWebsitesChanged={() => void loadWebsites()} />}
+          {view === 'templates' && (
+            <TemplateStudioView
+              websites={websites}
+              onWebsitesChanged={() => void loadWebsites()}
+              remoteChangeVersion={d1Sync?.remoteChangeVersion || 0}
+            />
+          )}
 
           {view === 'migration' && <MigrationView websites={websites} onDone={() => void loadWebsites()} />}
 
@@ -1178,6 +1244,20 @@ export function App() {
           </button>
         </div>
       )}
+
+      <OnboardingWizard
+        open={showOnboarding}
+        onClose={() => setShowOnboarding(false)}
+        onJoined={async () => {
+          await loadWebsites();
+          const st = await api.getD1SyncStatus();
+          setD1Sync(st.status);
+          lastRemoteVersionRef.current = st.status.remoteChangeVersion;
+        }}
+        onGoToSettings={() => setView('settings')}
+        onGoToWebsites={() => setView('websites')}
+        onGoToStaticPress={() => setView('staticpress')}
+      />
 
       {editingArticle && (
         <ArticleModal

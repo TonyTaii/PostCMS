@@ -236,7 +236,7 @@ test('Test 1: Single Article Static Publish renders SEO/JSON-LD HTML and uploads
   assert.equal(healthRes.status, 200);
   const healthJson = (await healthRes.json()) as { ok: boolean; api_version: string };
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.api_version, '1.0');
+  assert.equal(healthJson.api_version, '1.1');
 
   const articleJson = makeSampleArticle('ART-0001', 'tien-do-du-an-thang-12', 'Bat Dong San', 'bat-dong-san', 'https://techdaily.example.com');
   const contentHash = await sha256Hex(JSON.stringify(articleJson));

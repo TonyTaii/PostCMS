@@ -52,6 +52,7 @@ export interface WebsiteRecord {
   template_id: string;
   template_version: string;
   route_pattern: string;
+  origin_type?: 'manual' | 'wp_convert';
 }
 
 export interface ArticleRecord {

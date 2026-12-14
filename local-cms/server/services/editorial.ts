@@ -74,7 +74,7 @@ export async function generateArticle(
     isReRewrite
       ? 'This is a RE-REWRITE: choose a distinctly different angle, brand-new headline, and freshly restructured paragraphs.'
       : '',
-    'BLOCK SCHEMA REQUIREMENT: Every paragraph, heading, and quote block MUST use the key `"text"` (NOT `"content"`), e.g. `{"type":"paragraph","text":"..."}`, `{"type":"heading","level":2,"text":"..."}`.',
+    'BLOCK SCHEMA REQUIREMENT: Every paragraph, heading, and quote block MUST use the key `"text"` (NOT `"content"`), e.g. `{"type":"paragraph","text":"..."}`, `{"type":"heading","level":2,"text":"..."}`. If the source contains any YouTube video URL, preserve the exact original YouTube link using `{"type":"video","url":"https://..."}` or keeping the raw URL in a paragraph (do NOT drop or alter the YouTube URL).',
     `Source URL: ${row.source_url}`,
     candidates.length > 0
       ? `Main Article Images (in order, rewrite filename/alt/caption and place them naturally in blocks):\n${JSON.stringify(candidates.slice(0, 12))}`

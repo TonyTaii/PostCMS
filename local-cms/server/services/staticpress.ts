@@ -427,7 +427,8 @@ export function startStaticPressExport(req: StartExportRequest): StaticPressJob 
         publishing_status: 'active',
         template_id: 'NEWS01',
         template_version: '1.0.0',
-        route_pattern: '/{slug}'
+        route_pattern: '/{slug}',
+        origin_type: 'wp_convert'
       });
       initialAutoActions.push(`Đã tự động tạo Website mới "${newId}" (${siteName}) trong PostCMS`);
     }

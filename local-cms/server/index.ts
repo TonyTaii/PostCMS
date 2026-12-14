@@ -6,10 +6,12 @@ import {
   db,
   deleteArticle,
   deleteWebsite,
+  clearAllSyncOutbox,
   emitDbMutation,
   generateNextArticleId,
   getArticle,
   getPublicSettings,
+  getSetting,
   getWebsite,
   listArticles,
   listBatches,
@@ -21,8 +23,13 @@ import {
   upsertWebsite
 } from './db.js';
 import { fetchAvailableModels } from './services/ai.js';
+import { crawlAndSynthesizeTemplateFromUrl, type CrawlTemplateRequest } from './services/templateCrawler.js';
 import {
+  exportWorkspaceInviteToken,
+  flushD1OutboxSafe,
   getD1SyncStatus,
+  hasEverSyncedD1,
+  importWorkspaceInviteToken,
   pushAllLocalToD1,
   startD1RealtimeSyncLoop,
   stopD1RealtimeSyncLoop,
@@ -129,7 +136,13 @@ app.post('/api/settings', async (c) => {
     if (typeof val === 'string' && val.trim()) setSetting(dbKey, val.trim());
   }
   if (body.publisherWorkerUrl !== undefined || body.publisherHmacSecret !== undefined) {
-    void syncWithD1Now(false).catch(() => {});
+    const isFreshJoin = !hasEverSyncedD1() && listWebsites().length === 0;
+    if (isFreshJoin) {
+      clearAllSyncOutbox();
+      void syncWithD1Now(true, { pullOnly: true }).catch(() => {});
+    } else {
+      void syncWithD1Now(false).catch(() => {});
+    }
   }
   return c.json({ ok: true, settings: getPublicSettings(), d1Sync: getD1SyncStatus() });
 });
@@ -145,6 +158,18 @@ app.post('/api/d1-sync/sync', async (c) => {
 
 app.post('/api/d1-sync/push-all', async (c) => {
   const result = await pushAllLocalToD1();
+  return c.json({ ok: true, ...result });
+});
+
+app.post('/api/workspace/invite-token', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { includeBunnyAccountKey?: boolean; includeAiKey?: boolean };
+  const token = exportWorkspaceInviteToken(body);
+  return c.json({ ok: true, token });
+});
+
+app.post('/api/workspace/join', async (c) => {
+  const body = (await c.req.json()) as { token?: string };
+  const result = await importWorkspaceInviteToken(body.token || '');
   return c.json({ ok: true, ...result });
 });
 
@@ -164,12 +189,23 @@ app.get('/api/websites', (c) => {
   const sites = listWebsites().map((s) => {
     const articles = listArticles(s.website_id);
     const tplMeta = getWebsiteTemplateMeta(s.website_id);
+    const wf = analyzeWebsiteTemplateWorkflow(s.website_id);
+    const hasLocalStatic = Boolean(tplMeta.static_folder_path && fs.existsSync(tplMeta.static_folder_path));
+    const hasBunnyKey = Boolean(getSetting(`BUNNY_STORAGE_KEY_${s.website_id}`).trim() || getSetting('BUNNY_STORAGE_KEY').trim());
+    const bunnyCdnUrl = s.bunny_storage_zone ? `https://${s.bunny_storage_zone}.b-cdn.net` : '';
+    const inferredOrigin = s.origin_type === 'wp_convert' || hasLocalStatic ? 'wp_convert' : 'manual';
     return {
       ...s,
+      origin_type: inferredOrigin as 'manual' | 'wp_convert',
       template_id: tplMeta.active_template_name || s.template_id,
       active_template_id: tplMeta.active_template_id,
       active_template_name: tplMeta.active_template_name,
       static_folder_path: tplMeta.static_folder_path,
+      has_local_static: hasLocalStatic,
+      has_bunny_key: hasBunnyKey,
+      bunny_cdn_url: bunnyCdnUrl,
+      template_ready: wf.stage === 'ready',
+      template_missing_count: wf.missingParts.length,
       stats: {
         total: articles.length,
         published: articles.filter((a) => a.editorial_status === 'published').length,
@@ -473,23 +509,42 @@ app.get('/api/templates/:websiteId/preview/:target', (c) => {
   const websiteId = c.req.param('websiteId');
   const raw = c.req.param('target');
   const target = raw === 'home' ? 'home' : raw === 'archive' ? 'archive' : 'post';
-  const html = renderTemplatePreview(websiteId, target);
+  const srcParam = c.req.query('source');
+  const preferSource = srcParam === 'bunny' ? 'bunny' : srcParam === 'local' ? 'local' : 'auto';
+  const html = renderTemplatePreview(websiteId, target, preferSource);
   return c.html(html);
 });
 
-// Serves local static assets (CSS, JS, images, fonts) so Live Preview renders 100% real WP styling!
+// Serves local static assets if present; automatically redirects to Bunny CDN on secondary machines without local static folder!
 app.get('/api/templates/:websiteId/static/*', (c) => {
   const websiteId = c.req.param('websiteId');
   const tpl = getWebsiteTemplate(websiteId);
-  if (!tpl.static_folder_path || !fs.existsSync(tpl.static_folder_path)) {
-    return c.text('Static folder not configured', 404);
-  }
+  const site = getWebsite(websiteId);
   const prefix = `/api/templates/${encodeURIComponent(websiteId)}/static/`;
-  const rawRel = decodeURIComponent(c.req.path.slice(prefix.length));
+  const rawRel = decodeURIComponent(c.req.path.slice(prefix.length)).replace(/^\/+/, '');
+
+  const fallbackBunnyRedirect = () => {
+    const origin = (
+      (site?.bunny_storage_zone ? `https://${site.bunny_storage_zone}.b-cdn.net` : '') ||
+      site?.preview_url ||
+      site?.domain ||
+      ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    if (origin && rawRel) {
+      return c.redirect(`${origin}/${rawRel}`, 302);
+    }
+    return c.text('Static asset not found locally and Bunny CDN not configured', 404);
+  };
+
+  if (!tpl.static_folder_path || !fs.existsSync(tpl.static_folder_path)) {
+    return fallbackBunnyRedirect();
+  }
   const resolvedRoot = path.resolve(tpl.static_folder_path);
   const fullPath = path.resolve(resolvedRoot, rawRel);
   if (!fullPath.startsWith(resolvedRoot) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
-    return c.text('Not found', 404);
+    return fallbackBunnyRedirect();
   }
   const ext = path.extname(fullPath).toLowerCase();
   const mimeMap: Record<string, string> = {
@@ -541,6 +596,13 @@ app.post('/api/templates/:websiteId/apply-preset', async (c) => {
     scope: 'both' | 'post_only' | 'grid_only' | 'archive_only' | 'missing_only';
   };
   const res = applyPresetWithStaticShell(websiteId, body.presetId, body.scope || 'missing_only');
+  return c.json({ ok: true, ...res });
+});
+
+app.post('/api/templates/:websiteId/crawl-url', async (c) => {
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as CrawlTemplateRequest;
+  const res = await crawlAndSynthesizeTemplateFromUrl(websiteId, body);
   return c.json({ ok: true, ...res });
 });
 
@@ -700,6 +762,7 @@ export async function startServer(preferredPort = Number(process.env.PORT || '30
     port: bound.port,
     close: async () => {
       stopD1RealtimeSyncLoop();
+      await flushD1OutboxSafe(3000);
       stopAllStaticPressProcesses();
       await stopStaticPreviewServer();
       await new Promise<void>((resolve) => bound.server.close(() => resolve()));

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, emitDbMutation, getSetting, getWebsite, listArticles, updateArticleFields } from '../db.js';
+import { DATA_DIR, db, emitDbMutation, getSetting, getWebsite, listArticles, updateArticleFields } from '../db.js';
 import { slugify, type ArticleRecord, type WebsiteRecord } from '../types.js';
 import { callAiJson } from './ai.js';
 import { resolveBunnyStorageAccessKey } from './staticpress.js';
@@ -228,6 +228,14 @@ export interface TemplateWorkflowAnalysis {
   }>;
   recommendedPresetScope: 'both' | 'post_only' | 'grid_only' | 'archive_only';
   previewAllowed: boolean;
+  previewAssetOrigin: 'bunny' | 'local' | 'none';
+  readinessChecklist: Array<{
+    key: string;
+    label: string;
+    ok: boolean;
+    severity: 'error' | 'warn' | 'info';
+    hint: string;
+  }>;
 }
 
 export function analyzeWebsiteTemplateWorkflow(websiteId: string): TemplateWorkflowAnalysis {
@@ -242,8 +250,10 @@ export function analyzeWebsiteTemplateWorkflow(websiteId: string): TemplateWorkf
   const bunnyRegion = (site?.bunny_region || 'sg').trim().toLowerCase();
   const hasBunnyStorage = Boolean(site?.storage_type === 'bunny' && bunnyZone);
 
+  // Prioritize Bunny Storage as the shared cloud source of truth for multi-device / new users;
+  // fall back to Local Static when Bunny is not configured yet.
   const recommendedSource: 'local' | 'bunny' | 'none' =
-    localHasIndex ? 'local' : hasBunnyStorage ? 'bunny' : hasLocalFolder ? 'local' : 'none';
+    hasBunnyStorage ? 'bunny' : localHasIndex ? 'local' : hasLocalFolder ? 'local' : 'none';
 
   // Inspect extracted Shell (Header, Footer, CSS links, Font families)
   const combinedShellHtml = [tpl.post_template_html, tpl.home_template_html, tpl.archive_template_html]
@@ -339,7 +349,52 @@ export function analyzeWebsiteTemplateWorkflow(websiteId: string): TemplateWorkf
     },
     missingParts,
     recommendedPresetScope,
-    previewAllowed: stage === 'ready'
+    previewAllowed: stage === 'ready',
+    previewAssetOrigin: hasBunnyStorage ? 'bunny' : hasLocalFolder ? 'local' : 'none',
+    readinessChecklist: [
+      {
+        key: 'bunny_storage',
+        label: hasBunnyStorage ? `Bunny Storage (${bunnyZone})` : 'Chưa kết nối Bunny Storage',
+        ok: hasBunnyStorage,
+        severity: hasBunnyStorage ? 'info' : 'warn',
+        hint: hasBunnyStorage
+          ? 'Ưu tiên lấy CSS/Ảnh/HTML từ Bunny CDN — mọi máy đều xem thử & xuất bản đồng bộ.'
+          : 'Vào tab Websites bấm "Khởi tạo Bunny (1-Click)" để đồng bộ CSS/Ảnh và xuất bản lên Web Live.'
+      },
+      {
+        key: 'shell',
+        label: shellReady ? 'Khung giao diện (Header / Footer / CSS)' : 'Thiếu khung giao diện (Header/Footer/CSS)',
+        ok: shellReady,
+        severity: shellReady ? 'info' : 'error',
+        hint: shellReady
+          ? 'Đã trích khung giao diện gốc.'
+          : hasBunnyStorage
+            ? 'Bấm "Trích khung giao diện từ Bunny" ở Bước 1.'
+            : 'Bấm "Trích khung giao diện" từ Thư mục Static Local hoặc kết nối Bunny.'
+      },
+      {
+        key: 'slots',
+        label:
+          missingParts.length === 0
+            ? 'Đủ 4 mẫu trang (Bài viết, Card, Trang chủ, Tin tức)'
+            : `Thiếu ${missingParts.length} thành phần: ${missingParts.map((m) => m.label).join(', ')}`,
+        ok: missingParts.length === 0,
+        severity: missingParts.length === 0 ? 'info' : 'warn',
+        hint:
+          missingParts.length === 0
+            ? 'Template đã sẵn sàng để Xem thử & Xuất bản.'
+            : 'Bấm "Tự động điền phần thiếu" hoặc chọn 1 Preset giao diện ở Bước 2.'
+      },
+      {
+        key: 'local_static',
+        label: hasLocalFolder ? `Có Thư mục Static Local (${localFolderPath})` : 'Chế độ Bunny Cloud (không cần thư mục Local)',
+        ok: true,
+        severity: 'info',
+        hint: hasLocalFolder
+          ? 'Khi xuất bản bài mới, app sẽ tự cập nhật đồng thời Local Static và Bunny Live.'
+          : 'Máy này đang ưu tiên dữ liệu trực tiếp từ Bunny CDN — bạn có thể xem thử & đăng bài ngay mà không cần tải thư mục Static.'
+      }
+    ]
   };
 }
 
@@ -1874,19 +1929,146 @@ nav.elementor-pagination {
       `<link rel="canonical" href="${escapeHtml(canonical)}" />`
     ].join('\n  ');
 
+    const archiveRuntimeScript = `<script id="pcms-archive-runtime">
+(function(){
+  if(window.__pcmsArchiveInit) return;
+  window.__pcmsArchiveInit = true;
+  var perPage = ${perPage};
+  var allCards = [];
+  var gridEl = document.querySelector('.pcms-archive-grid, .elementor-posts-container, .elementor-loop-container, [data-pcms-archive-grid]');
+  var pagEl = document.querySelector('.pcms-archive-pagination, .elementor-pagination, [data-pcms-pagination]');
+  var searchEl = document.querySelector('[data-pcms-search], input.pcms-archive-search');
+  var activeCat = '__ALL__';
+  var searchQuery = '';
+  var currentPage = ${p};
+
+  function collectDomCards(){
+    if(!gridEl) return [];
+    return Array.prototype.slice.call(gridEl.children).filter(function(el){
+      return el && el.nodeType === 1 && !el.classList.contains('pcms-archive-empty');
+    });
+  }
+
+  function applyClientFilter(resetPage){
+    if(!gridEl) return;
+    if(allCards.length === 0) allCards = collectDomCards();
+    if(resetPage) currentPage = 1;
+    var q = (searchQuery || '').trim().toLowerCase();
+    var matched = allCards.filter(function(card){
+      var cCat = (card.getAttribute('data-pcms-cat') || '').toLowerCase();
+      var cTags = (card.getAttribute('data-pcms-tags') || '').toLowerCase();
+      var text = (card.textContent || '').toLowerCase();
+      var catOk = activeCat === '__ALL__' || cCat === activeCat.toLowerCase() || text.indexOf(activeCat.toLowerCase()) !== -1;
+      var qOk = !q || text.indexOf(q) !== -1 || cTags.indexOf(q) !== -1;
+      return catOk && qOk;
+    });
+
+    // Only hijack pagination when filtering/searching is active; otherwise keep native static SEO links working
+    var filtering = activeCat !== '__ALL__' || Boolean(q);
+    var totalP = Math.max(1, Math.ceil(matched.length / perPage));
+    if(currentPage > totalP) currentPage = totalP;
+    var start = filtering ? (currentPage - 1) * perPage : 0;
+    var end = filtering ? start + perPage : matched.length;
+    var visibleSet = new Set(matched.slice(start, end));
+
+    allCards.forEach(function(card){
+      card.style.display = visibleSet.has(card) ? '' : 'none';
+    });
+
+    var emptyEl = gridEl.querySelector('.pcms-archive-empty');
+    if(matched.length === 0){
+      if(!emptyEl){
+        emptyEl = document.createElement('div');
+        emptyEl.className = 'pcms-archive-empty';
+        emptyEl.style.cssText = 'grid-column:1/-1;text-align:center;padding:40px 20px;color:#64748b;font-size:14px;';
+        emptyEl.textContent = 'Không tìm thấy bài viết phù hợp trong chuyên mục này.';
+        gridEl.appendChild(emptyEl);
+      }
+      emptyEl.style.display = '';
+    } else if(emptyEl){
+      emptyEl.style.display = 'none';
+    }
+
+    if(pagEl && filtering){
+      if(totalP <= 1){
+        pagEl.innerHTML = '';
+      } else {
+        var html = '';
+        if(currentPage > 1) html += '<button type="button" class="pcms-page-link" data-pcms-page="' + (currentPage - 1) + '">&laquo; Trước</button>';
+        for(var i=1;i<=totalP;i++){
+          html += '<button type="button" class="pcms-page-link' + (i===currentPage?' is-current':'') + '" data-pcms-page="' + i + '">' + i + '</button>';
+        }
+        if(currentPage < totalP) html += '<button type="button" class="pcms-page-link" data-pcms-page="' + (currentPage + 1) + '">Sau &raquo;</button>';
+        pagEl.innerHTML = html;
+      }
+    }
+  }
+
+  document.addEventListener('click', function(ev){
+    var catBtn = ev.target && ev.target.closest ? ev.target.closest('.pcms-archive-cat-btn') : null;
+    if(catBtn){
+      ev.preventDefault();
+      activeCat = catBtn.getAttribute('data-cat') || '__ALL__';
+      document.querySelectorAll('.pcms-archive-cat-btn').forEach(function(b){
+        b.classList.toggle('is-active', b === catBtn);
+      });
+      applyClientFilter(true);
+      return;
+    }
+    var pageBtn = ev.target && ev.target.closest ? ev.target.closest('[data-pcms-page]') : null;
+    if(pageBtn){
+      ev.preventDefault();
+      var nextP = parseInt(pageBtn.getAttribute('data-pcms-page') || '1', 10);
+      if(!isNaN(nextP) && nextP >= 1){
+        currentPage = nextP;
+        applyClientFilter(false);
+        if(gridEl && gridEl.scrollIntoView) gridEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  });
+
+  if(searchEl){
+    searchEl.addEventListener('input', function(){
+      searchQuery = searchEl.value || '';
+      applyClientFilter(true);
+    });
+  }
+
+  try {
+    var sp = new URLSearchParams(window.location.search);
+    var urlCat = sp.get('cat');
+    if(urlCat){
+      var targetBtn = Array.prototype.slice.call(document.querySelectorAll('.pcms-archive-cat-btn')).find(function(b){
+        return (b.getAttribute('data-cat') || '').toLowerCase() === urlCat.toLowerCase();
+      });
+      if(targetBtn) targetBtn.click();
+    }
+  } catch(e){}
+})();
+</script>`;
+
     let rendered = params.archiveTpl
       .replace(/\belementor-posts-masonry\b/gi, '')
       .replace(/\{\{SEO_HEAD\}\}/g, seoHead)
       .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(siteName))
+      .replace(/\{\{SITE_URL\}\}/g, escapeHtml(domain || '/'))
       .replace(/\{\{ARCHIVE_TITLE\}\}/g, p === 1 ? 'Tin tức &amp; Cập nhật' : `Tin tức — Trang ${p}`)
       .replace(/\{\{ARCHIVE_CATEGORIES\}\}/g, catsHtml)
       .replace(/\{\{ARCHIVE_GRID_CARDS\}\}/g, cardsHtml)
-      .replace(/\{\{ARCHIVE_PAGINATION\}\}/g, pagParts.join('\n'));
+      .replace(/\{\{ARCHIVE_PAGINATION\}\}/g, pagParts.join('\n'))
+      .replace(/\{\{ARCHIVE_TOTAL_POSTS\}\}/g, String(params.items.length))
+      .replace(/\{\{ARCHIVE_PAGE_CURRENT\}\}/g, String(p))
+      .replace(/\{\{ARCHIVE_PAGE_TOTAL\}\}/g, String(totalPages));
 
     if (!rendered.includes('id="pcms-archive-grid-fix"')) {
       rendered = /<\/head>/i.test(rendered)
         ? rendered.replace(/<\/head>/i, `${archiveGridFixStyle}\n</head>`)
         : `${archiveGridFixStyle}\n${rendered}`;
+    }
+    if (!rendered.includes('id="pcms-archive-runtime"')) {
+      rendered = /<\/body>/i.test(rendered)
+        ? rendered.replace(/<\/body>/i, `${archiveRuntimeScript}\n</body>`)
+        : `${rendered}\n${archiveRuntimeScript}`;
     }
 
     const finalHtml = normalizeRootAssetUrls(injectBrandTypographySync(rendered));
@@ -1896,7 +2078,11 @@ nav.elementor-pagination {
   return out;
 }
 
-export function renderTemplatePreview(websiteId: string, target: 'post' | 'home' | 'archive'): string {
+export function renderTemplatePreview(
+  websiteId: string,
+  target: 'post' | 'home' | 'archive',
+  preferSource: 'auto' | 'bunny' | 'local' = 'auto'
+): string {
   const site = getWebsite(websiteId);
   const tpl = getWebsiteTemplate(websiteId);
   const isCustom = tpl.template_mode === 'custom_wp' || tpl.active_template_id !== 'TPL-NEWS01';
@@ -1917,24 +2103,29 @@ export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'
     tpl.static_folder_path && fs.existsSync(tpl.static_folder_path)
       ? `/api/templates/${encodeURIComponent(websiteId)}/static/`
       : '';
-  // When previewing on another machine (e.g. macOS) without a local static folder yet,
-  // load /wp-content/... CSS, fonts, and images directly from the live Bunny CDN / domain!
+  // Always compute Bunny CDN / live origin so secondary machines (or Bunny-first mode)
+  // render 100% real CSS, fonts, and images immediately without needing a local static folder!
   let remoteAssetPrefix = '';
-  if (!localStaticPrefix) {
-    const rawOrigin = (
-      site?.preview_url ||
-      site?.domain ||
-      (site?.bunny_storage_zone ? `https://${site.bunny_storage_zone}.b-cdn.net` : '')
-    ).trim();
-    if (rawOrigin) {
-      try {
-        remoteAssetPrefix = `${new URL(rawOrigin.startsWith('http') ? rawOrigin : `https://${rawOrigin}`).origin}/`;
-      } catch {
-        remoteAssetPrefix = '';
-      }
+  const rawOrigin = (
+    (site?.bunny_storage_zone ? `https://${site.bunny_storage_zone}.b-cdn.net` : '') ||
+    site?.preview_url ||
+    site?.domain ||
+    ''
+  ).trim();
+  if (rawOrigin) {
+    try {
+      remoteAssetPrefix = `${new URL(rawOrigin.startsWith('http') ? rawOrigin : `https://${rawOrigin}`).origin}/`;
+    } catch {
+      remoteAssetPrefix = '';
     }
   }
-  const staticPrefix = localStaticPrefix || remoteAssetPrefix;
+  // Prefer Bunny CDN when preferSource='bunny' or when local static folder doesn't exist on this machine
+  const staticPrefix =
+    preferSource === 'bunny'
+      ? remoteAssetPrefix || localStaticPrefix
+      : preferSource === 'local'
+        ? localStaticPrefix || remoteAssetPrefix
+        : remoteAssetPrefix || localStaticPrefix;
   const baseTag = staticPrefix ? `<base href="${staticPrefix}" />` : '';
 
   if (target === 'archive') {
@@ -1956,8 +2147,12 @@ export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'
       .slice(0, tpl.home_grid_limit || 6)
       .map((item) => renderCard(cardTpl, item))
       .join('\n');
+    const siteDomain = (site?.domain || '').replace(/\/+$/, '');
+    const archiveUrl = normalizeArchiveRoute(tpl.archive_path || '/tin-tuc/') || '/tin-tuc/';
     const html = homeTpl
       .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site?.website_name || websiteId))
+      .replace(/\{\{SITE_URL\}\}/g, escapeHtml(siteDomain || '/'))
+      .replace(/\{\{ARCHIVE_URL\}\}/g, escapeHtml(archiveUrl))
       .replace(/\{\{NEWS_GRID_CARDS\}\}/g, cardsHtml);
     return rewritePreviewAssetUrls(injectBaseTag(html, baseTag), staticPrefix);
   }
@@ -1976,15 +2171,12 @@ export function renderTemplatePreview(websiteId: string, target: 'post' | 'home'
   const seoHead = `<title>${escapeHtml(sampleItem.seoTitle)}</title>\n<meta name="description" content="${escapeHtml(sampleItem.excerpt)}" />`;
   const html = renderPostHtml(postTpl, {
     seoHead,
-    title: sampleItem.title,
-    excerpt: sampleItem.excerpt,
-    category: sampleItem.category,
-    author: sampleItem.author,
-    date: sampleItem.date,
-    image: sampleItem.image,
+    item: sampleItem,
     contentHtml: bodyHtml,
     relatedHtml,
-    siteName: site?.website_name || websiteId
+    siteName: site?.website_name || websiteId,
+    siteUrl: (site?.domain || '').replace(/\/+$/, '') || '/',
+    archivePath: normalizeArchiveRoute(tpl.archive_path || '/tin-tuc/') || '/tin-tuc/'
   });
   return rewritePreviewAssetUrls(injectBaseTag(html, baseTag), staticPrefix);
 }
@@ -2034,35 +2226,56 @@ async function downloadImageToLocal(
     referer = '';
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
-  try {
-    const resp = await fetch(rawUrl, {
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-        ...(referer ? { Referer: referer } : {})
+  let lastErr: Error | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18_000);
+    try {
+      const resp = await fetch(rawUrl, {
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          ...(referer ? { Referer: referer } : {})
+        }
+      });
+      if (!resp.ok) {
+        const err = new Error(`HTTP ${resp.status}`);
+        // Retry on 429 or 5xx (including Cloudflare 522/524 origin timeouts)
+        if ((resp.status === 429 || resp.status >= 500) && attempt < 2) {
+          lastErr = err;
+          await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
+          continue;
+        }
+        throw err;
       }
-    });
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
+      const contentType = resp.headers.get('content-type') || '';
+      if (contentType && !contentType.toLowerCase().startsWith('image/') && !contentType.toLowerCase().includes('octet-stream')) {
+        throw new Error(`Không phải file ảnh (${contentType})`);
+      }
+      const arrBuf = await resp.arrayBuffer();
+      const buf = Buffer.from(arrBuf);
+      if (buf.length < 100) {
+        throw new Error(`File ảnh quá nhỏ (${buf.length} bytes)`);
+      }
+      const ext = mimeToExt(contentType, rawUrl);
+      const filename = `${baseName}${ext}`;
+      fs.writeFileSync(path.join(destDir, filename), buf);
+      return { filename, bytes: buf.length };
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
+        continue;
+      }
+      throw lastErr;
+    } finally {
+      clearTimeout(timer);
     }
-    const contentType = resp.headers.get('content-type') || '';
-    const arrBuf = await resp.arrayBuffer();
-    const buf = Buffer.from(arrBuf);
-    if (buf.length < 100) {
-      throw new Error(`File ảnh quá nhỏ (${buf.length} bytes)`);
-    }
-    const ext = mimeToExt(contentType, rawUrl);
-    const filename = `${baseName}${ext}`;
-    fs.writeFileSync(path.join(destDir, filename), buf);
-    return { filename, bytes: buf.length };
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastErr || new Error('Tải ảnh thất bại');
 }
 
 /**
@@ -2070,7 +2283,14 @@ async function downloadImageToLocal(
  * and synchronizes `featured_image_path` + `blocks_json` in SQLite to root-relative `/<mediaBase>/<article_id>/<file>`
  * so Local Static Live Server, JSON CMS, and Bunny CDN share the exact same path convention!
  */
-async function localizeArticleImagesToStaticFolder(
+export function getArticleMediaCacheRoot(websiteId: string): string {
+  const tpl = getWebsiteTemplate(websiteId);
+  const localOut = (tpl.static_folder_path || '').trim();
+  if (localOut && fs.existsSync(localOut)) return localOut;
+  return path.join(DATA_DIR, 'media-cache', websiteId);
+}
+
+export async function localizeArticleImagesToStaticFolder(
   article: ArticleRecord,
   site: WebsiteRecord,
   outDir: string
@@ -2104,6 +2324,9 @@ async function localizeArticleImagesToStaticFolder(
       } catch {
         // continue to download
       }
+    }
+    if (/(?:youtube\.com|youtu\.be)/i.test(src)) {
+      return src;
     }
     if (!/^https?:\/\//i.test(src) && !/^data:image\//i.test(src)) {
       return src;
@@ -2243,15 +2466,12 @@ export async function buildLocalStaticSite(websiteId: string) {
     const seoHead = buildSeoHeadForLocalBuild(universal, site, item.url);
     const html = renderPostHtml(postTpl, {
       seoHead,
-      title: item.title,
-      excerpt: item.excerpt,
-      category: item.category,
-      author: item.author,
-      date: item.date,
-      image: item.image,
+      item,
       contentHtml: bodyHtml,
       relatedHtml,
-      siteName: site.website_name || websiteId
+      siteName: site.website_name || websiteId,
+      siteUrl: (site.domain || '').replace(/\/+$/, '') || '/',
+      archivePath: normalizeArchiveRoute(tpl.archive_path || '/tin-tuc/') || '/tin-tuc/'
     });
 
     const relDir = item.relPath.replace(/^\/+|\/+$/g, '');
@@ -2266,9 +2486,13 @@ export async function buildLocalStaticSite(websiteId: string) {
     .slice(0, tpl.home_grid_limit || 6)
     .map((item) => renderCard(cardTpl, item))
     .join('\n');
+  const homeSiteUrl = (site.domain || '').replace(/\/+$/, '') || '/';
+  const homeArchiveUrl = normalizeArchiveRoute(tpl.archive_path || '/tin-tuc/') || '/tin-tuc/';
   const homeHtml = sanitizeStaticDateScripts(
     homeTpl
       .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site.website_name || websiteId))
+      .replace(/\{\{SITE_URL\}\}/g, escapeHtml(homeSiteUrl))
+      .replace(/\{\{ARCHIVE_URL\}\}/g, escapeHtml(homeArchiveUrl))
       .replace(/\{\{NEWS_GRID_CARDS\}\}/g, homeCardsHtml)
   );
   fs.writeFileSync(path.join(outDir, 'index.html'), homeHtml, 'utf8');
@@ -2366,10 +2590,14 @@ export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: 
   const filterSet = onlyArticleIds && onlyArticleIds.length > 0 ? new Set(onlyArticleIds) : null;
   const files: Array<{ path: string; content: string; contentType: string; encoding?: 'utf8' | 'base64' }> = [];
 
-  // 0. Include binary localized images from <static_folder>/<mediaBase>/<article_id>/ for Workflow 1 delta sync
+  // 0. Include binary localized images from <static_folder> or DATA_DIR/media-cache/<websiteId>
   const localOutDir = tpl.static_folder_path.trim();
+  const mediaCacheDir = path.join(DATA_DIR, 'media-cache', websiteId);
   const mediaBase = (site.image_destination || 'media').replace(/^\/+|\/+$/g, '') || 'media';
-  if (localOutDir && fs.existsSync(localOutDir)) {
+  const mediaSearchRoots = [localOutDir, mediaCacheDir].filter((d) => Boolean(d && fs.existsSync(d)));
+  const seenMediaPaths = new Set<string>();
+  for (const rootDir of mediaSearchRoots) {
+    if (rootDir) {
     const extMime: Record<string, string> = {
       '.jpg': 'image/jpeg',
       '.jpeg': 'image/jpeg',
@@ -2387,14 +2615,18 @@ export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: 
         const fullFile = path.join(mediaDir, fname);
         if (!fs.statSync(fullFile).isFile()) continue;
         const ext = path.extname(fname).toLowerCase();
+        const relMediaPath = `${mediaBase}/${art.article_id}/${fname}`;
+        if (seenMediaPaths.has(relMediaPath)) continue;
+        seenMediaPaths.add(relMediaPath);
         const buf = fs.readFileSync(fullFile);
         files.push({
-          path: `${mediaBase}/${art.article_id}/${fname}`,
+          path: relMediaPath,
           content: buf.toString('base64'),
           encoding: 'base64',
           contentType: extMime[ext] || 'application/octet-stream'
         });
       }
+    }
     }
   }
 
@@ -2421,15 +2653,12 @@ export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: 
     const seoHead = buildSeoHeadForLocalBuild(universal, site, item.url);
     const html = renderPostHtml(postTpl, {
       seoHead,
-      title: item.title,
-      excerpt: item.excerpt,
-      category: item.category,
-      author: item.author,
-      date: item.date,
-      image: item.image,
+      item,
       contentHtml: bodyHtml,
       relatedHtml,
-      siteName: site.website_name || websiteId
+      siteName: site.website_name || websiteId,
+      siteUrl: (site.domain || '').replace(/\/+$/, '') || '/',
+      archivePath: normalizeArchiveRoute(tpl.archive_path || '/tin-tuc/') || '/tin-tuc/'
     });
 
     const relDir = item.relPath.replace(/^\/+|\/+$/g, '');
@@ -2441,9 +2670,13 @@ export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: 
     .slice(0, tpl.home_grid_limit || 6)
     .map((item) => renderCard(cardTpl, item))
     .join('\n');
+  const homeSiteUrl = (site.domain || '').replace(/\/+$/, '') || '/';
+  const homeArchiveUrl = normalizeArchiveRoute(tpl.archive_path || '/tin-tuc/') || '/tin-tuc/';
   const homeHtml = sanitizeStaticDateScripts(
     homeTpl
       .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(site.website_name || websiteId))
+      .replace(/\{\{SITE_URL\}\}/g, escapeHtml(homeSiteUrl))
+      .replace(/\{\{ARCHIVE_URL\}\}/g, escapeHtml(homeArchiveUrl))
       .replace(/\{\{NEWS_GRID_CARDS\}\}/g, homeCardsHtml)
   );
   files.push({ path: 'index.html', content: homeHtml, contentType: 'text/html; charset=utf-8' });
@@ -2491,7 +2724,8 @@ export function renderWebsiteBundleForBunny(websiteId: string, onlyArticleIds?: 
 
 // ---------------- EXTRACTION & RENDERING HELPERS ----------------
 
-interface IndexItem {
+export interface IndexItem {
+  id: string;
   slug: string;
   relPath: string;
   url: string;
@@ -2499,11 +2733,20 @@ interface IndexItem {
   seoTitle: string;
   excerpt: string;
   category: string;
+  categorySlug: string;
+  categoryUrl: string;
+  tags: string[];
   author: string;
+  authorRole: string;
   date: string;
   isoDate: string;
+  modifiedDate: string;
+  readingTime: string;
   image: string;
   imageAlt: string;
+  imageCaption: string;
+  imageCredit: string;
+  breadcrumbTitle: string;
 }
 
 function formatDisplayDate(iso: string): string {
@@ -2512,55 +2755,168 @@ function formatDisplayDate(iso: string): string {
   return (iso || '').slice(0, 10);
 }
 
+function resolveAuthorRole(authorName: string): string {
+  const raw = getSetting('AUTHORS_JSON');
+  if (!raw) return 'Biên tập viên';
+  try {
+    const list = JSON.parse(raw) as Array<{ name?: string; role?: string }>;
+    if (Array.isArray(list)) {
+      const hit = list.find((x) => (x.name || '').trim().toLowerCase() === authorName.trim().toLowerCase());
+      if (hit?.role) return hit.role.trim();
+    }
+  } catch {
+    // ignore malformed authors json
+  }
+  return 'Biên tập viên';
+}
+
+function estimateReadingTime(blocksJson: string | undefined, excerpt: string | undefined): string {
+  let text = excerpt || '';
+  if (blocksJson) {
+    try {
+      const blocks = JSON.parse(blocksJson) as Array<Record<string, unknown>>;
+      if (Array.isArray(blocks)) {
+        for (const b of blocks) {
+          if (typeof b.text === 'string') text += ' ' + b.text;
+          if (typeof b.content === 'string') text += ' ' + b.content;
+          if (Array.isArray(b.items)) text += ' ' + b.items.map(String).join(' ');
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  const mins = Math.max(1, Math.round(words / 220));
+  return `${mins} phút đọc`;
+}
+
+function parseTagsList(tags: string | undefined): string[] {
+  return (tags || '')
+    .split(/[,;|]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+function renderTagPillsHtml(tags: string[], cls = 'pcms-tag'): string {
+  if (!tags.length) return '';
+  return tags
+    .map((t) => `<span class="${cls}">${escapeHtml(t)}</span>`)
+    .join(' ');
+}
+
+function renderBreadcrumbsHtml(item: IndexItem, siteName: string, archivePath: string): string {
+  const cleanArchive = archivePath.startsWith('/') ? archivePath : `/${archivePath}`;
+  const catLink = `${cleanArchive}?cat=${encodeURIComponent(item.category)}`;
+  return [
+    `<nav class="pcms-breadcrumbs" aria-label="Breadcrumb">`,
+    `<a href="/">Trang chủ</a>`,
+    `<span class="pcms-bc-sep" aria-hidden="true">/</span>`,
+    `<a href="${escapeHtml(catLink)}">${escapeHtml(item.category)}</a>`,
+    `<span class="pcms-bc-sep" aria-hidden="true">/</span>`,
+    `<span class="pcms-bc-current" aria-current="page">${escapeHtml(item.breadcrumbTitle || item.title)}</span>`,
+    `</nav>`
+  ].join('');
+}
+
 function articleToIndexItem(a: ArticleRecord, site?: WebsiteRecord): IndexItem {
   const slug = slugify(a.slug || a.title || a.article_id);
-  const catSlug = slugify(a.category || 'tin-tuc') || 'tin-tuc';
+  const category = a.category || 'Tin tức';
+  const catSlug = slugify(category) || 'tin-tuc';
   const pattern = site?.route_pattern || '/news/{slug}';
   const relPath = `/${pattern.replace('{slug}', slug).replace('{category}', catSlug).replace(/^\/+|\/+$/g, '')}/`;
   const domain = (site?.domain || '').replace(/\/+$/, '');
   const iso = a.publication_date || a.date_added || new Date().toISOString();
+  const modIso = a.modified_date || iso;
+  const author = a.author || 'Ban Biên Tập';
+  const tags = parseTagsList(a.tags);
   return {
+    id: a.article_id,
     slug,
     relPath,
     url: domain ? `${domain}${relPath}` : relPath,
     title: a.title || a.article_id,
     seoTitle: a.seo_title || a.title || a.article_id,
     excerpt: a.excerpt || a.meta_description || '',
-    category: a.category || 'Tin tức',
-    author: a.author || 'Ban Biên Tập',
+    category,
+    categorySlug: catSlug,
+    categoryUrl: `/tin-tuc/?cat=${encodeURIComponent(category)}`,
+    tags,
+    author,
+    authorRole: resolveAuthorRole(author),
     date: formatDisplayDate(iso),
     isoDate: iso,
+    modifiedDate: formatDisplayDate(modIso),
+    readingTime: estimateReadingTime(a.blocks_json, a.excerpt),
     image: a.featured_image_path || a.original_image_url || 'https://placehold.co/800x450?text=PostCMS',
-    imageAlt: a.image_alt || a.title || ''
+    imageAlt: a.image_alt || a.title || '',
+    imageCaption: a.image_caption || '',
+    imageCredit: a.image_credit || '',
+    breadcrumbTitle: a.breadcrumb_title || a.title || a.article_id
   };
 }
 
 function createSampleIndexItems(): IndexItem[] {
-  return [1, 2, 3, 4].map((n) => ({
-    slug: `bai-viet-mau-${n}`,
-    relPath: `/bai-viet-mau-${n}/`,
-    url: `/bai-viet-mau-${n}/`,
-    title: `Tiêu đề bài viết mẫu số ${n} — Kiểm tra hiển thị Template`,
-    seoTitle: `SEO Title mẫu số ${n}`,
-    excerpt: 'Đoạn tóm tắt ngắn mô phỏng nội dung bài viết hiển thị trong thẻ Card Grid trang chủ và mục Bài viết liên quan.',
-    category: 'Tin tức',
-    author: 'Ban Biên Tập',
-    date: '2026-12-10',
-    isoDate: '2026-12-10T10:00:00.000Z',
-    image: `https://placehold.co/800x450/e2e8f0/1e293b?text=Sample+Post+${n}`,
-    imageAlt: `Ảnh mẫu ${n}`
-  }));
+  const sampleCats = ['Tin tức', 'Thị trường', 'Phân tích', 'Kiến thức'];
+  return [1, 2, 3, 4, 5, 6].map((n) => {
+    const cat = sampleCats[(n - 1) % sampleCats.length];
+    return {
+      id: `SAMPLE-0${n}`,
+      slug: `bai-viet-mau-${n}`,
+      relPath: `/bai-viet-mau-${n}/`,
+      url: `/bai-viet-mau-${n}/`,
+      title: `Tiêu đề bài viết mẫu số ${n} — Kiểm tra hiển thị Template chuẩn WP`,
+      seoTitle: `SEO Title mẫu số ${n}`,
+      excerpt: 'Đoạn tóm tắt ngắn mô phỏng nội dung bài viết hiển thị trong thẻ Card Grid trang chủ, trang Tin tức và mục Bài viết liên quan.',
+      category: cat,
+      categorySlug: slugify(cat) || 'tin-tuc',
+      categoryUrl: `/tin-tuc/?cat=${encodeURIComponent(cat)}`,
+      tags: ['Nổi bật', cat, 'Cập nhật 2026'],
+      author: 'Ban Biên Tập',
+      authorRole: 'Chuyên gia nội dung',
+      date: '10/12/2026',
+      isoDate: '2026-12-10T10:00:00.000Z',
+      modifiedDate: '12/12/2026',
+      readingTime: `${3 + (n % 4)} phút đọc`,
+      image: `https://placehold.co/800x450/e2e8f0/1e293b?text=Sample+Post+${n}`,
+      imageAlt: `Ảnh đại diện mẫu ${n}`,
+      imageCaption: `Ảnh minh họa bài viết mẫu số ${n}`,
+      imageCredit: 'Nguồn: PostCMS Media',
+      breadcrumbTitle: `Bài viết mẫu số ${n}`
+    };
+  });
 }
 
 function renderCard(cardTpl: string, item: IndexItem): string {
-  return cardTpl
+  let rendered = cardTpl
+    .replace(/\{\{CARD_ID\}\}/g, escapeHtml(item.id))
+    .replace(/\{\{CARD_SLUG\}\}/g, escapeHtml(item.slug))
     .replace(/\{\{CARD_URL\}\}/g, escapeHtml(item.relPath))
+    .replace(/\{\{CARD_FULL_URL\}\}/g, escapeHtml(item.url))
     .replace(/\{\{CARD_IMAGE\}\}/g, escapeHtml(item.image))
     .replace(/\{\{CARD_ALT\}\}/g, escapeHtml(item.imageAlt || item.title))
     .replace(/\{\{CARD_TITLE\}\}/g, escapeHtml(item.title))
     .replace(/\{\{CARD_EXCERPT\}\}/g, escapeHtml(item.excerpt))
     .replace(/\{\{CARD_DATE\}\}/g, escapeHtml(item.date))
-    .replace(/\{\{CARD_CATEGORY\}\}/g, escapeHtml(item.category));
+    .replace(/\{\{CARD_DATE_ISO\}\}/g, escapeHtml(item.isoDate))
+    .replace(/\{\{CARD_MODIFIED_DATE\}\}/g, escapeHtml(item.modifiedDate))
+    .replace(/\{\{CARD_CATEGORY\}\}/g, escapeHtml(item.category))
+    .replace(/\{\{CARD_CATEGORY_SLUG\}\}/g, escapeHtml(item.categorySlug))
+    .replace(/\{\{CARD_CATEGORY_URL\}\}/g, escapeHtml(item.categoryUrl))
+    .replace(/\{\{CARD_AUTHOR\}\}/g, escapeHtml(item.author))
+    .replace(/\{\{CARD_AUTHOR_ROLE\}\}/g, escapeHtml(item.authorRole))
+    .replace(/\{\{CARD_READING_TIME\}\}/g, escapeHtml(item.readingTime))
+    .replace(/\{\{CARD_TAGS\}\}/g, renderTagPillsHtml(item.tags, 'pcms-card-tag'))
+    .replace(/\{\{CARD_TAGS_TEXT\}\}/g, escapeHtml(item.tags.join(', ')));
+
+  // Attach data-pcms-cat and data-pcms-tags on the first HTML element for reliable archive filtering
+  if (!/\bdata-pcms-cat=/i.test(rendered)) {
+    rendered = rendered.replace(
+      /^(\s*<[a-zA-Z][a-zA-Z0-9-]*)([^>]*>)/,
+      `$1 data-pcms-cat="${escapeHtml(item.category)}" data-pcms-tags="${escapeHtml(item.tags.join(','))}"$2`
+    );
+  }
+  return rendered;
 }
 
 const POST_POLISH_SNIPPET = `<style id="pcms-brand-typography">
@@ -2843,28 +3199,45 @@ function renderPostHtml(
   postTpl: string,
   data: {
     seoHead: string;
-    title: string;
-    excerpt: string;
-    category: string;
-    author: string;
-    date: string;
-    image: string;
+    item: IndexItem;
     contentHtml: string;
     relatedHtml: string;
     siteName: string;
+    siteUrl: string;
+    archivePath: string;
   }
 ): string {
+  const it = data.item;
+  const catUrl = `${data.archivePath.replace(/\/+$/, '')}/?cat=${encodeURIComponent(it.category)}`;
+  const breadcrumbsHtml = renderBreadcrumbsHtml(it, data.siteName, data.archivePath);
+  const tagsHtml = renderTagPillsHtml(it.tags, 'pcms-post-tag');
   const rendered = postTpl
     .replace(/\{\{SEO_HEAD\}\}/g, data.seoHead)
-    .replace(/\{\{POST_TITLE\}\}/g, escapeHtml(data.title))
-    .replace(/\{\{POST_EXCERPT\}\}/g, escapeHtml(data.excerpt))
-    .replace(/\{\{POST_CATEGORY\}\}/g, escapeHtml(data.category))
-    .replace(/\{\{POST_AUTHOR\}\}/g, escapeHtml(data.author))
-    .replace(/\{\{POST_DATE\}\}/g, escapeHtml(data.date))
-    .replace(/\{\{POST_IMAGE\}\}/g, escapeHtml(data.image))
+    .replace(/\{\{POST_ID\}\}/g, escapeHtml(it.id))
+    .replace(/\{\{POST_SLUG\}\}/g, escapeHtml(it.slug))
+    .replace(/\{\{POST_URL\}\}/g, escapeHtml(it.url))
+    .replace(/\{\{POST_TITLE\}\}/g, escapeHtml(it.title))
+    .replace(/\{\{POST_EXCERPT\}\}/g, escapeHtml(it.excerpt))
+    .replace(/\{\{POST_CATEGORY\}\}/g, escapeHtml(it.category))
+    .replace(/\{\{POST_CATEGORY_SLUG\}\}/g, escapeHtml(it.categorySlug))
+    .replace(/\{\{POST_CATEGORY_URL\}\}/g, escapeHtml(catUrl))
+    .replace(/\{\{POST_TAGS\}\}/g, tagsHtml)
+    .replace(/\{\{POST_AUTHOR\}\}/g, escapeHtml(it.author))
+    .replace(/\{\{POST_AUTHOR_ROLE\}\}/g, escapeHtml(it.authorRole))
+    .replace(/\{\{POST_DATE\}\}/g, escapeHtml(it.date))
+    .replace(/\{\{POST_DATE_ISO\}\}/g, escapeHtml(it.isoDate))
+    .replace(/\{\{POST_MODIFIED_DATE\}\}/g, escapeHtml(it.modifiedDate))
+    .replace(/\{\{POST_READING_TIME\}\}/g, escapeHtml(it.readingTime))
+    .replace(/\{\{POST_IMAGE\}\}/g, escapeHtml(it.image))
+    .replace(/\{\{POST_IMAGE_ALT\}\}/g, escapeHtml(it.imageAlt || it.title))
+    .replace(/\{\{POST_IMAGE_CAPTION\}\}/g, escapeHtml(it.imageCaption))
+    .replace(/\{\{POST_IMAGE_CREDIT\}\}/g, escapeHtml(it.imageCredit))
+    .replace(/\{\{POST_BREADCRUMBS\}\}/g, breadcrumbsHtml)
     .replace(/\{\{POST_CONTENT\}\}/g, data.contentHtml)
     .replace(/\{\{RELATED_POSTS\}\}/g, data.relatedHtml)
-    .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(data.siteName));
+    .replace(/\{\{SITE_NAME\}\}/g, escapeHtml(data.siteName))
+    .replace(/\{\{SITE_URL\}\}/g, escapeHtml(data.siteUrl))
+    .replace(/\{\{ARCHIVE_URL\}\}/g, escapeHtml(data.archivePath));
   return injectBrandTypographySync(rendered);
 }
 
@@ -2894,10 +3267,28 @@ function renderBlocksHtml(blocks: Array<Record<string, unknown>>): string {
         const tag = b.style === 'ordered' ? 'ol' : 'ul';
         return `<${tag}>${b.items.map((x) => `<li>${escapeHtml(String(x))}</li>`).join('')}</${tag}>`;
       }
+      if (type === 'video' || type === 'embed') {
+        const videoUrl = String(b.url ?? b.src ?? bodyText ?? '').trim();
+        if (!videoUrl) return '';
+        return `<p class="pcms-video-link"><a href="${escapeHtml(videoUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(videoUrl)}</a></p>`;
+      }
       if (type === 'quote') {
         return `<blockquote><p>${escapeHtml(bodyText)}</p></blockquote>`;
       }
       if (type === 'separator') return '<hr />';
+      // Auto-linkify YouTube URLs inside paragraph text while preserving the exact original link
+      const ytParagraphRe = /(https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/[^\s<]+|youtu\.be\/[^\s<]+))/gi;
+      if (ytParagraphRe.test(bodyText)) {
+        const parts = bodyText.split(/(https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/[^\s<]+|youtu\.be\/[^\s<]+))/gi);
+        const linked = parts
+          .map((part) =>
+            /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/|youtu\.be\/)/i.test(part)
+              ? `<a href="${escapeHtml(part)}" target="_blank" rel="noopener noreferrer">${escapeHtml(part)}</a>`
+              : escapeHtml(part)
+          )
+          .join('');
+        return `<p>${linked}</p>`;
+      }
       return `<p>${escapeHtml(bodyText)}</p>`;
     })
     .join('\n');

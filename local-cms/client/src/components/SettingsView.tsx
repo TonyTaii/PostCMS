@@ -15,6 +15,10 @@ export function SettingsView() {
   });
   const [models, setModels] = useState<string[]>([]);
   const [status, setStatus] = useState('');
+  const [inviteTokenOut, setInviteTokenOut] = useState('');
+  const [inviteTokenIn, setInviteTokenIn] = useState('');
+  const [includeBunnyInToken, setIncludeBunnyInToken] = useState(true);
+  const [includeAiInToken, setIncludeAiInToken] = useState(false);
 
   async function load() {
     const res = await api.getSettings();
@@ -204,15 +208,15 @@ export function SettingsView() {
           </div>
         </div>
 
-        {/* Realtime D1 Sync Controls */}
-        <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3 space-y-2">
+        {/* Realtime D1 Sync Controls & Workspace Invite Token */}
+        <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-xs font-bold text-indigo-950">
-                Đồng bộ Realtime danh sách Website, Bài viết &amp; Template qua Cloudflare D1 (Windows ⇄ macOS)
+                Đồng bộ Cloud D1 giữa nhiều máy / nhiều mạng (Windows ⇄ macOS)
               </div>
               <p className="text-[11px] text-indigo-800/80">
-                Mọi thay đổi tự động đẩy lên D1 và đồng bộ giữa các máy mỗi 15 giây. Đường dẫn thư mục Static local giữ riêng cho từng máy.
+                Hàng đợi lưu bền vững trong SQLite (không mất thay đổi khi rớt mạng/tắt app). Máy mới tự ưu tiên hiển thị CSS &amp; ảnh từ Bunny CDN.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -220,33 +224,126 @@ export function SettingsView() {
                 type="button"
                 onClick={async () => {
                   try {
-                    setStatus('Đang đồng bộ toàn bộ từ Cloudflare D1...');
+                    setStatus('Đang tải toàn bộ cập nhật mới nhất từ Cloud D1...');
                     const res = await api.syncD1Now(true);
-                    setStatus(`✅ Đồng bộ D1 xong: đẩy ${res.pushed}, nhận ${res.applied} bản ghi.`);
+                    setStatus(`✅ Đồng bộ Cloud D1 xong: đẩy ${res.pushed}, nhận ${res.applied} bản ghi.`);
                   } catch (e) {
-                    setStatus(`❌ Lỗi đồng bộ D1: ${e instanceof Error ? e.message : String(e)}`);
+                    setStatus(`❌ Lỗi đồng bộ Cloud D1: ${e instanceof Error ? e.message : String(e)}`);
                   }
                 }}
                 className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
               >
-                🔄 Đồng bộ D1 ngay
+                🔄 Đồng bộ Cloud D1 (Tải mới nhất)
               </button>
               <button
                 type="button"
                 onClick={async () => {
+                  if (
+                    !confirm(
+                      'Chỉ dùng nút này trên MÁY CHÍNH đang chứa dữ liệu gốc để đẩy toàn bộ Website, Bài viết và Template lên Cloud D1. Tiếp tục?'
+                    )
+                  ) {
+                    return;
+                  }
                   try {
-                    setStatus('Đang đẩy toàn bộ websites, bài viết và templates lên Cloudflare D1...');
+                    setStatus('Đang đẩy toàn bộ dữ liệu máy chính lên Cloud D1...');
                     const res = await api.pushAllToD1();
-                    setStatus(`✅ Đã đẩy toàn bộ ${res.pushed} bản ghi lên Cloudflare D1!`);
+                    setStatus(`✅ Đã đẩy toàn bộ ${res.pushed} bản ghi lên Cloud D1!`);
                   } catch (e) {
-                    setStatus(`❌ Lỗi đẩy D1: ${e instanceof Error ? e.message : String(e)}`);
+                    setStatus(`❌ Lỗi đẩy Cloud D1: ${e instanceof Error ? e.message : String(e)}`);
                   }
                 }}
-                title="Chạy 1 lần trên máy chính đang có sẵn dữ liệu để đưa toàn bộ website, bài viết và template cũ lên Cloudflare D1"
+                title="Chỉ chạy trên máy chính để đẩy dữ liệu gốc lên Cloud D1"
                 className="rounded-md border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
               >
-                ⬆ Đẩy toàn bộ dữ liệu máy này lên D1 (Lần đầu)
+                ⬆ Đẩy dữ liệu máy chính lên Cloud D1
               </button>
+            </div>
+          </div>
+
+          {/* 1-Click Workspace Invite Token */}
+          <div className="grid grid-cols-1 gap-3 border-t border-indigo-200/80 pt-3 md:grid-cols-2">
+            <div className="space-y-1.5 rounded-lg border border-indigo-200/80 bg-white p-2.5">
+              <div className="text-[11px] font-bold text-slate-800">Mời thành viên mới (Tạo Mã kết nối 1-Click)</div>
+              <div className="flex flex-wrap gap-3 text-[11px] text-slate-600">
+                <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeBunnyInToken}
+                    onChange={(e) => setIncludeBunnyInToken(e.target.checked)}
+                  />
+                  Kèm Bunny Account Key
+                </label>
+                <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeAiInToken}
+                    onChange={(e) => setIncludeAiInToken(e.target.checked)}
+                  />
+                  Kèm AI API Key
+                </label>
+              </div>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await api.exportWorkspaceInviteToken({
+                        includeBunnyAccountKey: includeBunnyInToken,
+                        includeAiKey: includeAiInToken
+                      });
+                      setInviteTokenOut(res.token);
+                      await navigator.clipboard?.writeText(res.token).catch(() => {});
+                      setStatus('✅ Đã tạo & sao chép Mã mời Workspace! Gửi mã này cho máy mới để tham gia trong 10 giây.');
+                    } catch (e) {
+                      setStatus(`Lỗi: ${e instanceof Error ? e.message : String(e)}`);
+                    }
+                  }}
+                  className="rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+                >
+                  Tạo &amp; Copy Mã mời
+                </button>
+                {inviteTokenOut && (
+                  <input
+                    readOnly
+                    value={inviteTokenOut}
+                    onFocus={(e) => e.target.select()}
+                    className="flex-1 rounded border bg-slate-50 px-2 py-1 font-mono text-[10px]"
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 rounded-lg border border-indigo-200/80 bg-white p-2.5">
+              <div className="text-[11px] font-bold text-slate-800">Tham gia Workspace khác (Máy mới dán mã vào đây)</div>
+              <div className="flex gap-1.5">
+                <input
+                  value={inviteTokenIn}
+                  onChange={(e) => setInviteTokenIn(e.target.value)}
+                  placeholder="Dán mã POSTCMS-WS1-..."
+                  className="flex-1 rounded border px-2 py-1 font-mono text-[11px]"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!inviteTokenIn.trim()) return;
+                    try {
+                      setStatus('Đang kết nối & tải toàn bộ dữ liệu từ Cloud D1 (chế độ Pull-Only)...');
+                      const res = await api.joinWorkspace(inviteTokenIn.trim());
+                      setInviteTokenIn('');
+                      await load();
+                      setStatus(
+                        `✅ Đã tham gia Workspace! Nhận ${res.applied} bản ghi từ D1 (ưu tiên hiển thị dữ liệu từ Bunny CDN).`
+                      );
+                    } catch (e) {
+                      setStatus(`Lỗi: ${e instanceof Error ? e.message : String(e)}`);
+                    }
+                  }}
+                  className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                >
+                  Tham gia ngay
+                </button>
+              </div>
             </div>
           </div>
         </div>
