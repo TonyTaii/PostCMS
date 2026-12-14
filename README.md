@@ -1,62 +1,128 @@
-# PostCMS Studio — AI Newsroom + StaticPress + Bunny CDN
+# PostCMS Studio — AI Newsroom, StaticPress & Bunny CDN Platform
 
-Hệ thống **Local-First Headless CMS & WordPress-to-Static Studio** chạy trên **Windows & macOS (Electron Desktop App)**, đồng bộ dữ liệu **Realtime qua Cloudflare D1** và xuất bản tốc độ cao lên **Bunny Storage + Bunny CDN** (hoặc GitHub).
+**PostCMS Studio** là hệ thống **Local-First Headless CMS & WordPress-to-Static Studio** chạy trên **Windows & macOS (Electron Desktop App)**, đồng bộ dữ liệu **Realtime nhiều máy qua Cloudflare D1**, hỗ trợ **AI Biên tập & SEO**, **Template Studio + AI Template Crawler**, và xuất bản tĩnh tốc độ cao lên **Bunny Storage + Bunny CDN** (hoặc GitHub).
 
-```text
-PostCMS Studio (Windows / macOS Desktop App — React + Hono + SQLite)
-  ├── StaticPress Engine (Rust + Chrome CDP): Convert WordPress -> Static Local & Sync 2 chiều Bunny Storage
-  ├── WP & Static Migration Center: Import bài viết giữ nguyên Slug & Yoast/RankMath SEO
-  ├── AI Editorial & SEO Engine: Gemini / OpenAI / Anthropic / DeepSeek + Viết bài thủ công (Rich Paste)
-  ├── Template Studio: Post / Card / Home Grid / News Archive + Live Preview + Bunny CDN CSS fallback
-  ├── Cloudflare D1 Realtime Sync: Đồng bộ tức thì Websites, Bài viết, Templates, Tác giả giữa nhiều máy
-  └── Cloudflare Publisher Worker (HMAC-SHA256) -> Bunny Storage & Bunny CDN (1-Click Provision + Purge Cache)
+---
+
+## Tính năng nổi bật
+
+| Nhóm tính năng | Mô tả chi tiết |
+| :--- | :--- |
+| **⚡ StaticPress Engine (Rust + Chrome CDP)** | Chuyển đổi toàn bộ website WordPress (Elementor, Flatsome, Gutenberg...) sang Static HTML/CSS/JS chuẩn SEO, xuất đường dẫn gốc `/wp-content/...`, đồng bộ 2 chiều Bunny Storage (Upload Full / Incremental Pull theo SHA-256). |
+| **🧭 Onboarding Wizard & Team Workspace** | Khởi tạo nhanh hoặc tham gia nhóm 1 chạm bằng **Mã mời Workspace** (`POSTCMS-WS1-...`), tự động kéo toàn bộ Websites, Bài viết, Templates, Tác giả từ Cloud D1 và ưu tiên tải CSS/ảnh trực tiếp từ Bunny CDN. |
+| **☁ Cloudflare D1 Realtime Sync** | Đồng bộ 2 chiều nhiều máy Windows/macOS dựa trên **monotonic sequence cursor (`seq`)** và `sync_outbox` cục bộ. Giữ riêng đường dẫn thư mục Static theo từng hệ điều hành và giữ bí mật API keys hoàn toàn cục bộ. |
+| **🎨 Template Studio & AI Template Crawler** | Quy trình 3 bước trực quan cho **Post / Card / Home Grid / News Archive**: trích mẫu từ Local Static, Bunny Storage, áp dụng Preset dựng sẵn, hoặc **crawl giao diện từ bất kỳ URL nào bằng Headless Chrome + AI**, xem thử responsive (Desktop/Tablet/Mobile) với Bunny CDN CSS fallback. |
+| **✍️ AI Editorial & SEO Engine** | Nhập hàng loạt URL hoặc viết thủ công bằng **Smart Rich Paste** (Ctrl+V từ Word/Docs/Web). Hỗ trợ **Gemini, OpenAI, Anthropic, DeepSeek**, chế độ Rewrite theo Tone hoặc giữ nguyên nguồn, tự tạo SEO Metadata, JSON-LD & kiểm định Schema. |
+| **🔄 WP & Static Migration Center** | Quét bài viết cũ từ thư mục Static Local / WordPress, ưu tiên `post-sitemap*.xml`, lọc bỏ WP Page & pagination, bảo toàn **Slug, Ngày đăng, Tác giả, Yoast/RankMath SEO** và hỗ trợ 2 chế độ **Adopt** (giữ HTML gốc) hoặc **Re-render**. |
+| **🚀 Bunny 1-Click & Batch Publisher** | Tự động tạo Storage Zone + Pull Zone CDN bằng Bunny Account API Key, quản lý **Custom Domain + Free SSL/HTTPS**, xuất bản hàng loạt qua Cloudflare Worker ký **HMAC-SHA256**, tự cập nhật Sitemap/Index/Robots và **Purge Cache 1-Click**. |
+
+---
+
+## Kiến trúc tổng quan
+
+```mermaid
+flowchart LR
+  APP["PostCMS Studio\n(Electron + React + Hono + SQLite)"]
+  SP["StaticPress Engine\n(Rust + Chrome CDP)"]
+  CW["Cloudflare Publisher Worker\n(TypeScript + HMAC-SHA256)"]
+  D1[("Cloudflare D1\nIndex, Locks, Sync Seq")]
+  BS["Bunny Storage\n(Per-Website Zone)"]
+  CDN["Bunny CDN\n(Pull Zone + Custom SSL)"]
+
+  APP <--> SP
+  APP -- "HMAC-SHA256\nPublish / Adopt / D1 Sync" --> CW
+  CW <--> D1
+  SP -- "Full Upload / SHA-256 Pull" --> BS
+  CW -- "PUT HTML + /media/* + Finalize" --> BS
+  BS --> CDN
+  CW -- "Purge Cache" --> CDN
 ```
 
-## Tải & Cài đặt (Windows & macOS)
-
-Tải trực tiếp bộ cài đặt mới nhất tại **[GitHub Releases](https://github.com/TonyTaii/PostCMS/releases)**:
-- **Windows (x64)**: `PostCMS-Studio-<ver>-win-x64-nsis.exe` hoặc `portable.exe`
-- **macOS (Apple Silicon)**: `PostCMS-Studio-<ver>-mac-arm64.dmg` (lần đầu mở nếu macOS chặn: `xattr -cr "/Applications/PostCMS Studio.app"`)
-
-Xem hướng dẫn chi tiết từng bước tại **[docs/HUONG_DAN_SU_DUNG.md](./docs/HUONG_DAN_SU_DUNG.md)**.
+---
 
 ## Cấu trúc Repository
 
-- `local-cms/` — Ứng dụng chính **PostCMS Studio** (Electron + Vite + React + Tailwind + Hono + Node 24 `node:sqlite` + Realtime D1 Sync).
-- `staticpress-engine/` — Engine **StaticPress** viết bằng Rust + Chrome CDP (Convert WordPress → Static chuẩn SEO, upload/download đa luồng Bunny Storage).
-- `publisher-worker/` — Cloudflare Worker (TypeScript strict, D1 + HMAC-SHA256) cho xuất bản hàng loạt lên Bunny Storage/CDN và đồng bộ Realtime D1 giữa nhiều máy.
-- `packages/core/` — Thư viện chuẩn hóa Universal Content JSON, Validation, SEO/JSON-LD/Sitemap/Robots.
-- `schemas/` — JSON Schemas (`CONTENT_SCHEMA.json`, `website.config.schema.json`).
-- `docs/` — Tài liệu hướng dẫn sử dụng, kiến trúc, bảo mật, API và xử lý sự cố.
-- `.github/workflows/release-desktop.yml` — Tự động build & phát hành bản cài đặt Windows + macOS khi đẩy tag `v*`.
+```text
+PostCMS/
+├── local-cms/                  # Ứng dụng chính PostCMS Studio (Electron + Vite + React 19 + Hono + node:sqlite)
+│   ├── client/src/             # Giao diện React (Dashboard, Project, Websites, StaticPress, Template Studio, Migration, Settings)
+│   ├── server/                 # Hono API Server, SQLite schema, D1 Sync, AI Editorial, Template Crawler, Publisher Client
+│   └── electron/main.mjs       # Electron main process (đóng gói Windows NSIS/Portable & macOS DMG/ZIP)
+├── staticpress-engine/         # Engine Rust + Chrome CDP (CLI & GUI) convert WordPress -> Static & đồng bộ Bunny/GitHub
+├── publisher-worker/           # Cloudflare Worker (TypeScript strict, api_version 1.1) + D1 migrations (0001..0005)
+├── packages/core/              # Thư viện chuẩn hóa Universal Content JSON, Validation, SEO/JSON-LD/Sitemap/Robots
+├── schemas/                    # JSON Schemas (CONTENT_SCHEMA.json, website.config.schema.json)
+├── examples/                   # Mẫu tích hợp Next.js & Static Website
+├── apps-script/ & worker/      # Tiện ích Google Sheets Newsroom & Preview Worker (legacy/optional)
+├── docs/                       # Tài liệu hướng dẫn sử dụng, kiến trúc, API, triển khai và xử lý sự cố
+└── .github/workflows/          # GitHub Actions tự động build & phát hành bản cài đặt Windows + macOS khi push tag v*
+```
 
-## Chạy phát triển cục bộ (Dev)
+---
 
+## Tải & Cài đặt nhanh (Windows & macOS)
+
+Tải bộ cài đặt mới nhất tại **[GitHub Releases](https://github.com/TonyTaii/PostCMS/releases)** (không cần cài Node.js hay Rust):
+
+- **Windows (x64)**: `PostCMS-Studio-<ver>-win-x64-nsis.exe` (bộ cài đặt) hoặc `PostCMS-Studio-<ver>-win-x64-portable.exe` (chạy ngay).
+- **macOS (Apple Silicon arm64)**: `PostCMS-Studio-<ver>-mac-arm64.dmg` → kéo vào **Applications**.
+  - Lần đầu mở nếu macOS chặn app chưa ký Apple Developer Certificate, chạy 1 lần trong Terminal:
+    ```bash
+    xattr -cr "/Applications/PostCMS Studio.app"
+    ```
+
+Xem hướng dẫn thao tác từng bước tại **[docs/HUONG_DAN_SU_DUNG.md](./docs/HUONG_DAN_SU_DUNG.md)**.
+
+---
+
+## Chạy phát triển cục bộ (Developer Quick Start)
+
+### Yêu cầu môi trường
+- **Node.js 24+** (có sẵn module `node:sqlite`)
+- **Rust stable / Cargo** (để biên dịch `staticpress-engine`)
+- **Google Chrome** hoặc **Microsoft Edge** (dùng cho StaticPress & AI Template Crawler)
+
+### Khởi chạy
 ```powershell
-# 1. Biên dịch StaticPress Engine (Rust)
+# 1. Biên dịch StaticPress Engine (Rust release)
 cd staticpress-engine
 cargo build --release
 
-# 2. Chạy PostCMS Studio (Web Dev hoặc Electron)
+# 2. Chạy PostCMS Studio (Web Dev hoặc Electron Desktop)
 cd ../local-cms
 npm install
-npm run dev           # Web dev (http://localhost:5173 + API :3000)
+npm run typecheck
+npm run dev           # Web dev: Vite http://localhost:5173 + Hono API :3000
 npm run electron:dev  # Chạy bản Desktop Electron
 
-# 3. Kiểm thử Cloudflare Publisher Worker
+# 3. Kiểm thử & triển khai Cloudflare Publisher Worker
 cd ../publisher-worker
 npm install
+npm run typecheck
 npm test
+npx wrangler deploy
 ```
 
-## Tài liệu hướng dẫn & Kỹ thuật
-1. [HUONG_DAN_SU_DUNG.md](./docs/HUONG_DAN_SU_DUNG.md) — **Hướng dẫn sử dụng toàn diện (Tiếng Việt)**
-2. [CMS_SETUP_AND_OPERATIONS.md](./docs/CMS_SETUP_AND_OPERATIONS.md) — Cài đặt & Vận hành PostCMS Studio
-3. [PUBLISHING_ARCHITECTURE.md](./docs/PUBLISHING_ARCHITECTURE.md) — Kiến trúc xuất bản & Đồng bộ Cloudflare D1
-4. [PUBLISHER_API_SPEC.md](./docs/PUBLISHER_API_SPEC.md) — Đặc tả API `/api/v1/*` & HMAC-SHA256
-5. [WORKER_DEPLOYMENT.md](./docs/WORKER_DEPLOYMENT.md) — Triển khai Cloudflare Publisher Worker & D1
-6. [BATCH_PUBLISHING.md](./docs/BATCH_PUBLISHING.md) — Hướng dẫn xuất bản hàng loạt lên Bunny / GitHub
-7. [SECURITY.md](./docs/SECURITY.md) — Bảo mật Secrets, HMAC, Replay Nonce, SSRF & Magic Bytes
-8. [TROUBLESHOOTING.md](./docs/TROUBLESHOOTING.md) — Xử lý sự cố thường gặp
-9. [UNIVERSAL_CONTENT_SCHEMA.md](./docs/UNIVERSAL_CONTENT_SCHEMA.md) & [SEO_SPECIFICATION.md](./docs/SEO_SPECIFICATION.md)
-10. [VALIDATION_RULES.md](./docs/VALIDATION_RULES.md), [FIELD_MAPPING_SPEC.md](./docs/FIELD_MAPPING_SPEC.md), [WEBSITE_ADAPTER_SPEC.md](./docs/WEBSITE_ADAPTER_SPEC.md)
+### Phát hành bản Desktop mới (CI/CD)
+Đẩy tag theo định dạng `v*` để GitHub Actions tự build cả Windows & macOS và tạo GitHub Release:
+```powershell
+git tag v1.2.2
+git push origin v1.2.2
+```
+
+---
+
+## Danh mục tài liệu
+
+| Tài liệu | Nội dung |
+| :--- | :--- |
+| [docs/HUONG_DAN_SU_DUNG.md](./docs/HUONG_DAN_SU_DUNG.md) | **Hướng dẫn sử dụng toàn diện (Tiếng Việt)** — từ cài đặt, Convert WP, Bunny 1-Click, Template Studio, AI Crawler, Migration đến làm việc nhóm nhiều máy |
+| [docs/CMS_SETUP_AND_OPERATIONS.md](./docs/CMS_SETUP_AND_OPERATIONS.md) | Sổ tay cài đặt, vận hành, sao lưu và phát hành (DevOps Runbook) |
+| [docs/PUBLISHING_ARCHITECTURE.md](./docs/PUBLISHING_ARCHITECTURE.md) | Kiến trúc xuất bản, đồng bộ D1 monotonic `seq`, cô lập đa website |
+| [docs/PUBLISHER_API_SPEC.md](./docs/PUBLISHER_API_SPEC.md) | Đặc tả đầy đủ API `/api/v1/*` (`v1.1`), HMAC-SHA256, mã lỗi |
+| [docs/WORKER_DEPLOYMENT.md](./docs/WORKER_DEPLOYMENT.md) | Hướng dẫn tạo D1, chạy migrations `0001..0005`, cấu hình Secrets & deploy Worker |
+| [docs/TROUBLESHOOTING.md](./docs/TROUBLESHOOTING.md) | Bảng chẩn đoán & xử lý sự cố theo từng nhóm lỗi |
+| [docs/SECURITY.md](./docs/SECURITY.md) | Cơ chế bảo mật: HMAC-SHA256, Replay Nonce, AES-256-GCM, SSRF & Magic Bytes |
+| [docs/BATCH_PUBLISHING.md](./docs/BATCH_PUBLISHING.md) | Quy trình xuất bản hàng loạt lên Bunny CDN / GitHub |
+| [docs/UNIVERSAL_CONTENT_SCHEMA.md](./docs/UNIVERSAL_CONTENT_SCHEMA.md) & [docs/SEO_SPECIFICATION.md](./docs/SEO_SPECIFICATION.md) | Chuẩn dữ liệu bài viết JSON & quy chuẩn SEO / JSON-LD / Sitemap |
+| [local-cms/README.md](./local-cms/README.md) & [publisher-worker/README.md](./publisher-worker/README.md) | Tài liệu nhanh cho từng package chính |
