@@ -1942,10 +1942,21 @@ nav.elementor-pagination {
 
     const pageTitle = p === 1 ? `Tin tức — ${siteName}` : `Tin tức (Trang ${p}) — ${siteName}`;
     const canonical = domain ? `${domain}${pageHref(p)}` : pageHref(p);
+    const archiveDesc = `Tổng hợp tin tức, cập nhật mới nhất từ ${siteName}`;
     const seoHead = [
       `<title>${escapeHtml(pageTitle)}</title>`,
-      `<meta name="description" content="${escapeHtml(`Tổng hợp tin tức, cập nhật mới nhất từ ${siteName}`)}" />`,
-      `<link rel="canonical" href="${escapeHtml(canonical)}" />`
+      `<meta name="description" content="${escapeHtml(archiveDesc)}" />`,
+      `<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />`,
+      `<link rel="canonical" href="${escapeHtml(canonical)}" />`,
+      `<meta property="og:locale" content="vi_VN" />`,
+      `<meta property="og:type" content="website" />`,
+      `<meta property="og:site_name" content="${escapeHtml(siteName)}" />`,
+      `<meta property="og:url" content="${escapeHtml(canonical)}" />`,
+      `<meta property="og:title" content="${escapeHtml(pageTitle)}" />`,
+      `<meta property="og:description" content="${escapeHtml(archiveDesc)}" />`,
+      `<meta name="twitter:card" content="summary_large_image" />`,
+      `<meta name="twitter:title" content="${escapeHtml(pageTitle)}" />`,
+      `<meta name="twitter:description" content="${escapeHtml(archiveDesc)}" />`
     ].join('\n  ');
 
     const archiveRuntimeScript = `<script id="pcms-archive-runtime">
@@ -3336,32 +3347,139 @@ function renderBlocksHtml(blocks: Array<Record<string, unknown>>): string {
 }
 
 function buildSeoHeadForLocalBuild(universal: ReturnType<typeof buildUniversalJson>, site: WebsiteRecord, url: string): string {
+  const siteName = site.website_name || site.website_id;
   const title = universal.seo.title || universal.content.title;
   const desc = universal.seo.description || universal.content.excerpt;
   const canonical = universal.seo.canonical || url;
-  const ogImg = String(universal.seo.openGraph.image || universal.media.featuredImage.src || '');
-  const ld = {
-    '@context': 'https://schema.org',
+
+  // Derive authoritative origin for resolving relative image paths (/media/..., /wp-content/...) to absolute https:// URLs
+  let siteOrigin = '';
+  for (const candidate of [canonical, site.domain, site.bunny_storage_zone ? `https://${site.bunny_storage_zone}.b-cdn.net` : '']) {
+    if (!candidate) continue;
+    try {
+      siteOrigin = new URL(candidate.startsWith('http') ? candidate : `https://${candidate}`).origin;
+      break;
+    } catch {
+      // try next
+    }
+  }
+  const toAbsUrl = (raw: string): string => {
+    const v = (raw || '').trim();
+    if (!v) return '';
+    if (/^https?:\/\//i.test(v)) return v;
+    if (v.startsWith('//')) return `https:${v}`;
+    if (siteOrigin) return `${siteOrigin}${v.startsWith('/') ? v : `/${v}`}`;
+    return v;
+  };
+
+  const ogImg = toAbsUrl(String(universal.seo.openGraph.image || universal.media.featuredImage.src || ''));
+  const ogImgAlt = String(universal.media.featuredImage.alt || title);
+  const ogImgWidth = Number(universal.media.featuredImage.width || 0);
+  const ogImgHeight = Number(universal.media.featuredImage.height || 0);
+  const authorName = String(universal.content.author.name || 'Ban Biên Tập');
+  const categoryName = String(universal.content.category?.name || 'Tin tức');
+  const categorySlug = String(universal.content.category?.slug || 'tin-tuc');
+  const publishedAt = String(universal.publication.publishedAt || universal.createdAt || '');
+  const modifiedAt = String(universal.publication.modifiedAt || universal.updatedAt || publishedAt || '');
+  const tags = (universal.content.tags || []).map((t) => String(t.name || '').trim()).filter(Boolean);
+
+  // Robots directives (supports Google Discover large image preview)
+  const robotsObj = universal.seo.robots;
+  const robotsDirectives = [
+    robotsObj?.index === false ? 'noindex' : 'index',
+    robotsObj?.follow === false ? 'nofollow' : 'follow',
+    `max-image-preview:${robotsObj?.maxImagePreview || 'large'}`,
+    'max-snippet:-1',
+    'max-video-preview:-1'
+  ].join(', ');
+
+  // Structured Data: NewsArticle + BreadcrumbList (@graph)
+  const articleSchema = {
     '@type': universal.seo.schema.articleType || 'NewsArticle',
     headline: universal.content.title,
     description: desc,
     image: ogImg ? [ogImg] : undefined,
-    datePublished: universal.publication.publishedAt || universal.createdAt,
-    dateModified: universal.publication.modifiedAt || universal.updatedAt,
-    author: { '@type': 'Person', name: universal.content.author.name },
-    publisher: { '@type': 'Organization', name: site.website_name || site.website_id },
+    datePublished: publishedAt,
+    dateModified: modifiedAt,
+    inLanguage: 'vi-VN',
+    articleSection: categoryName,
+    keywords: tags.length > 0 ? tags.join(', ') : universal.seo.focusKeyphrase || undefined,
+    author: { '@type': 'Person', name: authorName },
+    publisher: { '@type': 'Organization', name: siteName },
     mainEntityOfPage: { '@type': 'WebPage', '@id': canonical }
   };
-  return [
-    `<title>${escapeHtml(title)}</title>`,
-    `<meta name="description" content="${escapeHtml(desc)}" />`,
-    `<link rel="canonical" href="${escapeHtml(canonical)}" />`,
+
+  const breadcrumbSchema = {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      {
+        '@type': 'ListItem',
+        position: 1,
+        name: 'Trang chủ',
+        item: siteOrigin ? `${siteOrigin}/` : '/'
+      },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: categoryName,
+        item: siteOrigin ? `${siteOrigin}/${categorySlug}/` : `/${categorySlug}/`
+      },
+      {
+        '@type': 'ListItem',
+        position: 3,
+        name: universal.seo.breadcrumbsTitle || universal.content.title,
+        item: canonical
+      }
+    ]
+  };
+
+  const ldGraph = {
+    '@context': 'https://schema.org',
+    '@graph': [articleSchema, breadcrumbSchema]
+  };
+
+  const ogTags = [
+    `<meta property="og:locale" content="vi_VN" />`,
     `<meta property="og:type" content="article" />`,
+    `<meta property="og:site_name" content="${escapeHtml(siteName)}" />`,
+    `<meta property="og:url" content="${escapeHtml(canonical)}" />`,
     `<meta property="og:title" content="${escapeHtml(title)}" />`,
     `<meta property="og:description" content="${escapeHtml(desc)}" />`,
     ogImg ? `<meta property="og:image" content="${escapeHtml(ogImg)}" />` : '',
+    ogImg && ogImg.startsWith('https://') ? `<meta property="og:image:secure_url" content="${escapeHtml(ogImg)}" />` : '',
+    ogImg ? `<meta property="og:image:alt" content="${escapeHtml(ogImgAlt)}" />` : '',
+    ogImg && ogImgWidth > 0 ? `<meta property="og:image:width" content="${ogImgWidth}" />` : '',
+    ogImg && ogImgHeight > 0 ? `<meta property="og:image:height" content="${ogImgHeight}" />` : '',
+    // Article metadata for Facebook & LinkedIn
+    publishedAt ? `<meta property="article:published_time" content="${escapeHtml(publishedAt)}" />` : '',
+    modifiedAt ? `<meta property="article:modified_time" content="${escapeHtml(modifiedAt)}" />` : '',
+    `<meta property="article:author" content="${escapeHtml(authorName)}" />`,
+    `<meta property="article:section" content="${escapeHtml(categoryName)}" />`,
+    ...tags.slice(0, 8).map((tag) => `<meta property="article:tag" content="${escapeHtml(tag)}" />`)
+  ];
+
+  const twitterTags = [
     `<meta name="twitter:card" content="summary_large_image" />`,
-    `<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>`
+    `<meta name="twitter:url" content="${escapeHtml(canonical)}" />`,
+    `<meta name="twitter:title" content="${escapeHtml(title)}" />`,
+    `<meta name="twitter:description" content="${escapeHtml(desc)}" />`,
+    ogImg ? `<meta name="twitter:image" content="${escapeHtml(ogImg)}" />` : '',
+    ogImg ? `<meta name="twitter:image:alt" content="${escapeHtml(ogImgAlt)}" />` : '',
+    `<meta name="twitter:label1" content="Tác giả" />`,
+    `<meta name="twitter:data1" content="${escapeHtml(authorName)}" />`,
+    `<meta name="twitter:label2" content="Chuyên mục" />`,
+    `<meta name="twitter:data2" content="${escapeHtml(categoryName)}" />`
+  ];
+
+  return [
+    `<title>${escapeHtml(title)}</title>`,
+    `<meta name="description" content="${escapeHtml(desc)}" />`,
+    `<meta name="robots" content="${escapeHtml(robotsDirectives)}" />`,
+    `<meta name="author" content="${escapeHtml(authorName)}" />`,
+    `<link rel="canonical" href="${escapeHtml(canonical)}" />`,
+    ...ogTags,
+    ...twitterTags,
+    `<script type="application/ld+json">${JSON.stringify(ldGraph).replace(/</g, '\\u003c')}</script>`
   ]
     .filter(Boolean)
     .join('\n  ');
