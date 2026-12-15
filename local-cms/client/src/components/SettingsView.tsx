@@ -22,18 +22,42 @@ export function SettingsView() {
   const [inviteRole, setInviteRole] = useState<'admin' | 'editor'>('editor');
   const [includeBunnyInToken, setIncludeBunnyInToken] = useState(true);
   const [includeAiInToken, setIncludeAiInToken] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
 
   async function load() {
     const res = await api.getSettings();
     setSettings(res.settings);
+    setHasUnsavedChanges(false);
   }
 
   useEffect(() => {
     void load();
   }, []);
 
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasUnsavedChanges]);
+
   if (!settings) return <div className="p-6 text-sm text-slate-500">Đang tải cấu hình...</div>;
+
+  const isAdmin = settings.workspaceRole === 'admin';
+
+  function updateSettings(patch: Partial<PublicSettings>) {
+    setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
+    setHasUnsavedChanges(true);
+  }
+
+  function updateSecrets(patch: Partial<typeof secrets>) {
+    setSecrets((prev) => ({ ...prev, ...patch }));
+    setHasUnsavedChanges(true);
+  }
 
   async function handleSave() {
     if (!settings) return;
@@ -55,6 +79,7 @@ export function SettingsView() {
       });
       setSettings(res.settings);
       setSecrets({ aiApiKey: '', publisherHmacSecret: '', githubToken: '', bunnyAccountKey: '' });
+      setHasUnsavedChanges(false);
       setStatus('Đã lưu cấu hình an toàn vào SQLite cục bộ!');
     } catch (err) {
       setStatus(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
@@ -104,15 +129,35 @@ export function SettingsView() {
         </div>
         <button
           onClick={handleSave}
-          className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+          className={`clay-btn px-5 py-2 text-xs ${hasUnsavedChanges ? 'clay-btn-primary' : 'clay-btn-soft'}`}
         >
-          <Save className="h-4 w-4" /> Lưu Settings
+          <Save className="h-4 w-4" /> {hasUnsavedChanges ? 'Lưu Settings (Có thay đổi *)' : 'Lưu Settings'}
         </button>
       </div>
 
+      {hasUnsavedChanges && (
+        <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-950 shadow-md">
+          <span>Bạn có thay đổi cài đặt chưa được lưu. Hãy bấm Lưu trước khi chuyển sang tab khác!</span>
+          <button
+            type="button"
+            onClick={handleSave}
+            className="clay-btn clay-btn-primary px-4 py-1.5 text-xs"
+          >
+            <Save className="h-3.5 w-3.5" /> Lưu ngay
+          </button>
+        </div>
+      )}
+
+      {!isAdmin && (
+        <div className="rounded-2xl border-2 border-amber-200 bg-amber-50/70 px-4 py-3 text-xs font-semibold text-amber-950">
+          Máy này đang chạy ở vai trò <strong>Biên tập viên (Editor)</strong>. Các mục khóa bảo mật (AI Key, Worker HMAC Secret, Bunny Account Key) và thao tác đẩy dữ liệu máy chính đã được ẩn để bảo vệ hạ tầng Workspace.
+        </div>
+      )}
+
       {status && <SmartAlert message={status} onDismiss={() => setStatus('')} />}
 
-      {/* AI Provider */}
+      {/* AI Provider (Admin Only) */}
+      {isAdmin && (
       <section className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
         <h2 className="text-sm font-bold text-slate-800">1. AI Content & SEO Engine</h2>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -120,7 +165,7 @@ export function SettingsView() {
             <label className="text-xs font-semibold text-slate-600">AI Provider</label>
             <select
               value={settings.aiProvider}
-              onChange={(e) => setSettings({ ...settings, aiProvider: e.target.value })}
+              onChange={(e) => updateSettings({ aiProvider: e.target.value })}
               className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
             >
               <option value="gemini">Gemini API</option>
@@ -136,7 +181,7 @@ export function SettingsView() {
             <input
               type="password"
               value={secrets.aiApiKey}
-              onChange={(e) => setSecrets({ ...secrets, aiApiKey: e.target.value })}
+              onChange={(e) => updateSecrets({ aiApiKey: e.target.value })}
               placeholder="Để trống để giữ nguyên key cũ"
               className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
             />
@@ -146,7 +191,7 @@ export function SettingsView() {
             <div className="mt-1 flex gap-2">
               <input
                 value={settings.aiModel}
-                onChange={(e) => setSettings({ ...settings, aiModel: e.target.value })}
+                onChange={(e) => updateSettings({ aiModel: e.target.value })}
                 className="flex-1 rounded border px-2.5 py-1.5 text-sm font-mono"
               />
               <button
@@ -158,7 +203,7 @@ export function SettingsView() {
             </div>
             {models.length > 0 && (
               <select
-                onChange={(e) => setSettings({ ...settings, aiModel: e.target.value })}
+                onChange={(e) => updateSettings({ aiModel: e.target.value })}
                 value={settings.aiModel}
                 className="mt-1.5 w-full rounded border bg-slate-50 px-2.5 py-1 text-xs"
               >
@@ -174,7 +219,7 @@ export function SettingsView() {
             <label className="text-xs font-semibold text-slate-600">Default Rewrite Mode</label>
             <select
               value={settings.defaultRewriteMode}
-              onChange={(e) => setSettings({ ...settings, defaultRewriteMode: e.target.value as 'rewrite' | 'keep_source' })}
+              onChange={(e) => updateSettings({ defaultRewriteMode: e.target.value as 'rewrite' | 'keep_source' })}
               className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
             >
               <option value="rewrite">Có Rewrite (mặc định viết lại)</option>
@@ -183,24 +228,28 @@ export function SettingsView() {
           </div>
         </div>
       </section>
+      )}
 
       {/* Static Publisher Worker */}
       <section className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-800">2. Cloudflare Static Publisher Worker (Bunny Static)</h2>
-          <button
-            onClick={handleCheckWorker}
-            className="flex items-center gap-1 rounded bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
-          >
-            <Activity className="h-3.5 w-3.5" /> Check Worker Connection
-          </button>
+          <h2 className="text-sm font-bold text-slate-800">2. Cloudflare Static Publisher Worker &amp; Đồng bộ Workspace</h2>
+          {isAdmin && (
+            <button
+              onClick={handleCheckWorker}
+              className="flex items-center gap-1 rounded bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <Activity className="h-3.5 w-3.5" /> Check Worker Connection
+            </button>
+          )}
         </div>
+        {isAdmin && (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div>
             <label className="text-xs font-semibold text-slate-600">Static Publisher Worker URL</label>
             <input
               value={settings.publisherWorkerUrl}
-              onChange={(e) => setSettings({ ...settings, publisherWorkerUrl: e.target.value })}
+              onChange={(e) => updateSettings({ publisherWorkerUrl: e.target.value })}
               placeholder="https://postcms-publisher-worker.xxx.workers.dev"
               className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
             />
@@ -213,12 +262,13 @@ export function SettingsView() {
             <input
               type="password"
               value={secrets.publisherHmacSecret}
-              onChange={(e) => setSecrets({ ...secrets, publisherHmacSecret: e.target.value })}
+              onChange={(e) => updateSecrets({ publisherHmacSecret: e.target.value })}
               placeholder="Khớp với PUBLISHER_HMAC_SECRET trên Worker"
               className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
             />
           </div>
         </div>
+        )}
 
         {/* Realtime D1 Sync Controls & Workspace Invite Token */}
         <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3.5 space-y-3">
@@ -247,31 +297,33 @@ export function SettingsView() {
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Đồng bộ Cloud D1 (Tải mới nhất)
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmDlg({
-                    title: 'Đẩy toàn bộ dữ liệu máy chính lên Cloud D1?',
-                    description:
-                      'Chỉ dùng thao tác này trên MÁY CHÍNH đang chứa dữ liệu gốc để đẩy toàn bộ Website, Bài viết và Template lên Cloud D1.',
-                    confirmLabel: 'Đẩy lên D1 ngay',
-                    tone: 'primary',
-                    onConfirm: async () => {
-                      try {
-                        setStatus('Đang đẩy toàn bộ dữ liệu máy chính lên Cloud D1...');
-                        const res = await api.pushAllToD1();
-                        setStatus(`Đã đẩy toàn bộ ${res.pushed} bản ghi lên Cloud D1!`);
-                      } catch (e) {
-                        setStatus(`Lỗi đẩy Cloud D1: ${e instanceof Error ? e.message : String(e)}`);
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDlg({
+                      title: 'Đẩy toàn bộ dữ liệu máy chính lên Cloud D1?',
+                      description:
+                        'Chỉ dùng thao tác này trên MÁY CHÍNH đang chứa dữ liệu gốc để đẩy toàn bộ Website, Bài viết và Template lên Cloud D1.',
+                      confirmLabel: 'Đẩy lên D1 ngay',
+                      tone: 'primary',
+                      onConfirm: async () => {
+                        try {
+                          setStatus('Đang đẩy toàn bộ dữ liệu máy chính lên Cloud D1...');
+                          const res = await api.pushAllToD1();
+                          setStatus(`Đã đẩy toàn bộ ${res.pushed} bản ghi lên Cloud D1!`);
+                        } catch (e) {
+                          setStatus(`Lỗi đẩy Cloud D1: ${e instanceof Error ? e.message : String(e)}`);
+                        }
                       }
-                    }
-                  });
-                }}
-                title="Chỉ chạy trên máy chính để đẩy dữ liệu gốc lên Cloud D1"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
-              >
-                <UploadCloud className="h-3.5 w-3.5" /> Đẩy dữ liệu máy chính lên Cloud D1
-              </button>
+                    });
+                  }}
+                  title="Chỉ chạy trên máy chính để đẩy dữ liệu gốc lên Cloud D1"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                >
+                  <UploadCloud className="h-3.5 w-3.5" /> Đẩy dữ liệu máy chính lên Cloud D1
+                </button>
+              )}
             </div>
           </div>
 
@@ -379,7 +431,8 @@ export function SettingsView() {
         </div>
       </section>
 
-      {/* GitHub & Bunny Account API Key */}
+      {/* GitHub & Bunny Account API Key (Admin Only) */}
+      {isAdmin && (
       <section className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
         <h2 className="text-sm font-bold text-slate-800">3. Bunny Account API Key (Purge Cache CDN) &amp; GitHub Token</h2>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -391,7 +444,7 @@ export function SettingsView() {
             <input
               type="password"
               value={secrets.bunnyAccountKey}
-              onChange={(e) => setSecrets({ ...secrets, bunnyAccountKey: e.target.value })}
+              onChange={(e) => updateSecrets({ bunnyAccountKey: e.target.value })}
               placeholder="Lấy tại Bunny Dashboard -> Account Settings -> API"
               className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
             />
@@ -407,13 +460,14 @@ export function SettingsView() {
             <input
               type="password"
               value={secrets.githubToken}
-              onChange={(e) => setSecrets({ ...secrets, githubToken: e.target.value })}
+              onChange={(e) => updateSecrets({ githubToken: e.target.value })}
               placeholder="ghp_... (để trống nếu giữ nguyên)"
               className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
             />
           </div>
         </div>
       </section>
+      )}
 
       {/* Author / Admin Management */}
       <section className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
@@ -441,8 +495,7 @@ export function SettingsView() {
                   <button
                     type="button"
                     onClick={() =>
-                      setSettings({
-                        ...settings,
+                      updateSettings({
                         authors: settings.authors.map((x) => ({ ...x, isDefault: x.id === a.id }))
                       })
                     }
@@ -458,7 +511,7 @@ export function SettingsView() {
                     onClick={() => {
                       const next = settings.authors.filter((x) => x.id !== a.id);
                       if (!next.some((x) => x.isDefault) && next[0]) next[0].isDefault = true;
-                      setSettings({ ...settings, authors: next });
+                      updateSettings({ authors: next });
                     }}
                     className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                   >
@@ -488,8 +541,7 @@ export function SettingsView() {
             onClick={() => {
               const name = newAuthorName.trim();
               if (!name) return;
-              setSettings({
-                ...settings,
+              updateSettings({
                 authors: [
                   ...(settings.authors || []),
                   { id: `author-${Date.now()}`, name, role: newAuthorRole.trim(), isDefault: false }

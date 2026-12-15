@@ -71,6 +71,8 @@ export function StaticPressView({
     port: 0
   });
   const [startingPreview, setStartingPreview] = useState(false);
+  const [outputDirTouched, setOutputDirTouched] = useState(false);
+  const [urlFilter, setUrlFilter] = useState('');
   const logBoxRef = useRef<HTMLDivElement | null>(null);
 
   // Only auto-select the first website once on initial load so user can freely choose "" or "__NEW__"
@@ -102,7 +104,7 @@ export function StaticPressView({
   }, [siteUrl, websiteId]);
 
   useEffect(() => {
-    if (!defaultDistRoot) return;
+    if (!defaultDistRoot || outputDirTouched) return;
     const sep = defaultDistRoot.includes('\\') ? '\\' : '/';
     let folderName = '';
     if (websiteId === '__NEW__') {
@@ -119,7 +121,7 @@ export function StaticPressView({
     if (folderName) {
       setOutputDir(`${defaultDistRoot}${sep}${folderName}`);
     }
-  }, [websiteId, newSiteId, siteUrl, defaultDistRoot]);
+  }, [websiteId, newSiteId, siteUrl, defaultDistRoot, outputDirTouched]);
 
   // Poll active running job every 1s
   useEffect(() => {
@@ -340,6 +342,39 @@ export function StaticPressView({
         </button>
       </div>
 
+      {/* 3-Step Clear Roadmap: StaticPress -> Template Studio -> Migration */}
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3 text-xs">
+        <div className="clay-card-peach flex items-center gap-3 px-4 py-3">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-600 font-display text-sm font-extrabold text-white">1</span>
+          <div className="min-w-0">
+            <div className="font-extrabold text-[#2D1B12]">Convert WP → Static (Đang ở đây)</div>
+            <div className="truncate text-[11px] font-medium text-[#5C3D2E]">Tải toàn bộ HTML/CSS/Ảnh &amp; đẩy lên Bunny</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onGoToTemplates}
+          className="clay-card flex items-center gap-3 px-4 py-3 text-left transition hover:-translate-y-0.5 hover:border-orange-400"
+        >
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-500 font-display text-sm font-extrabold text-white">2</span>
+          <div className="min-w-0">
+            <div className="font-extrabold text-[#2D1B12]">Tách Template (Template Studio) →</div>
+            <div className="truncate text-[11px] font-medium text-[#8A6450]">Lấy Header/Footer/CSS gốc để đăng bài mới</div>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={onGoToMigration}
+          className="clay-card flex items-center gap-3 px-4 py-3 text-left transition hover:-translate-y-0.5 hover:border-orange-400"
+        >
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500 font-display text-sm font-extrabold text-white">3</span>
+          <div className="min-w-0">
+            <div className="font-extrabold text-[#2D1B12]">Adopt bài cũ (Migration) →</div>
+            <div className="truncate text-[11px] font-medium text-[#8A6450]">Nhập danh sách bài WP cũ vào PostCMS để quản lý</div>
+          </div>
+        </button>
+      </div>
+
       {/* Engine status banner */}
       <div
         className={`rounded-xl border px-4 py-3 text-sm flex items-center justify-between gap-3 ${
@@ -480,37 +515,69 @@ export function StaticPressView({
               </div>
             </div>
 
-            {discoveredUrls.length > 0 && (
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">
-                  Phạm vi Convert ({discoveredUrls.length} URL tìm thấy)
-                </label>
-                <select
-                  value={onlyUrl}
-                  onChange={(e) => setOnlyUrl(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  <option value="">Tất cả trang (Full site)</option>
-                  {discoveredUrls.map((u) => (
-                    <option key={u} value={u}>
-                      Chỉ trang: {u}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            {discoveredUrls.length > 0 && (() => {
+              const q = urlFilter.trim().toLowerCase();
+              const filteredUrls = q ? discoveredUrls.filter((u) => u.toLowerCase().includes(q)) : discoveredUrls;
+              return (
+                <div className="space-y-2 rounded-2xl border-2 border-orange-200 bg-orange-50/40 p-3 dark:border-[#3A2D28] dark:bg-[#211916]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-[#2D1B12]">
+                      Phạm vi Convert ({filteredUrls.length}/{discoveredUrls.length} URL)
+                    </label>
+                    <input
+                      type="text"
+                      value={urlFilter}
+                      onChange={(e) => setUrlFilter(e.target.value)}
+                      placeholder="Lọc nhanh URL theo từ khóa..."
+                      className="w-52 rounded-xl border border-orange-200 bg-white px-2.5 py-1 text-xs"
+                    />
+                  </div>
+                  <select
+                    value={onlyUrl}
+                    onChange={(e) => setOnlyUrl(e.target.value)}
+                    className="w-full rounded-xl border border-orange-200 bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="">Tất cả trang (Full site — {discoveredUrls.length} URL)</option>
+                    {filteredUrls.slice(0, 300).map((u) => (
+                      <option key={u} value={u}>
+                        Chỉ trang: {u}
+                      </option>
+                    ))}
+                  </select>
+                  {filteredUrls.length > 300 && (
+                    <p className="text-[11px] text-[#8A6450]">
+                      Đang hiển thị 300/{filteredUrls.length} URL khớp — hãy gõ thêm từ khóa để thu hẹp.
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1 flex items-center gap-1">
-                <FolderOutput className="w-3.5 h-3.5 text-slate-400" />
-                Thư mục lưu Static Local
-              </label>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="flex items-center gap-1 text-xs font-bold text-[#5C3D2E]">
+                  <FolderOutput className="w-3.5 h-3.5 text-orange-500" />
+                  Thư mục lưu Static Local
+                </label>
+                {outputDirTouched && (
+                  <button
+                    type="button"
+                    onClick={() => setOutputDirTouched(false)}
+                    className="text-[11px] font-bold text-orange-600 hover:underline"
+                  >
+                    Khôi phục đường dẫn tự động
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 value={outputDir}
-                onChange={(e) => setOutputDir(e.target.value)}
+                onChange={(e) => {
+                  setOutputDir(e.target.value);
+                  setOutputDirTouched(Boolean(e.target.value.trim()));
+                }}
                 placeholder="d:\PostCMS\local-cms\dist-sites\ten-site"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
+                className="w-full rounded-xl border border-orange-200 px-3 py-2 text-sm font-mono"
               />
             </div>
 

@@ -64,6 +64,9 @@ export function App() {
   const [batches, setBatches] = useState<PublishBatchRecord[]>([]);
   const [queue, setQueue] = useState<PublishQueueRecord[]>([]);
   const [logs, setLogs] = useState<PublishLogRecord[]>([]);
+  const [logSearch, setLogSearch] = useState('');
+  const [logSiteFilter, setLogSiteFilter] = useState('all');
+  const [logResultFilter, setLogResultFilter] = useState<'all' | 'success' | 'failed'>('all');
   const [busyState, setBusyState] = useState<{ text: string; progress?: number } | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [d1Sync, setD1Sync] = useState<Awaited<ReturnType<typeof api.getD1SyncStatus>>['status'] | null>(null);
@@ -201,11 +204,11 @@ export function App() {
     setToast({ type, text });
   }
 
-  function openProject(siteId: string) {
+  function openProject(siteId: string, opts?: { filter?: StatusFilter; search?: string }) {
     setActiveSiteId(siteId);
     setSelectedIds(new Set());
-    setSearchQuery('');
-    setStatusFilter('all');
+    setSearchQuery(opts?.search || '');
+    setStatusFilter(opts?.filter || 'all');
     setCategoryFilter('all');
     setSortBy('newest');
     setCurrentPage(1);
@@ -967,12 +970,15 @@ export function App() {
           {/* CLAYMORPHISM FULL-WIDTH BENTO DASHBOARD */}
           {view === 'dashboard' && (() => {
             const publishRate = totalKpis.total > 0 ? Math.round((totalKpis.published / totalKpis.total) * 100) : 0;
-            const draftCount = Math.max(0, totalKpis.total - totalKpis.published - totalKpis.approved - totalKpis.errors);
+            // Count drafts directly from non-overlapping editorial buckets (errors can overlap with draft/approved)
+            const draftCount = Math.max(0, totalKpis.total - totalKpis.published - totalKpis.approved);
             const donutRadius = 46;
             const donutCirc = 2 * Math.PI * donutRadius;
             const pubLen = totalKpis.total > 0 ? (totalKpis.published / totalKpis.total) * donutCirc : 0;
             const appLen = totalKpis.total > 0 ? (totalKpis.approved / totalKpis.total) * donutCirc : 0;
-            const errLen = totalKpis.total > 0 ? (totalKpis.errors / totalKpis.total) * donutCirc : 0;
+            const draftLen = totalKpis.total > 0 ? (draftCount / totalKpis.total) * donutCirc : 0;
+            const firstSiteWithErrors = websites.find((w) => w.stats.errors > 0) || websites[0];
+            const firstSiteWithPosts = websites.find((w) => w.stats.total > 0) || websites[0];
 
             return (
               <div className="mx-auto w-full max-w-[1680px] space-y-6 p-6 lg:p-8">
@@ -1037,6 +1043,10 @@ export function App() {
                     sub={`${totalKpis.approved} bài chờ xuất bản`}
                     variant="sky"
                     icon={<FileText className="h-6 w-6 text-sky-600" />}
+                    onClick={() => {
+                      if (firstSiteWithPosts) openProject(firstSiteWithPosts.website_id);
+                      else setView('websites');
+                    }}
                   />
                   <KpiCard
                     label="Đã xuất bản Live"
@@ -1045,14 +1055,22 @@ export function App() {
                     sub={`${publishRate}% tổng kho nội dung`}
                     variant="mint"
                     icon={<CheckCircle2 className="h-6 w-6 text-emerald-600" />}
+                    onClick={() => {
+                      if (firstSiteWithPosts) openProject(firstSiteWithPosts.website_id, { filter: 'published' });
+                      else setView('websites');
+                    }}
                   />
                   <KpiCard
                     label="Bài lỗi / Cần sửa"
                     value={totalKpis.errors}
                     accent={totalKpis.errors > 0 ? 'text-rose-700' : 'text-slate-500'}
-                    sub={totalKpis.errors > 0 ? 'Cần kiểm tra Validation' : 'Tất cả bài viết sạch lỗi'}
+                    sub={totalKpis.errors > 0 ? 'Bấm để mở ngay danh sách lỗi' : 'Tất cả bài viết sạch lỗi'}
                     variant="rose"
                     icon={<AlertCircle className={`h-6 w-6 ${totalKpis.errors > 0 ? 'text-rose-600' : 'text-slate-400'}`} />}
+                    onClick={() => {
+                      if (firstSiteWithErrors) openProject(firstSiteWithErrors.website_id, { filter: 'error' });
+                      else setView('websites');
+                    }}
                   />
                 </div>
 
@@ -1214,13 +1232,20 @@ export function App() {
                       ) : (
                         <div className="space-y-2">
                           {logs.slice(0, 5).map((log, i) => (
-                            <div
+                            <button
                               key={log.id ?? `${log.article_id}-${i}`}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-orange-100 bg-orange-50/40 px-3.5 py-2.5 text-xs"
+                              type="button"
+                              onClick={() => {
+                                if (log.website_id) {
+                                  openProject(log.website_id, { search: log.article_id || '' });
+                                }
+                              }}
+                              title="Bấm để mở nhanh bài viết này trong dự án"
+                              className="flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-orange-100 bg-orange-50/40 px-3.5 py-2.5 text-left text-xs transition hover:border-orange-300 hover:bg-orange-50 dark:border-[#3A2D28] dark:bg-[#211916] dark:hover:border-orange-500/40"
                             >
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2">
-                                  <span className="rounded-lg bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-orange-700 border border-orange-200">
+                                  <span className="rounded-lg border border-orange-200 bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-orange-700 dark:border-[#44342D] dark:bg-[#271F1C]">
                                     {log.website_id}
                                   </span>
                                   <span className="truncate font-bold text-[#2D1B12]">{log.article_id}</span>
@@ -1234,10 +1259,10 @@ export function App() {
                               <div className="flex items-center gap-2">
                                 <StatusPill text={log.deployment_result || 'COMPLETED'} />
                                 <span className="font-mono text-[10px] font-semibold text-[#8A6450]">
-                                  {log.timestamp ? new Date(log.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : ''}
+                                  {log.timestamp ? new Date(log.timestamp).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}
                                 </span>
                               </div>
-                            </div>
+                            </button>
                           ))}
                         </div>
                       )}
@@ -1280,15 +1305,15 @@ export function App() {
                                 strokeDashoffset={-pubLen}
                               />
                             )}
-                            {errLen > 0 && (
+                            {draftLen > 0 && (
                               <circle
                                 cx="60"
                                 cy="60"
                                 r={donutRadius}
                                 fill="none"
-                                stroke="#F43F5E"
+                                stroke="#FB923C"
                                 strokeWidth="14"
-                                strokeDasharray={`${errLen} ${donutCirc}`}
+                                strokeDasharray={`${draftLen} ${donutCirc}`}
                                 strokeDashoffset={-(pubLen + appLen)}
                               />
                             )}
@@ -2063,138 +2088,301 @@ export function App() {
 
           {view === 'migration' && <MigrationView websites={websites} onDone={() => void loadWebsites()} />}
 
-          {view === 'batches' && (
-            <div className="mx-auto max-w-6xl space-y-5 p-8">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-xl font-bold text-slate-900">Publish Queue &amp; Batches</h1>
-                  <p className="text-xs text-slate-500">Theo dõi trạng thái xuất bản hàng loạt và retry các job lỗi.</p>
+          {view === 'batches' && (() => {
+            const pendingCount = queue.filter((q) => q.status === 'QUEUED' || q.status === 'PENDING').length;
+            return (
+              <div className="mx-auto w-full max-w-[1680px] space-y-5 p-6 lg:p-8">
+                <div className="clay-hero-card flex flex-wrap items-center justify-between gap-4 p-6">
+                  <div>
+                    <h1 className="font-display text-2xl font-extrabold text-[#2D1B12]">Publish Queue &amp; Batches</h1>
+                    <p className="mt-0.5 text-xs font-semibold text-[#5C3D2E]">
+                      Theo dõi trạng thái xuất bản hàng loạt, hủy job đang chờ và retry các job lỗi.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {pendingCount > 0 && (
+                      <button
+                        onClick={() => {
+                          setConfirmDlg({
+                            title: `Hủy ${pendingCount} job đang chờ (QUEUED)?`,
+                            description: 'Các job chưa gửi sang Worker sẽ bị hủy ngay lập tức. Bài viết không bị xóa.',
+                            confirmLabel: 'Hủy các job chờ',
+                            tone: 'danger',
+                            onConfirm: async () => {
+                              setBusyState({ text: 'Đang hủy các job đang chờ...' });
+                              try {
+                                const r = await api.cancelPending();
+                                await loadBatches();
+                                notify('success', `Đã hủy ${r.cancelled} job đang chờ.`);
+                              } catch (err) {
+                                notify('error', err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setBusyState(null);
+                              }
+                            }
+                          });
+                        }}
+                        className="clay-btn border-2 border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Hủy job chờ ({pendingCount})
+                      </button>
+                    )}
+                    <button
+                      onClick={async () => {
+                        setBusyState({ text: 'Đang retry các job lỗi...' });
+                        try {
+                          const r = await api.retryFailed();
+                          await loadBatches();
+                          notify('success', `Retry xong: ${r.result.succeeded} thành công, ${r.result.failed} lỗi.`);
+                        } catch (err) {
+                          notify('error', err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setBusyState(null);
+                        }
+                      }}
+                      className="clay-btn clay-btn-primary px-4 py-2 text-xs"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Retry Failed
+                    </button>
+                    <button
+                      onClick={() => void loadBatches()}
+                      className="clay-btn clay-btn-soft px-3.5 py-2 text-xs"
+                    >
+                      Làm mới
+                    </button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={async () => {
-                      setBusyState({ text: 'Đang retry các job lỗi...' });
-                      try {
-                        const r = await api.retryFailed();
-                        await loadBatches();
-                        notify('success', `Retry xong: ${r.result.succeeded} thành công, ${r.result.failed} lỗi.`);
-                      } finally {
-                        setBusyState(null);
-                      }
-                    }}
-                    className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" /> Retry Failed
-                  </button>
-                  <button
-                    onClick={() => void loadBatches()}
-                    className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold hover:bg-slate-50"
-                  >
-                    Làm mới
-                  </button>
+
+                <div className="clay-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b-2 border-orange-200 bg-orange-50/90 text-[11px] font-extrabold uppercase text-[#5C3D2E] dark:border-[#44342D] dark:bg-[#211916]">
+                        <tr>
+                          <th className="px-4 py-3">Batch ID</th>
+                          <th className="px-3 py-3">Tổng</th>
+                          <th className="px-3 py-3">Thành công</th>
+                          <th className="px-3 py-3">Lỗi</th>
+                          <th className="px-3 py-3">Trạng thái</th>
+                          <th className="px-3 py-3">Thời gian</th>
+                          <th className="px-4 py-3 text-right">Thao tác</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-orange-100 dark:divide-[#3A2D28]">
+                        {batches.map((b) => (
+                          <tr key={b.batch_id} className="hover:bg-orange-50/50 dark:hover:bg-[#312622]">
+                            <td className="px-4 py-2.5 font-mono font-bold text-[#2D1B12]">{b.batch_id}</td>
+                            <td className="px-3 py-2.5 font-bold">{b.total_articles}</td>
+                            <td className="px-3 py-2.5 font-extrabold text-emerald-600">{b.success_count}</td>
+                            <td className="px-3 py-2.5 font-extrabold text-rose-600">{b.failed_count}</td>
+                            <td className="px-3 py-2.5"><StatusPill text={b.batch_status} /></td>
+                            <td className="px-3 py-2.5 text-[#8A6450]">
+                              {b.created_at ? new Date(b.created_at).toLocaleString('vi-VN') : '—'}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              {b.pending_count > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const r = await api.cancelPending(b.batch_id);
+                                    await loadBatches();
+                                    notify('success', `Đã hủy ${r.cancelled} job chờ của batch ${b.batch_id}.`);
+                                  }}
+                                  className="rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                                >
+                                  Hủy chờ ({b.pending_count})
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {batches.length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="px-4 py-8 text-center text-xs font-semibold text-[#8A6450]">
+                              Chưa có batch xuất bản nào.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="clay-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b-2 border-orange-200 bg-orange-50/90 text-[11px] font-extrabold uppercase text-[#5C3D2E] dark:border-[#44342D] dark:bg-[#211916]">
+                        <tr>
+                          <th className="px-4 py-3">Job ID</th>
+                          <th className="px-3 py-3">Article</th>
+                          <th className="px-3 py-3">Website</th>
+                          <th className="px-3 py-3">Trạng thái</th>
+                          <th className="px-3 py-3">Thử lại</th>
+                          <th className="px-3 py-3">Lỗi (Bấm để xem đầy đủ)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-orange-100 dark:divide-[#3A2D28]">
+                        {queue.map((q) => (
+                          <tr key={q.job_id} className="hover:bg-orange-50/50 dark:hover:bg-[#312622]">
+                            <td className="px-4 py-2.5 font-mono text-[#5C3D2E]">{q.job_id}</td>
+                            <td className="px-3 py-2.5 font-mono font-bold text-[#2D1B12]">{q.article_id}</td>
+                            <td className="px-3 py-2.5">{q.website_id}</td>
+                            <td className="px-3 py-2.5"><StatusPill text={q.status} /></td>
+                            <td className="px-3 py-2.5 font-bold">{q.attempts}</td>
+                            <td className="max-w-md px-3 py-2.5">
+                              {q.error_message ? (
+                                <button
+                                  type="button"
+                                  onClick={() => notify('error', `[${q.job_id} / ${q.article_id}] ${q.error_message}`)}
+                                  title="Bấm để xem toàn bộ thông báo lỗi & hướng dẫn xử lý"
+                                  className="max-w-full truncate text-left font-semibold text-rose-600 underline decoration-rose-300 underline-offset-2 hover:text-rose-700"
+                                >
+                                  {q.error_message}
+                                </button>
+                              ) : (
+                                <span className="text-[#8A6450]">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {queue.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="px-4 py-8 text-center text-xs font-semibold text-[#8A6450]">
+                              Hàng đợi xuất bản đang trống.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
+            );
+          })()}
 
-              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                    <tr>
-                      <th className="px-4 py-3">Batch ID</th>
-                      <th className="px-3 py-3">Tổng</th>
-                      <th className="px-3 py-3">Thành công</th>
-                      <th className="px-3 py-3">Lỗi</th>
-                      <th className="px-3 py-3">Trạng thái</th>
-                      <th className="px-3 py-3">Thời gian</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {batches.map((b) => (
-                      <tr key={b.batch_id} className="hover:bg-slate-50">
-                        <td className="px-4 py-2.5 font-mono font-bold text-slate-800">{b.batch_id}</td>
-                        <td className="px-3 py-2.5 font-semibold">{b.total_articles}</td>
-                        <td className="px-3 py-2.5 font-bold text-emerald-600">{b.success_count}</td>
-                        <td className="px-3 py-2.5 font-bold text-rose-600">{b.failed_count}</td>
-                        <td className="px-3 py-2.5"><StatusPill text={b.batch_status} /></td>
-                        <td className="px-3 py-2.5 text-slate-500">{b.created_at}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+          {view === 'logs' && (() => {
+            const q = logSearch.trim().toLowerCase();
+            const filteredLogs = logs.filter((l) => {
+              if (logSiteFilter !== 'all' && l.website_id !== logSiteFilter) return false;
+              const resUp = (l.deployment_result || '').toUpperCase();
+              const isErr = Boolean(l.error_details) || resUp.includes('FAIL') || resUp.includes('ERROR');
+              if (logResultFilter === 'failed' && !isErr) return false;
+              if (logResultFilter === 'success' && isErr) return false;
+              if (!q) return true;
+              return (
+                (l.article_id || '').toLowerCase().includes(q) ||
+                (l.website_id || '').toLowerCase().includes(q) ||
+                (l.action || '').toLowerCase().includes(q) ||
+                (l.article_url || '').toLowerCase().includes(q) ||
+                (l.error_details || '').toLowerCase().includes(q)
+              );
+            });
+            return (
+              <div className="mx-auto w-full max-w-[1680px] space-y-5 p-6 lg:p-8">
+                <div className="clay-hero-card flex flex-wrap items-center justify-between gap-4 p-6">
+                  <div>
+                    <h1 className="font-display text-2xl font-extrabold text-[#2D1B12]">Lịch sử Publish</h1>
+                    <p className="mt-0.5 text-xs font-semibold text-[#5C3D2E]">
+                      Nhật ký toàn bộ thao tác xuất bản bài viết và Finalize website ({filteredLogs.length}/{logs.length} dòng).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8A6450]" />
+                      <input
+                        value={logSearch}
+                        onChange={(e) => setLogSearch(e.target.value)}
+                        placeholder="Tìm mã bài, URL, lỗi..."
+                        className="w-52 rounded-2xl border-2 border-orange-200 bg-white py-1.5 pr-3 pl-8 text-xs font-semibold"
+                      />
+                    </div>
+                    <select
+                      value={logSiteFilter}
+                      onChange={(e) => setLogSiteFilter(e.target.value)}
+                      aria-label="Lọc nhật ký theo Website"
+                      className="rounded-2xl border-2 border-orange-200 bg-white px-3 py-1.5 text-xs font-bold text-[#2D1B12]"
+                    >
+                      <option value="all">Tất cả Websites</option>
+                      {websites.map((w) => (
+                        <option key={w.website_id} value={w.website_id}>
+                          {w.website_name || w.website_id}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={logResultFilter}
+                      onChange={(e) => setLogResultFilter(e.target.value as 'all' | 'success' | 'failed')}
+                      aria-label="Lọc nhật ký theo Kết quả"
+                      className="rounded-2xl border-2 border-orange-200 bg-white px-3 py-1.5 text-xs font-bold text-[#2D1B12]"
+                    >
+                      <option value="all">Mọi kết quả</option>
+                      <option value="success">Chỉ thành công</option>
+                      <option value="failed">Chỉ có lỗi</option>
+                    </select>
+                    <button
+                      onClick={() => void loadLogs()}
+                      className="clay-btn clay-btn-soft px-3.5 py-1.5 text-xs"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Làm mới
+                    </button>
+                  </div>
+                </div>
 
-              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                    <tr>
-                      <th className="px-4 py-3">Job ID</th>
-                      <th className="px-3 py-3">Article</th>
-                      <th className="px-3 py-3">Website</th>
-                      <th className="px-3 py-3">Status</th>
-                      <th className="px-3 py-3">Attempts</th>
-                      <th className="px-3 py-3">Error</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {queue.map((q) => (
-                      <tr key={q.job_id} className="hover:bg-slate-50">
-                        <td className="px-4 py-2.5 font-mono text-slate-700">{q.job_id}</td>
-                        <td className="px-3 py-2.5 font-mono font-semibold">{q.article_id}</td>
-                        <td className="px-3 py-2.5">{q.website_id}</td>
-                        <td className="px-3 py-2.5"><StatusPill text={q.status} /></td>
-                        <td className="px-3 py-2.5">{q.attempts}</td>
-                        <td className="max-w-sm truncate px-3 py-2.5 text-rose-600">{q.error_message || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="clay-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b-2 border-orange-200 bg-orange-50/90 text-[11px] font-extrabold uppercase text-[#5C3D2E] dark:border-[#44342D] dark:bg-[#211916]">
+                        <tr>
+                          <th className="px-4 py-3">Thời gian</th>
+                          <th className="px-3 py-3">Article</th>
+                          <th className="px-3 py-3">Website</th>
+                          <th className="px-3 py-3">Action</th>
+                          <th className="px-3 py-3">Kết quả</th>
+                          <th className="px-3 py-3">URL / Chi tiết</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-orange-100 dark:divide-[#3A2D28]">
+                        {filteredLogs.map((l) => (
+                          <tr key={l.id} className="hover:bg-orange-50/50 dark:hover:bg-[#312622]">
+                            <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px] text-[#8A6450]">
+                              {l.timestamp ? new Date(l.timestamp).toLocaleString('vi-VN') : '—'}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono font-bold text-[#2D1B12]">{l.article_id}</td>
+                            <td className="px-3 py-2.5 font-semibold">{l.website_id}</td>
+                            <td className="px-3 py-2.5 font-mono text-[11px]">{l.action}</td>
+                            <td className="px-3 py-2.5"><StatusPill text={l.deployment_result} /></td>
+                            <td className="max-w-md truncate px-3 py-2.5">
+                              {l.error_details ? (
+                                <button
+                                  type="button"
+                                  onClick={() => notify('error', `[${l.article_id}] ${l.error_details}`)}
+                                  className="max-w-full truncate text-left font-semibold text-rose-600 underline decoration-rose-300 underline-offset-2"
+                                >
+                                  {l.error_details}
+                                </button>
+                              ) : l.article_url ? (
+                                <a href={l.article_url} target="_blank" rel="noreferrer" className="font-semibold text-orange-700 hover:underline">
+                                  {l.article_url}
+                                </a>
+                              ) : (
+                                l.published_files
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {filteredLogs.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="px-4 py-10 text-center text-xs font-semibold text-[#8A6450]">
+                              Không có dòng nhật ký nào khớp bộ lọc.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
-            </div>
-          )}
-
-          {view === 'logs' && (
-            <div className="mx-auto max-w-6xl space-y-4 p-8">
-              <div>
-                <h1 className="text-xl font-bold text-slate-900">Lịch sử Publish</h1>
-                <p className="text-xs text-slate-500">Nhật ký toàn bộ thao tác xuất bản bài viết và Finalize website.</p>
-              </div>
-              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                    <tr>
-                      <th className="px-4 py-3">Thời gian</th>
-                      <th className="px-3 py-3">Article</th>
-                      <th className="px-3 py-3">Website</th>
-                      <th className="px-3 py-3">Action</th>
-                      <th className="px-3 py-3">Kết quả</th>
-                      <th className="px-3 py-3">URL / Chi tiết</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {logs.map((l) => (
-                      <tr key={l.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-2.5 text-slate-500">{l.timestamp}</td>
-                        <td className="px-3 py-2.5 font-mono font-bold text-slate-800">{l.article_id}</td>
-                        <td className="px-3 py-2.5">{l.website_id}</td>
-                        <td className="px-3 py-2.5 font-mono text-[11px]">{l.action}</td>
-                        <td className="px-3 py-2.5"><StatusPill text={l.deployment_result} /></td>
-                        <td className="max-w-md truncate px-3 py-2.5">
-                          {l.error_details ? (
-                            <span className="text-rose-600">{l.error_details}</span>
-                          ) : l.article_url ? (
-                            <a href={l.article_url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
-                              {l.article_url}
-                            </a>
-                          ) : (
-                            l.published_files
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {view === 'settings' && <SettingsView />}
         </div>

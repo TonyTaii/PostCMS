@@ -8,6 +8,7 @@ import {
   Laptop,
   Loader2,
   Lock,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -52,7 +53,38 @@ const EMPTY_SITE: WebsiteRecord = {
 
 export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
   const [editing, setEditing] = useState<WebsiteRecord | null>(null);
+  const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [formDirty, setFormDirty] = useState(false);
+  const [autoProvisionOnCreate, setAutoProvisionOnCreate] = useState(true);
+  const [openMenuSiteId, setOpenMenuSiteId] = useState('');
   const [bunnyKey, setBunnyKey] = useState('');
+
+  function patchEditing(patch: Partial<WebsiteRecord>) {
+    setEditing((prev) => (prev ? { ...prev, ...patch } : prev));
+    setFormDirty(true);
+  }
+
+  function safeStartEditing(target: WebsiteRecord, isNew: boolean) {
+    const apply = () => {
+      setEditing({ ...target });
+      setIsCreatingNew(isNew);
+      setFormDirty(false);
+      setBunnyKey('');
+      setAutoProvisionOnCreate(isNew);
+      setOpenMenuSiteId('');
+    };
+    if (editing && formDirty) {
+      setConfirmDlg({
+        title: 'Bỏ thay đổi đang nhập?',
+        description: `Bạn đang chỉnh sửa dở website "${editing.website_id || 'mới'}" nhưng chưa lưu. Chuyển sang form khác sẽ mất các thay đổi chưa lưu.`,
+        confirmLabel: 'Bỏ thay đổi & Chuyển',
+        tone: 'danger',
+        onConfirm: apply
+      });
+      return;
+    }
+    apply();
+  }
   const [provisioningId, setProvisioningId] = useState('');
   const [syncingAllBunny, setSyncingAllBunny] = useState(false);
   const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
@@ -147,11 +179,37 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
 
   async function handleSave() {
     if (!editing) return;
+    if (!editing.website_id.trim()) {
+      setMsg('Lỗi: Vui lòng nhập Website ID (ví dụ: elysian-vn).');
+      return;
+    }
     try {
-      const res = await api.saveWebsite({ ...editing, ...(bunnyKey.trim() ? { bunny_storage_key: bunnyKey.trim() } : {}) });
+      const targetId = editing.website_id.trim();
+      const shouldAutoProvision = isCreatingNew && autoProvisionOnCreate && editing.storage_type === 'bunny';
+      const res = await api.saveWebsite({ ...editing, website_id: targetId, ...(bunnyKey.trim() ? { bunny_storage_key: bunnyKey.trim() } : {}) });
       setEditing(null);
+      setFormDirty(false);
       setBunnyKey('');
-      if (res.workerSync?.synced) {
+
+      if (shouldAutoProvision) {
+        setProvisioningId(targetId);
+        setMsg(`Đã lưu "${targetId}". Đang tự động khởi tạo Bunny Storage Zone + Pull Zone CDN...`);
+        try {
+          const prov = await api.provisionBunny(targetId, {
+            zoneName: editing.bunny_storage_zone || targetId,
+            region: editing.bunny_region || 'sg'
+          });
+          setMsg(
+            `Đã tạo "${targetId}" & khởi tạo Bunny thành công! Storage="${prov.provision.storageZone}" · CDN: ${prov.provision.cdnUrl}`
+          );
+        } catch (provErr) {
+          setMsg(
+            `Đã lưu website "${targetId}", nhưng tự khởi tạo Bunny lỗi: ${provErr instanceof Error ? provErr.message : String(provErr)}`
+          );
+        } finally {
+          setProvisioningId('');
+        }
+      } else if (res.workerSync?.synced) {
         setMsg(
           `Đã lưu website & đồng bộ thẳng lên Cloudflare Worker D1! (${res.workerSync.hasKey ? 'Đã mã hóa Bunny Key trên D1' : 'Chưa có Bunny Key trên D1'})`
         );
@@ -173,8 +231,17 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
       confirmLabel: 'Xóa website',
       tone: 'danger',
       onConfirm: async () => {
-        await api.deleteWebsite(websiteId);
-        onChanged();
+        try {
+          await api.deleteWebsite(websiteId);
+          if (editing?.website_id === websiteId) {
+            setEditing(null);
+            setFormDirty(false);
+          }
+          setMsg(`Đã xóa website "${websiteId}" thành công.`);
+          onChanged();
+        } catch (err) {
+          setMsg(`Lỗi xóa website "${websiteId}": ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
     });
   }
@@ -264,7 +331,7 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
             <RefreshCw className={`h-3.5 w-3.5 text-orange-600 ${syncingAllBunny ? 'animate-spin' : ''}`} /> Đồng bộ Bunny (Domain &amp; SSL)
           </button>
           <button
-            onClick={() => setEditing({ ...EMPTY_SITE })}
+            onClick={() => safeStartEditing(EMPTY_SITE, true)}
             className="clay-btn clay-btn-primary px-4 py-2 text-xs"
           >
             <Plus className="h-4 w-4" /> Thêm Website
@@ -523,121 +590,170 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
       )}
 
       {editing && (
-        <div className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+        <div className="clay-card space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-orange-100 pb-3 dark:border-[#3A2D28]">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                {editing.website_id ? `Cập nhật Website: ${editing.website_id}` : 'Tạo Website mới'}
+              <h3 className="font-display text-base font-extrabold text-[#2D1B12]">
+                {isCreatingNew ? 'Tạo Website mới nhanh' : `Cập nhật Website: ${editing.website_id}`}
               </h3>
-              <p className="text-[11px] text-slate-500">
-                Phân biệt rõ website tự tạo trong CMS và website được convert từ WordPress → Static để quản lý Route &amp; Bunny chuẩn xác.
+              <p className="text-[11px] font-medium text-[#8A6450]">
+                {isCreatingNew
+                  ? 'Chỉ cần điền 3 thông tin cốt lõi bên dưới — hệ thống có thể tự khởi tạo Bunny Storage & CDN ngay khi lưu.'
+                  : 'Chỉnh sửa thông tin website, Route Pattern và cấu hình hạ tầng Bunny / GitHub.'}
               </p>
             </div>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                editing.origin_type === 'wp_convert'
-                  ? 'bg-violet-100 text-violet-800'
-                  : 'bg-sky-100 text-sky-800'
-              }`}
-            >
-              {editing.origin_type === 'wp_convert' ? '⚡ Nguồn: Convert WordPress → Static' : '🌐 Nguồn: Tự tạo trong CMS'}
-            </span>
+            <div className="flex items-center gap-2">
+              {formDirty && (
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800">
+                  ● Có thay đổi chưa lưu
+                </span>
+              )}
+              <span
+                className={`clay-pill px-2.5 py-0.5 text-[11px] font-bold ${
+                  editing.origin_type === 'wp_convert'
+                    ? 'border-violet-200 bg-violet-50 text-violet-800'
+                    : 'border-sky-200 bg-sky-50 text-sky-800'
+                }`}
+              >
+                {editing.origin_type === 'wp_convert' ? 'Convert WP → Static' : 'Tự tạo trong CMS'}
+              </span>
+            </div>
           </div>
+
+          {/* Core 3 fields (always visible, clean & approachable) */}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <Input label="Website ID *" value={editing.website_id} onChange={(v) => setEditing({ ...editing, website_id: v })} />
-            <Input label="Tên hiển thị (Website Name)" value={editing.website_name} onChange={(v) => setEditing({ ...editing, website_name: v })} />
-            <Input label="Domain chính (https://...)" value={editing.domain} onChange={(v) => setEditing({ ...editing, domain: v })} />
+            <Input
+              label="Website ID * (không dấu, viết liền)"
+              value={editing.website_id}
+              onChange={(v) => patchEditing({ website_id: v })}
+            />
+            <Input
+              label="Tên hiển thị (Website Name)"
+              value={editing.website_name}
+              onChange={(v) => patchEditing({ website_name: v })}
+            />
             <div>
-              <label className="text-xs font-semibold text-slate-600">Nguồn khởi tạo Website</label>
-              <select
-                value={editing.origin_type || 'manual'}
-                onChange={(e) => setEditing({ ...editing, origin_type: e.target.value as 'manual' | 'wp_convert' })}
-                className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
-              >
-                <option value="manual">🌐 Tự tạo mới từ tab Website</option>
-                <option value="wp_convert">⚡ Convert từ WordPress → Static</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-slate-600">Framework</label>
-              <select
-                value={editing.framework}
-                onChange={(e) => setEditing({ ...editing, framework: e.target.value })}
-                className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
-              >
-                <option value="static">static</option>
-                <option value="nextjs">nextjs</option>
-                <option value="astro">astro</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-slate-600">Storage Type</label>
-              <select
-                value={editing.storage_type}
-                onChange={(e) => setEditing({ ...editing, storage_type: e.target.value as 'bunny' | 'github' })}
-                className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
-              >
-                <option value="bunny">bunny</option>
-                <option value="github">github</option>
-              </select>
-            </div>
-            <Input label="Template ID" value={editing.template_id} onChange={(v) => setEditing({ ...editing, template_id: v })} />
-            <div>
-              <label className="text-xs font-semibold text-slate-600">Route Pattern (Cấu trúc URL bài viết)</label>
+              <label className="text-xs font-bold text-[#5C3D2E]">Route Pattern (Cấu trúc URL bài viết)</label>
               <select
                 value={editing.route_pattern || '/news/{slug}'}
-                onChange={(e) => setEditing({ ...editing, route_pattern: e.target.value })}
-                className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm font-mono"
+                onChange={(e) => patchEditing({ route_pattern: e.target.value })}
+                className="mt-1 w-full rounded-xl border-2 border-orange-200 bg-white px-2.5 py-1.5 font-mono text-sm"
               >
-                <option value="/{slug}">/{'{slug}'} — Chuẩn WordPress gốc (domain.com/bai-viet/)</option>
-                <option value="/tin-tuc/{slug}">/tin-tuc/{'{slug}'} — Thư mục tin tức tiếng Việt</option>
+                <option value="/{slug}">/{'{slug}'} — Chuẩn WordPress gốc</option>
+                <option value="/tin-tuc/{slug}">/tin-tuc/{'{slug}'} — Thư mục tin tức</option>
                 <option value="/news/{slug}">/news/{'{slug}'} — Mặc định PostCMS</option>
                 <option value="/{category}/{slug}">/{'{category}'}/{'{slug}'} — Theo chuyên mục</option>
               </select>
-              <p className="mt-0.5 text-[10px] text-slate-400">
-                Chọn khớp 100% đường dẫn WP cũ để giữ nguyên thứ hạng Google khi chuyển bài.
-              </p>
             </div>
-            {editing.storage_type === 'bunny' ? (
-              <>
-                <Input label="Bunny Storage Zone" value={editing.bunny_storage_zone} onChange={(v) => setEditing({ ...editing, bunny_storage_zone: v })} />
-                <Input label="Bunny Region (sg/de/ny)" value={editing.bunny_region} onChange={(v) => setEditing({ ...editing, bunny_region: v })} />
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Bunny Storage AccessKey (Password → D1)</label>
-                  <input
-                    type="password"
-                    value={bunnyKey}
-                    onChange={(e) => setBunnyKey(e.target.value)}
-                    placeholder="Nhập để mã hóa & lưu thẳng lên Worker D1 (để trống giữ nguyên)"
-                    className="mt-1 w-full rounded border border-blue-300 bg-blue-50/40 px-2.5 py-1.5 text-sm"
-                  />
-                </div>
-                <Input label="Bunny Pull Zone ID" value={editing.bunny_pull_zone_id} onChange={(v) => setEditing({ ...editing, bunny_pull_zone_id: v })} />
-                <Input
-                  label="Trang gốc Bunny (xxxx.b-cdn.net — tự cập nhật)"
-                  value={editing.preview_url}
-                  onChange={(v) => setEditing({ ...editing, preview_url: v })}
-                />
-                <Input
-                  label="Image Public Base URL"
-                  value={editing.image_public_base_url}
-                  onChange={(v) => setEditing({ ...editing, image_public_base_url: v })}
-                />
-              </>
-            ) : (
-              <>
-                <Input label="GitHub Repo (org/repo)" value={editing.github_repo} onChange={(v) => setEditing({ ...editing, github_repo: v })} />
-                <Input label="Branch" value={editing.github_branch} onChange={(v) => setEditing({ ...editing, github_branch: v })} />
-                <Input label="JSON Destination" value={editing.json_destination} onChange={(v) => setEditing({ ...editing, json_destination: v })} />
-              </>
-            )}
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button onClick={() => setEditing(null)} className="rounded border px-3 py-1.5 text-xs font-semibold">
+
+          {isCreatingNew && editing.storage_type === 'bunny' && (
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-2xl border-2 border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-xs font-bold text-emerald-900">
+              <input
+                type="checkbox"
+                checked={autoProvisionOnCreate}
+                onChange={(e) => setAutoProvisionOnCreate(e.target.checked)}
+                className="rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>Tự động khởi tạo Bunny Storage Zone + Pull Zone CDN ngay khi bấm Lưu (khuyên dùng)</span>
+            </label>
+          )}
+
+          {/* Advanced Technical Fields (collapsed by default on Create, open on Edit) */}
+          <details open={!isCreatingNew} className="rounded-2xl border-2 border-orange-100 bg-orange-50/35 p-3.5 dark:border-[#3A2D28] dark:bg-[#211916]">
+            <summary className="cursor-pointer text-xs font-extrabold text-[#5C3D2E]">
+              Cấu hình kỹ thuật nâng cao (Domain, Framework, Bunny Zone / GitHub)
+            </summary>
+            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+              <Input label="Domain chính (https://...)" value={editing.domain} onChange={(v) => patchEditing({ domain: v })} />
+              <div>
+                <label className="text-xs font-bold text-[#5C3D2E]">Nguồn khởi tạo Website</label>
+                <select
+                  value={editing.origin_type || 'manual'}
+                  onChange={(e) => patchEditing({ origin_type: e.target.value as 'manual' | 'wp_convert' })}
+                  className="mt-1 w-full rounded-xl border-2 border-orange-200 bg-white px-2.5 py-1.5 text-sm"
+                >
+                  <option value="manual">Tự tạo mới từ tab Website</option>
+                  <option value="wp_convert">Convert từ WordPress → Static</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-[#5C3D2E]">Framework</label>
+                <select
+                  value={editing.framework}
+                  onChange={(e) => patchEditing({ framework: e.target.value })}
+                  className="mt-1 w-full rounded-xl border-2 border-orange-200 bg-white px-2.5 py-1.5 text-sm"
+                >
+                  <option value="static">static</option>
+                  <option value="nextjs">nextjs</option>
+                  <option value="astro">astro</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-[#5C3D2E]">Storage Type</label>
+                <select
+                  value={editing.storage_type}
+                  onChange={(e) => patchEditing({ storage_type: e.target.value as 'bunny' | 'github' })}
+                  className="mt-1 w-full rounded-xl border-2 border-orange-200 bg-white px-2.5 py-1.5 text-sm"
+                >
+                  <option value="bunny">bunny</option>
+                  <option value="github">github</option>
+                </select>
+              </div>
+              <Input label="Template ID" value={editing.template_id} onChange={(v) => patchEditing({ template_id: v })} />
+              {editing.storage_type === 'bunny' ? (
+                <>
+                  <Input label="Bunny Storage Zone" value={editing.bunny_storage_zone} onChange={(v) => patchEditing({ bunny_storage_zone: v })} />
+                  <Input label="Bunny Region (sg/de/ny)" value={editing.bunny_region} onChange={(v) => patchEditing({ bunny_region: v })} />
+                  <div>
+                    <label className="text-xs font-bold text-[#5C3D2E]">Bunny Storage AccessKey (Password → D1)</label>
+                    <input
+                      type="password"
+                      value={bunnyKey}
+                      onChange={(e) => {
+                        setBunnyKey(e.target.value);
+                        setFormDirty(true);
+                      }}
+                      placeholder="Để trống nếu giữ nguyên"
+                      className="mt-1 w-full rounded-xl border-2 border-sky-200 bg-sky-50/40 px-2.5 py-1.5 text-sm"
+                    />
+                  </div>
+                  <Input label="Bunny Pull Zone ID" value={editing.bunny_pull_zone_id} onChange={(v) => patchEditing({ bunny_pull_zone_id: v })} />
+                  <Input
+                    label="Trang gốc Bunny (xxxx.b-cdn.net)"
+                    value={editing.preview_url}
+                    onChange={(v) => patchEditing({ preview_url: v })}
+                  />
+                  <Input
+                    label="Image Public Base URL"
+                    value={editing.image_public_base_url}
+                    onChange={(v) => patchEditing({ image_public_base_url: v })}
+                  />
+                </>
+              ) : (
+                <>
+                  <Input label="GitHub Repo (org/repo)" value={editing.github_repo} onChange={(v) => patchEditing({ github_repo: v })} />
+                  <Input label="Branch" value={editing.github_branch} onChange={(v) => patchEditing({ github_branch: v })} />
+                  <Input label="JSON Destination" value={editing.json_destination} onChange={(v) => patchEditing({ json_destination: v })} />
+                </>
+              )}
+            </div>
+          </details>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              onClick={() => {
+                setEditing(null);
+                setFormDirty(false);
+              }}
+              className="clay-btn clay-btn-soft px-4 py-1.5 text-xs"
+            >
               Hủy
             </button>
-            <button onClick={handleSave} className="rounded bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white">
-              Lưu Website
+            <button onClick={handleSave} className="clay-btn clay-btn-primary px-5 py-1.5 text-xs">
+              {isCreatingNew && autoProvisionOnCreate && editing.storage_type === 'bunny'
+                ? 'Lưu & Khởi tạo Bunny'
+                : 'Lưu Website'}
             </button>
           </div>
         </div>
@@ -808,53 +924,85 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
                   <div className="mt-0.5 font-mono text-[10px] text-slate-500">Route: {w.route_pattern || '/news/{slug}'}</div>
                 </td>
                 <td className="px-4 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                  {w.storage_type === 'bunny' && (
+                  <div className="relative inline-flex items-center justify-end gap-1.5">
                     <button
-                      disabled={provisioningId === w.website_id}
-                      onClick={() => void handleProvisionBunny(w)}
-                      title="Tự động tạo hoặc đồng bộ lại Storage Zone + Pull Zone CDN trên Bunny & mã hóa Password lên Worker D1"
-                      className="mr-1.5 rounded bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                      onClick={() => onOpenWebsite(w.website_id)}
+                      className="clay-btn clay-btn-primary px-3 py-1.5 text-xs"
+                    >
+                      Mở bài viết
+                    </button>
+                    <button
+                      onClick={() => safeStartEditing(w, false)}
+                      className="clay-btn clay-btn-soft px-3 py-1.5 text-xs"
+                    >
+                      <Globe className="h-3.5 w-3.5 text-orange-600" /> Sửa
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Thao tác khác cho ${w.website_id}`}
+                      onClick={() => setOpenMenuSiteId((cur) => (cur === w.website_id ? '' : w.website_id))}
+                      className="clay-btn clay-btn-soft px-2 py-1.5 text-xs"
+                      title="Thêm thao tác (Bunny, Domain/SSL, Cache, Xóa)"
                     >
                       {provisioningId === w.website_id ? (
-                        <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
+                        <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
                       ) : (
-                        <Cloud className="mr-1 inline h-3.5 w-3.5" />
+                        <MoreHorizontal className="h-4 w-4" />
                       )}
-                      {w.bunny_pull_zone_id ? 'Cấu hình Bunny Auto' : 'Khởi tạo Bunny (1-Click)'}
                     </button>
-                  )}
-                  {w.storage_type === 'bunny' && (
-                    <button
-                      onClick={() => void openBunnyDomainsPanel(w.website_id)}
-                      title="Quản lý trang gốc .b-cdn.net, gắn Custom Domain riêng và cài đặt chứng chỉ SSL/HTTPS trên Bunny"
-                      className="mr-1.5 rounded bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800 hover:bg-indigo-100"
-                    >
-                      <ShieldCheck className="mr-1 inline h-3.5 w-3.5" /> Domain &amp; SSL
-                    </button>
-                  )}
-                  {w.storage_type === 'bunny' && (
-                    <button
-                      onClick={() => void handlePurge(w.website_id)}
-                      title="Xóa toàn bộ cache Bunny CDN Pull Zone để web live nhận giao diện/bài viết mới ngay"
-                      className="mr-1.5 rounded bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-100"
-                    >
-                      <Zap className="mr-1 inline h-3.5 w-3.5" /> Xóa Cache CDN
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setEditing(w)}
-                    className="mr-1.5 rounded bg-slate-100 px-2.5 py-1 font-semibold hover:bg-slate-200"
-                  >
-                    <Globe className="mr-1 inline h-3.5 w-3.5" /> Chỉnh sửa
-                  </button>
-                  <button
-                    onClick={() => handleDelete(w.website_id)}
-                    aria-label={`Xóa website ${w.website_id}`}
-                    className="rounded-lg bg-rose-50 px-2 py-1 text-rose-600 hover:bg-rose-100"
-                    title="Xóa website"
-                  >
-                    <Trash2 className="inline h-3.5 w-3.5" />
-                  </button>
+
+                    {openMenuSiteId === w.website_id && (
+                      <div className="clay-card absolute top-full right-0 z-30 mt-1.5 w-56 space-y-1 p-2 text-left text-xs shadow-xl">
+                        {w.storage_type === 'bunny' && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={provisioningId === w.website_id}
+                              onClick={() => {
+                                setOpenMenuSiteId('');
+                                void handleProvisionBunny(w);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                            >
+                              <Cloud className="h-3.5 w-3.5" />
+                              {w.bunny_pull_zone_id ? 'Cấu hình Bunny Auto' : 'Khởi tạo Bunny (1-Click)'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuSiteId('');
+                                void openBunnyDomainsPanel(w.website_id);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 font-bold text-indigo-700 hover:bg-indigo-50"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" /> Domain &amp; SSL (HTTPS)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuSiteId('');
+                                void handlePurge(w.website_id);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 font-bold text-amber-700 hover:bg-amber-50"
+                            >
+                              <Zap className="h-3.5 w-3.5" /> Xóa Cache CDN
+                            </button>
+                          </>
+                        )}
+                        <div className="my-1 border-t border-orange-100 dark:border-[#3A2D28]" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuSiteId('');
+                            handleDelete(w.website_id);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 font-bold text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Xóa website này
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}

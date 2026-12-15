@@ -200,6 +200,8 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
     templateLabel: string;
     publishedCount: number;
   } | null>(null);
+  const [needsBunnySync, setNeedsBunnySync] = useState(false);
+  const [savedSnapshot, setSavedSnapshot] = useState<WebsiteTemplateRecord | null>(null);
   const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
 
   const loadLibrary = useCallback(async () => {
@@ -290,6 +292,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
 
   function promptSyncLiveBunnyArticles(templateLabel: string) {
     if (currentSite?.storage_type === 'bunny' && currentSite.bunny_storage_zone) {
+      setNeedsBunnySync(true);
       setPendingSyncConfirm({
         templateLabel,
         publishedCount: (currentSite.stats?.published || 0) + (currentSite.stats?.approved || 0)
@@ -297,14 +300,14 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
     }
   }
 
-  async function handleConfirmSyncLiveBunnyNow() {
-    if (!pendingSyncConfirm) return;
-    const label = pendingSyncConfirm.templateLabel;
+  async function handleConfirmSyncLiveBunnyNow(overrideLabel?: string) {
+    const label = overrideLabel || pendingSyncConfirm?.templateLabel || activeTplName;
     setPendingSyncConfirm(null);
     setBusy(`Đang đồng bộ toàn bộ bài viết đang live của "${websiteId}" sang Template "${label}" trên Bunny...`);
     setMsg('');
     try {
       const res = await api.publishTemplateToBunny(websiteId);
+      setNeedsBunnySync(false);
       await loadTemplate(websiteId, false);
       onWebsitesChanged?.();
       setMsg(
@@ -319,13 +322,20 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
     }
   }
 
-  async function handleSaveForWebsite() {
+  function getMissingCriticalPostSlots(html: string): string[] {
+    if (!html || !html.trim()) return [];
+    const required = ['{{POST_TITLE}}', '{{POST_CONTENT}}', '{{SEO_HEAD}}'];
+    return required.filter((slot) => !html.includes(slot));
+  }
+
+  async function executeSaveForWebsite() {
     if (!tpl) return;
     setBusy('Đang lưu Template cho website hiện tại...');
     setMsg('');
     try {
       const res = await api.saveTemplate(websiteId, tpl);
       setTpl(res.template);
+      setSavedSnapshot(res.template);
       setPreviewMode('live');
       syncUiFromWorkflow(res.workflow, false);
       await loadLibrary();
@@ -337,6 +347,22 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
     } finally {
       setBusy('');
     }
+  }
+
+  async function handleSaveForWebsite() {
+    if (!tpl) return;
+    const missing = getMissingCriticalPostSlots(tpl.post_template_html || '');
+    if (missing.length > 0) {
+      setConfirmDlg({
+        title: 'Cảnh báo thiếu Placeholder quan trọng trong Source HTML!',
+        description: `File post.template.html hiện đang thiếu: ${missing.join(', ')}.\nNếu lưu ngay, bài viết xuất bản có thể bị mất tiêu đề, mất nội dung hoặc mất thẻ SEO.\n\nBạn có chắc chắn vẫn muốn lưu không?`,
+        confirmLabel: 'Vẫn lưu',
+        tone: 'danger',
+        onConfirm: () => executeSaveForWebsite()
+      });
+      return;
+    }
+    await executeSaveForWebsite();
   }
 
   async function handleSaveToLibrary() {
@@ -804,6 +830,34 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
           </button>
         </div>
       )}
+
+      {/* Persistent Warning Banner when DB Template differs from Live Bunny CDN */}
+      {currentSite?.storage_type === 'bunny' &&
+        currentSite.bunny_storage_zone &&
+        (needsBunnySync ||
+          (liveBunnyTemplate?.activeTemplateId &&
+            tpl.active_template_id &&
+            liveBunnyTemplate.activeTemplateId !== tpl.active_template_id)) && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="h-4.5 w-4.5 shrink-0 text-amber-600" />
+              <div>
+                <div className="font-extrabold">Template đã lưu trong CMS khác với bản đang Live trên Bunny CDN!</div>
+                <div className="text-[11px] text-amber-800">
+                  Web đang live vẫn dùng giao diện cũ ({liveBunnyTemplate?.activeTemplateName || 'chưa đồng bộ'}). Hãy bấm đồng bộ để cập nhật toàn bộ bài viết lên giao diện mới.
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => void handleConfirmSyncLiveBunnyNow(activeTplName)}
+              className="clay-btn clay-btn-mint px-3.5 py-1.5 text-xs disabled:opacity-50"
+            >
+              <Rocket className="h-3.5 w-3.5" /> Đồng bộ toàn bộ lên Bunny ngay
+            </button>
+          </div>
+        )}
 
       {/* Smart Readiness & Missing-Info Checklist (Auto-guides new users & Bunny-first machines) */}
       {workflow?.readinessChecklist && workflow.readinessChecklist.length > 0 && (
@@ -1728,26 +1782,52 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                     </button>
                   </div>
                 )}
-                <div className="flex flex-wrap items-center gap-1.5 border-b bg-white px-4 py-2 text-xs font-semibold">
-              {(
-                [
-                  ['post', 'post.template.html'],
-                  ['card', 'card.template.html'],
-                  ['home', 'home.template.html'],
-                  ['archive', 'archive.template.html']
-                ] as Array<[SourceFileTab, string]>
-              ).map(([k, lbl]) => (
-                <button
-                  key={k}
-                  onClick={() => setSourceTab(k)}
-                  className={`rounded-lg px-3 py-1.5 font-mono text-[11px] ${
-                    sourceTab === k ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  {lbl}
-                </button>
-              ))}
-            </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-white px-4 py-2 text-xs font-semibold">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        ['post', 'post.template.html'],
+                        ['card', 'card.template.html'],
+                        ['home', 'home.template.html'],
+                        ['archive', 'archive.template.html']
+                      ] as Array<[SourceFileTab, string]>
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        onClick={() => setSourceTab(k)}
+                        className={`rounded-lg px-3 py-1.5 font-mono text-[11px] ${
+                          sourceTab === k ? 'bg-indigo-600 text-white' : 'border bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {sourceTab === 'post' && getMissingCriticalPostSlots(activeSourceValue).length > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                        <AlertTriangle className="h-3 w-3" /> Thiếu: {getMissingCriticalPostSlots(activeSourceValue).join(', ')}
+                      </span>
+                    )}
+                    {primaryMode !== 'crawler' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (savedSnapshot) {
+                            setTpl(savedSnapshot);
+                            setMsg('Đã hoàn tác Source HTML về bản đã lưu gần nhất!');
+                          } else {
+                            void loadTemplate(websiteId, false);
+                            setMsg('Đã tải lại Source HTML gốc từ Database!');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+                      >
+                        <RefreshCw className="h-3 w-3" /> Hoàn tác Source (Undo)
+                      </button>
+                    )}
+                  </div>
+                </div>
             <div className="grid grid-cols-1 lg:grid-cols-12">
               <div className="border-b bg-slate-50/70 p-4 lg:col-span-3 lg:border-r lg:border-b-0">
                 <div className="text-xs font-bold text-slate-800">Placeholder Slots (Click để copy)</div>

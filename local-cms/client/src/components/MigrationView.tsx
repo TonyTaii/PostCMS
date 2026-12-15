@@ -49,6 +49,8 @@ export function MigrationView({ websites, onDone }: Props) {
   const [warnings, setWarnings] = useState<string[]>([]);
   const [busy, setBusy] = useState('');
   const [resultMsg, setResultMsg] = useState('');
+  const [maxItems, setMaxItems] = useState<number>(250);
+  const [scanFilter, setScanFilter] = useState('');
   const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
 
   const selectedSite = websites.find((w) => w.website_id === websiteId);
@@ -77,7 +79,7 @@ export function MigrationView({ websites, onDone }: Props) {
         localFolderPath: localFolderPath.trim(),
         seoPlugin,
         routePattern,
-        maxItems: 100
+        maxItems
       });
       setItems(res.items);
       setWarnings(res.warnings);
@@ -317,18 +319,31 @@ export function MigrationView({ websites, onDone }: Props) {
           </div>
         )}
 
-        <div className="flex items-center justify-between border-t border-slate-100 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
           <p className="text-[11px] text-slate-500">
             Bước quét chỉ <strong>đọc thử &amp; kiểm tra trùng lặp</strong>, chưa ghi dữ liệu vào DB hay Bunny.
           </p>
-          <button
-            disabled={Boolean(busy)}
-            onClick={handleScan}
-            className="flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-slate-800 disabled:opacity-50"
-          >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-            Quét &amp; Kiểm tra SEO (0 token AI)
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={maxItems}
+              onChange={(e) => setMaxItems(Number(e.target.value) || 250)}
+              aria-label="Giới hạn số bài quét"
+              className="rounded-xl border border-orange-200 bg-white px-3 py-2 text-xs font-bold text-[#2D1B12]"
+            >
+              <option value={100}>Tối đa 100 bài</option>
+              <option value={250}>Tối đa 250 bài</option>
+              <option value={500}>Tối đa 500 bài</option>
+              <option value={1000}>Tối đa 1.000 bài</option>
+            </select>
+            <button
+              disabled={Boolean(busy)}
+              onClick={handleScan}
+              className="clay-btn clay-btn-primary px-5 py-2.5 text-xs disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+              Quét &amp; Kiểm tra SEO (0 token AI)
+            </button>
+          </div>
         </div>
       </div>
 
@@ -410,6 +425,39 @@ export function MigrationView({ websites, onDone }: Props) {
             </div>
           )}
 
+          {/* Quick Selection & Filter Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-orange-100 bg-orange-50/40 px-3.5 py-2.5 text-xs dark:border-[#3A2D28] dark:bg-[#211916]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedSlugs(new Set(items.filter((i) => i.duplicateStatus !== 'exists_local').map((i) => i.slug)))}
+                className="clay-btn clay-btn-soft px-3 py-1 text-[11px]"
+              >
+                Chỉ chọn bài chưa có trong CMS ({items.filter((i) => i.duplicateStatus !== 'exists_local').length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedSlugs(new Set(items.filter((i) => i.urlMismatch).map((i) => i.slug)))}
+                className="clay-btn clay-btn-soft px-3 py-1 text-[11px]"
+              >
+                Chỉ chọn bài lệch URL ({items.filter((i) => i.urlMismatch).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedSlugs(new Set())}
+                className="rounded-xl border border-orange-200 bg-white px-2.5 py-1 text-[11px] font-bold text-[#8A6450] hover:bg-orange-50"
+              >
+                Bỏ chọn hết
+              </button>
+            </div>
+            <input
+              value={scanFilter}
+              onChange={(e) => setScanFilter(e.target.value)}
+              placeholder="Lọc nhanh tiêu đề / URL..."
+              className="w-56 rounded-xl border border-orange-200 bg-white px-3 py-1 text-xs"
+            />
+          </div>
+
           {/* Scanned Preview Table */}
           <div className="overflow-hidden rounded-xl border border-slate-200">
             <table className="w-full text-left text-xs">
@@ -418,7 +466,7 @@ export function MigrationView({ websites, onDone }: Props) {
                   <th className="w-10 px-3 py-2.5">
                     <input
                       type="checkbox"
-                      checked={selectedSlugs.size === items.length}
+                      checked={selectedSlugs.size === items.length && items.length > 0}
                       onChange={(e) => setSelectedSlugs(e.target.checked ? new Set(items.map((i) => i.slug)) : new Set())}
                     />
                   </th>
@@ -429,7 +477,18 @@ export function MigrationView({ websites, onDone }: Props) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {items.map((it) => (
+                {items
+                  .filter((it) => {
+                    const q = scanFilter.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      (it.title || '').toLowerCase().includes(q) ||
+                      (it.slug || '').toLowerCase().includes(q) ||
+                      (it.oldPath || '').toLowerCase().includes(q) ||
+                      (it.newPath || '').toLowerCase().includes(q)
+                    );
+                  })
+                  .map((it) => (
                   <tr key={it.slug} className="hover:bg-slate-50/70">
                     <td className="px-3 py-2.5">
                       <input
