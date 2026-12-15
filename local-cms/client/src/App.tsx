@@ -895,13 +895,13 @@ export function App() {
             title={
               appUpdate?.updateAvailable
                 ? `Phiên bản v${appUpdate.currentVersion} — Có bản cập nhật mới! Bấm để cập nhật.`
-                : `PostCMS Studio v${appUpdate?.currentVersion || '1.2.1'}${appUpdate?.currentCommit ? ` (#${appUpdate.currentCommit})` : ''}`
+                : `PostCMS Studio v${appUpdate?.currentVersion || '1.3.0'}${appUpdate?.currentCommit ? ` (#${appUpdate.currentCommit})` : ''}`
             }
             className={`flex w-full items-center pt-1 font-mono text-[10px] font-bold text-[#8A6450] transition hover:text-orange-700 dark:hover:text-orange-300 ${
               sidebarCollapsed ? 'justify-center' : 'justify-between'
             }`}
           >
-            <span>v{appUpdate?.currentVersion || '1.2.1'}</span>
+            <span>v{appUpdate?.currentVersion || '1.3.0'}</span>
             {!sidebarCollapsed && (
               <span className={appUpdate?.updateAvailable ? 'font-extrabold text-orange-600' : 'opacity-75'}>
                 {appUpdate?.updateAvailable

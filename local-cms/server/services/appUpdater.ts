@@ -77,9 +77,9 @@ function getCurrentVersion(): string {
   try {
     const pkgPath = path.join(getLocalCmsDir(), 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return pkg.version || '1.2.1';
+    return pkg.version || '1.3.0';
   } catch {
-    return '1.2.1';
+    return '1.3.0';
   }
 }
 

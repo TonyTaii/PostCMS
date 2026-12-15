@@ -745,7 +745,7 @@ export function SettingsView() {
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-bold text-slate-900">PostCMS Studio</h2>
                 <span className="rounded-full bg-orange-100 px-2 py-0.5 font-mono text-[10px] font-extrabold text-orange-800">
-                  v{updateInfo?.currentVersion || '1.2.1'}
+                  v{updateInfo?.currentVersion || '1.3.0'}
                   {updateInfo?.currentCommit ? ` · #${updateInfo.currentCommit}` : ''}
                 </span>
               </div>
