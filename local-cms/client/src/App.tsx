@@ -41,7 +41,9 @@ import { ConfirmDialog, type ConfirmDialogState } from './components/ui/index.js
 import { WebsitesView } from './components/WebsitesView.js';
 
 type NavView = 'dashboard' | 'project' | 'websites' | 'staticpress' | 'templates' | 'migration' | 'batches' | 'logs' | 'settings';
-type StatusFilter = 'all' | 'draft' | 'approved' | 'published' | 'error';
+type StatusFilter = 'all' | 'draft' | 'in_review' | 'approved' | 'published' | 'scheduled' | 'error';
+type SortBy = 'newest' | 'oldest' | 'errors_first' | 'title_asc';
+const ARTICLES_PAGE_SIZE = 50;
 
 export function App() {
   const [view, setView] = useState<NavView>('dashboard');
@@ -52,6 +54,9 @@ export function App() {
   const [editingArticle, setEditingArticle] = useState<ArticleRecord | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<SortBy>('newest');
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [bulkUrls, setBulkUrls] = useState('');
   const [showImportBox, setShowImportBox] = useState(true);
   const [bulkRewriteMode, setBulkRewriteMode] = useState<'rewrite' | 'keep_source'>('rewrite');
@@ -201,18 +206,64 @@ export function App() {
     setSelectedIds(new Set());
     setSearchQuery('');
     setStatusFilter('all');
+    setCategoryFilter('all');
+    setSortBy('newest');
+    setCurrentPage(1);
     setView('project');
   }
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, statusFilter, categoryFilter, sortBy, activeSiteId]);
+
+  const isArticleError = useCallback(
+    (a: ArticleRecord) =>
+      a.processing_status === 'error' || a.validation_status === 'ERROR' || a.publish_status === 'FAILED',
+    []
+  );
+
+  const isArticleScheduled = useCallback(
+    (a: ArticleRecord) => Boolean(a.scheduled_at && a.publish_status !== 'PUBLISHED'),
+    []
+  );
+
+  const pipelineCounts = useMemo(() => {
+    let draft = 0;
+    let in_review = 0;
+    let approved = 0;
+    let published = 0;
+    let scheduled = 0;
+    let error = 0;
+    for (const a of articles) {
+      if (a.editorial_status === 'published' || a.publish_status === 'PUBLISHED') published++;
+      else if (a.editorial_status === 'approved') approved++;
+      else if (a.editorial_status === 'in_review') in_review++;
+      else draft++;
+      if (isArticleScheduled(a)) scheduled++;
+      if (isArticleError(a)) error++;
+    }
+    return { all: articles.length, draft, in_review, approved, published, scheduled, error };
+  }, [articles, isArticleError, isArticleScheduled]);
+
+  const uniqueCategories = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of articles) {
+      const c = (a.category || '').trim();
+      if (c) set.add(c);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [articles]);
+
   const filteredArticles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return articles.filter((a) => {
-      if (statusFilter === 'draft' && a.editorial_status !== 'draft' && a.editorial_status !== 'in_review') return false;
-      if (statusFilter === 'approved' && a.editorial_status !== 'approved') return false;
-      if (statusFilter === 'published' && a.editorial_status !== 'published') return false;
-      if (statusFilter === 'error' && a.processing_status !== 'error' && a.validation_status !== 'ERROR' && a.publish_status !== 'FAILED') {
-        return false;
-      }
+    const list = articles.filter((a) => {
+      if (statusFilter === 'draft' && (a.editorial_status === 'approved' || a.editorial_status === 'published' || a.editorial_status === 'in_review' || a.publish_status === 'PUBLISHED')) return false;
+      if (statusFilter === 'in_review' && a.editorial_status !== 'in_review') return false;
+      if (statusFilter === 'approved' && (a.editorial_status !== 'approved' || a.publish_status === 'PUBLISHED')) return false;
+      if (statusFilter === 'published' && a.editorial_status !== 'published' && a.publish_status !== 'PUBLISHED') return false;
+      if (statusFilter === 'scheduled' && !isArticleScheduled(a)) return false;
+      if (statusFilter === 'error' && !isArticleError(a)) return false;
+      if (categoryFilter !== 'all' && (a.category || '').trim() !== categoryFilter) return false;
       if (!q) return true;
       return (
         a.article_id.toLowerCase().includes(q) ||
@@ -221,7 +272,30 @@ export function App() {
         a.source_url.toLowerCase().includes(q)
       );
     });
-  }, [articles, searchQuery, statusFilter]);
+
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      if (sortBy === 'errors_first') {
+        const ea = isArticleError(a) ? 0 : 1;
+        const eb = isArticleError(b) ? 0 : 1;
+        if (ea !== eb) return ea - eb;
+      }
+      if (sortBy === 'title_asc') {
+        return (a.title || a.article_id).localeCompare(b.title || b.article_id, 'vi');
+      }
+      const ta = new Date(a.modified_date || a.date_added || 0).getTime();
+      const tb = new Date(b.modified_date || b.date_added || 0).getTime();
+      return sortBy === 'oldest' ? ta - tb : tb - ta;
+    });
+    return sorted;
+  }, [articles, searchQuery, statusFilter, categoryFilter, sortBy, isArticleError, isArticleScheduled]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredArticles.length / ARTICLES_PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedArticles = useMemo(() => {
+    const start = (safePage - 1) * ARTICLES_PAGE_SIZE;
+    return filteredArticles.slice(start, start + ARTICLES_PAGE_SIZE);
+  }, [filteredArticles, safePage]);
 
   const totalKpis = useMemo(() => {
     return websites.reduce(
@@ -236,22 +310,116 @@ export function App() {
     );
   }, [websites]);
 
-  async function handleImportUrls() {
+  async function handleImportUrls(autoRunAi = false) {
     if (!activeSiteId || !bulkUrls.trim()) return;
     const urls = bulkUrls
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean);
-    setBusyState({ text: `Đang nhập ${urls.length} URL vào ${activeSiteId}...` });
+    setBusyState({ text: `Đang nhập ${urls.length} URL vào ${activeSiteId}...`, progress: 10 });
     try {
       const res = await api.importUrls(activeSiteId, urls);
       setBulkUrls('');
-      await loadArticles(activeSiteId);
-      await loadWebsites();
-      setSelectedIds(new Set(res.created));
-      notify('success', `Đã nhập ${res.created.length} bài viết (${res.created.join(', ')}) và tự động chọn sẵn.`);
+      const createdIds = res.created || [];
+      setSelectedIds(new Set(createdIds));
+
+      if (autoRunAi && createdIds.length > 0) {
+        let ok = 0;
+        let fail = 0;
+        for (let i = 0; i < createdIds.length; i++) {
+          const id = createdIds[i];
+          const basePct = 15 + Math.round((i / createdIds.length) * 80);
+          try {
+            setBusyState({ text: `[${id}] (${i + 1}/${createdIds.length}) 1/4 Trích xuất nguồn...`, progress: basePct });
+            await api.extractArticle(activeSiteId, id);
+            setBusyState({ text: `[${id}] (${i + 1}/${createdIds.length}) 2/4 AI viết bài...`, progress: Math.min(95, basePct + 20) });
+            await api.generateArticle(activeSiteId, id, {
+              rewriteMode: bulkRewriteMode,
+              tone: bulkTone,
+              isReRewrite: false
+            });
+            setBusyState({ text: `[${id}] (${i + 1}/${createdIds.length}) 3/4 Tạo SEO Metadata...`, progress: Math.min(95, basePct + 45) });
+            await api.generateSeo(activeSiteId, id);
+            setBusyState({ text: `[${id}] (${i + 1}/${createdIds.length}) 4/4 Kiểm tra chất lượng...`, progress: Math.min(98, basePct + 65) });
+            await api.validateArticle(activeSiteId, id);
+            ok++;
+          } catch {
+            fail++;
+          }
+        }
+        await loadArticles(activeSiteId);
+        await loadWebsites();
+        notify(
+          fail > 0 ? 'error' : 'success',
+          `Đã nhập & chạy AI trọn gói cho ${createdIds.length} bài: ${ok} thành công${fail > 0 ? `, ${fail} lỗi` : ''}.`
+        );
+      } else {
+        await loadArticles(activeSiteId);
+        await loadWebsites();
+        notify('success', `Đã nhập ${createdIds.length} bài viết (${createdIds.join(', ')}) và tự động chọn sẵn.`);
+      }
     } catch (err) {
       notify('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyState(null);
+    }
+  }
+
+  function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) {
+      notify('info', 'Hãy tích chọn ít nhất 1 bài viết để xóa.');
+      return;
+    }
+    setConfirmDlg({
+      title: `Xóa hàng loạt ${ids.length} bài viết?`,
+      description: `Bạn có chắc muốn xóa ${ids.length} bài viết đã chọn khỏi dự án ${activeSiteId}?\nThao tác này không thể hoàn tác và sẽ đồng bộ xóa lên Cloud D1.`,
+      confirmLabel: `Xóa ${ids.length} bài`,
+      tone: 'danger',
+      onConfirm: async () => {
+        let ok = 0;
+        let fail = 0;
+        for (let i = 0; i < ids.length; i++) {
+          setBusyState({
+            text: `Đang xóa bài (${i + 1}/${ids.length}): ${ids[i]}...`,
+            progress: Math.round(((i + 1) / ids.length) * 100)
+          });
+          try {
+            await api.deleteArticle(activeSiteId, ids[i]);
+            ok++;
+          } catch {
+            fail++;
+          }
+        }
+        setSelectedIds(new Set());
+        await loadArticles(activeSiteId);
+        await loadWebsites();
+        setBusyState(null);
+        notify(fail > 0 ? 'error' : 'success', `Đã xóa ${ok} bài viết${fail > 0 ? ` (${fail} lỗi)` : ''}.`);
+      }
+    });
+  }
+
+  async function handlePublishSingleArticle(websiteId: string, articleId: string) {
+    setBusyState({ text: `Đang xuất bản bài ${articleId} lên Web Live & cập nhật CDN...`, progress: 60 });
+    try {
+      const res = await api.publishBatch(websiteId, [articleId]);
+      await loadArticles(websiteId);
+      await loadWebsites();
+      const warnings = res.run.finalizeWarnings || [];
+      const hasIssue = res.run.failed > 0 || warnings.length > 0;
+      notify(
+        hasIssue ? 'error' : 'success',
+        hasIssue
+          ? `Xuất bản ${articleId} có cảnh báo/lỗi: ${warnings.join(' | ') || 'Vui lòng kiểm tra nhật ký.'}`
+          : `Đã xuất bản ${articleId} lên Web Live & xóa cache CDN thành công!`
+      );
+      const freshList = await api.listArticles(websiteId);
+      const fresh = freshList.articles.find((a) => a.article_id === articleId);
+      if (fresh) setEditingArticle(fresh);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : String(err));
+      throw err;
     } finally {
       setBusyState(null);
     }
@@ -1205,40 +1373,40 @@ export function App() {
             );
           })()}
 
-          {/* PROJECT ARTICLES WORKSPACE */}
+          {/* PROJECT ARTICLES WORKSPACE (Claymorphism + Pipeline Filter + Pagination) */}
           {view === 'project' && activeSite && (
-            <div className="mx-auto max-w-[1400px] space-y-4 p-6">
-              {/* Header */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 ring-1 ring-indigo-100">
-                    <FolderKanban className="h-5 w-5" />
+            <div className="mx-auto w-full max-w-[1680px] space-y-5 p-6 lg:p-8">
+              {/* Claymorphism Project Header */}
+              <div className="clay-hero-card flex flex-wrap items-center justify-between gap-4 p-5">
+                <div className="flex items-center gap-3.5">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl border-2 border-orange-200 bg-white text-orange-600 shadow-sm dark:border-[#44342D] dark:bg-[#271F1C]">
+                    <FolderKanban className="h-6 w-6" />
                   </div>
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h1 className="text-lg font-bold text-slate-900">{activeSite.website_name}</h1>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                      <h1 className="font-display text-xl font-extrabold text-[#2D1B12]">{activeSite.website_name}</h1>
+                      <span className="clay-pill border-orange-200 bg-white/90 px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-orange-800">
                         {activeSite.website_id}
                       </span>
                       {activeSite.storage_type === 'bunny' && activeSite.bunny_live_mode === 'custom' && (
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                        <span className="clay-pill border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-700">
                           ✓ Custom Domain · {activeSite.bunny_ssl_enabled ? 'SSL ✓' : 'Chưa SSL'}
                         </span>
                       )}
                       {activeSite.storage_type === 'bunny' && activeSite.bunny_live_mode === 'default' && (
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200">
-                          Chưa có Custom Domain · Mặc định Bunny
+                        <span className="clay-pill border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[10px] font-extrabold text-orange-800">
+                          Mặc định Bunny
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-500">
+                    <p className="mt-0.5 text-xs font-semibold text-[#5C3D2E]">
                       {activeSite.framework.toUpperCase()} / {activeSite.storage_type.toUpperCase()} ·{' '}
                       {activeSite.bunny_live_url || activeSite.domain ? (
                         <a
                           href={activeSite.bunny_live_url || activeSite.domain}
                           target="_blank"
                           rel="noreferrer"
-                          className="font-medium text-indigo-600 hover:underline"
+                          className="font-bold text-orange-700 hover:underline"
                         >
                           {activeSite.bunny_live_url || activeSite.domain}
                         </a>
@@ -1248,19 +1416,19 @@ export function App() {
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     disabled={Boolean(busyState)}
                     onClick={handleCreateManualArticle}
-                    className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50"
+                    className="clay-btn clay-btn-primary px-4 py-2 text-xs disabled:opacity-50"
                   >
                     <PenLine className="h-3.5 w-3.5" /> Viết bài thủ công
                   </button>
                   <button
                     onClick={() => setShowImportBox((v) => !v)}
-                    className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
+                    className="clay-btn clay-btn-soft px-3.5 py-2 text-xs"
                   >
-                    <Plus className="h-3.5 w-3.5" /> {showImportBox ? 'Ẩn ô nhập URL' : 'Nhập URL mới'}
+                    <Plus className="h-3.5 w-3.5 text-orange-600" /> {showImportBox ? 'Ẩn ô nhập URL' : 'Nhập URL mới'}
                   </button>
                   {activeSite.storage_type === 'bunny' && (
                     <button
@@ -1282,7 +1450,7 @@ export function App() {
                         }
                       }}
                       title="Đối chiếu trực tiếp posts-index.json / sitemap.xml trên Bunny để cập nhật trạng thái PUBLISHED & link bài viết"
-                      className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 shadow-xs hover:bg-emerald-100 disabled:opacity-50"
+                      className="clay-btn clay-btn-mint px-3.5 py-2 text-xs disabled:opacity-50"
                     >
                       <RefreshCw className="h-3.5 w-3.5" /> Đồng bộ bài Live
                     </button>
@@ -1292,9 +1460,9 @@ export function App() {
                       disabled={Boolean(busyState)}
                       onClick={handlePurgeCache}
                       title="Xóa toàn bộ cache Bunny CDN Pull Zone của website này"
-                      className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 shadow-xs hover:bg-amber-100 disabled:opacity-50"
+                      className="clay-btn clay-btn-soft px-3 py-2 text-xs disabled:opacity-50"
                     >
-                      <Zap className="h-3.5 w-3.5" /> Purge Cache
+                      <Zap className="h-3.5 w-3.5 text-amber-600" /> Purge Cache
                     </button>
                   )}
                   {activeSite.framework === 'static' && activeSite.storage_type === 'bunny' && (
@@ -1302,7 +1470,7 @@ export function App() {
                       disabled={Boolean(busyState)}
                       onClick={() => setView('templates')}
                       title="Mở Template Studio để chỉnh giao diện, xem thử Live và đồng bộ toàn bộ bài viết lên Bunny"
-                      className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 shadow-xs hover:bg-indigo-100 disabled:opacity-50"
+                      className="clay-btn clay-btn-sky px-3.5 py-2 text-xs disabled:opacity-50"
                     >
                       <LayoutTemplate className="h-3.5 w-3.5" /> Template Studio
                     </button>
@@ -1310,45 +1478,130 @@ export function App() {
                 </div>
               </div>
 
-              {/* Bulk URL Import Card */}
+              {/* Bulk URL Import Card with 1-Click "Nhập URL & Chạy AI ngay" */}
               {showImportBox && (
-                <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
-                  <div className="mb-2 flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-700">Nhập nhanh URL bài báo nguồn (mỗi dòng 1 link)</label>
+                <div className="clay-card p-4">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-[#2D1B12]">Nhập nhanh URL bài báo nguồn (mỗi dòng 1 link)</label>
                     {urlCountPreview > 0 && (
-                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                      <span className="clay-pill border-orange-300 bg-orange-50 px-2.5 py-0.5 text-[11px] font-extrabold text-orange-800">
                         {urlCountPreview} link sẵn sàng
                       </span>
                     )}
                   </div>
-                  <div className="flex gap-2.5">
+                  <div className="flex flex-col gap-2.5 sm:flex-row">
                     <textarea
                       rows={2}
                       value={bulkUrls}
                       onChange={(e) => setBulkUrls(e.target.value)}
                       placeholder="https://example.com/bai-viet-1&#10;https://example.com/bai-viet-2"
-                      className="flex-1 resize-none rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs focus:border-indigo-500 focus:bg-white focus:outline-none"
+                      className="flex-1 resize-none rounded-2xl border-2 border-orange-200 bg-orange-50/40 px-3.5 py-2 text-xs focus:border-orange-400 focus:bg-white focus:outline-none"
                     />
-                    <button
-                      disabled={Boolean(busyState) || urlCountPreview === 0}
-                      onClick={handleImportUrls}
-                      className="flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-5 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-40"
-                    >
-                      <Plus className="h-4 w-4" /> Nhập URL
-                    </button>
+                    <div className="flex shrink-0 flex-wrap items-stretch gap-2 sm:flex-col">
+                      <button
+                        disabled={Boolean(busyState) || urlCountPreview === 0}
+                        onClick={() => void handleImportUrls(true)}
+                        title="Nhập URL rồi tự động Extract → Viết bài AI → Tạo SEO → Validate trong 1 lần bấm"
+                        className="clay-btn clay-btn-primary px-4 py-2 text-xs disabled:opacity-40"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" /> Nhập URL &amp; Chạy AI ngay
+                      </button>
+                      <button
+                        disabled={Boolean(busyState) || urlCountPreview === 0}
+                        onClick={() => void handleImportUrls(false)}
+                        className="clay-btn clay-btn-soft px-4 py-1.5 text-xs disabled:opacity-40"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Chỉ nhập URL
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* Unified Editorial Command Bar */}
-              <div className="rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Interactive Pipeline Filter + Unified Editorial Command Bar */}
+              <div className="clay-card space-y-3.5 p-4">
+                {/* Clickable Pipeline Stage Filter (replaces static 4-step box) */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                  {(
+                    [
+                      ['all', 'Tất cả', pipelineCounts.all, 'border-orange-200 bg-orange-50/60 text-[#2D1B12]'],
+                      ['draft', '1. Mới / Nháp', pipelineCounts.draft, 'border-amber-200 bg-amber-50/70 text-amber-900'],
+                      ['in_review', 'Chờ duyệt', pipelineCounts.in_review, 'border-violet-200 bg-violet-50/70 text-violet-900'],
+                      ['approved', '2. Đã duyệt', pipelineCounts.approved, 'border-sky-200 bg-sky-50/70 text-sky-900'],
+                      ['published', '3. Đã lên Live', pipelineCounts.published, 'border-emerald-200 bg-emerald-50/70 text-emerald-900'],
+                      ['scheduled', 'Hẹn giờ', pipelineCounts.scheduled, 'border-indigo-200 bg-indigo-50/70 text-indigo-900'],
+                      ['error', 'Lỗi / Cần sửa', pipelineCounts.error, 'border-rose-200 bg-rose-50/70 text-rose-900']
+                    ] as Array<[StatusFilter, string, number, string]>
+                  ).map(([k, lbl, cnt, tone]) => {
+                    const active = statusFilter === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setStatusFilter(k)}
+                        className={`flex items-center justify-between gap-2 rounded-2xl border-2 px-3 py-2 text-left text-xs font-extrabold transition ${
+                          active
+                            ? 'clay-nav-active scale-[1.01]'
+                            : `${tone} hover:-translate-y-0.5 hover:border-orange-300`
+                        }`}
+                      >
+                        <span className="truncate">{lbl}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                            active ? 'bg-white/25 text-white' : 'bg-white/85 text-[#2D1B12] dark:bg-black/25 dark:text-white'
+                          }`}
+                        >
+                          {cnt}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Search + Category Filter + Sort + AI Rewrite Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-t-2 border-orange-100 pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8A6450]" />
+                      <input
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Tìm bài viết, ID, slug..."
+                        className="w-52 rounded-2xl border-2 border-orange-200 bg-orange-50/50 py-1.5 pr-3 pl-8 text-xs font-semibold focus:border-orange-400 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                    <select
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value)}
+                      aria-label="Lọc theo Chuyên mục"
+                      className="max-w-[190px] rounded-2xl border-2 border-orange-200 bg-orange-50/50 px-3 py-1.5 text-xs font-bold text-[#2D1B12]"
+                    >
+                      <option value="all">Tất cả chuyên mục ({uniqueCategories.length})</option>
+                      {uniqueCategories.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as SortBy)}
+                      aria-label="Sắp xếp bài viết"
+                      className="rounded-2xl border-2 border-orange-200 bg-orange-50/50 px-3 py-1.5 text-xs font-bold text-[#2D1B12]"
+                    >
+                      <option value="newest">Mới cập nhật nhất</option>
+                      <option value="oldest">Cũ nhất trước</option>
+                      <option value="errors_first">Ưu tiên bài lỗi lên đầu</option>
+                      <option value="title_asc">Tiêu đề A → Z</option>
+                    </select>
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-2">
                     <select
                       value={bulkRewriteMode}
                       onChange={(e) => setBulkRewriteMode(e.target.value as 'rewrite' | 'keep_source')}
                       aria-label="Chế độ Rewrite"
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                      className="rounded-2xl border-2 border-orange-200 bg-orange-50/50 px-2.5 py-1.5 text-xs font-bold text-[#2D1B12]"
                     >
                       <option value="rewrite">Có Rewrite (viết lại)</option>
                       <option value="keep_source">Giữ nguồn (không rewrite)</option>
@@ -1356,7 +1609,8 @@ export function App() {
                     <select
                       value={bulkTone}
                       onChange={(e) => setBulkTone(e.target.value)}
-                      className="max-w-[260px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+                      aria-label="Văn phong AI"
+                      className="max-w-[230px] rounded-2xl border-2 border-orange-200 bg-orange-50/50 px-2.5 py-1.5 text-xs font-semibold text-[#2D1B12]"
                     >
                       {REWRITE_TONES.map((t) => (
                         <option key={t} value={t}>
@@ -1365,80 +1619,12 @@ export function App() {
                       ))}
                     </select>
                   </div>
-
-                  {/* Search & Filter */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                      <input
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Tìm bài viết, ID, slug..."
-                        className="w-48 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs focus:border-indigo-500 focus:bg-white focus:outline-none"
-                      />
-                    </div>
-                    <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
-                      {(
-                        [
-                          ['all', 'Tất cả'],
-                          ['draft', 'Nháp'],
-                          ['approved', 'Đã duyệt'],
-                          ['published', 'Đã đăng'],
-                          ['error', 'Lỗi']
-                        ] as Array<[StatusFilter, string]>
-                      ).map(([k, lbl]) => (
-                        <button
-                          key={k}
-                          onClick={() => setStatusFilter(k)}
-                          className={`rounded-md px-2.5 py-1 transition ${
-                            statusFilter === k ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          {lbl}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
 
-                {/* 4-Step Guided Editorial & Live Publishing Workflow Bar */}
-                <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2 text-[11px] lg:grid-cols-4">
-                  <div className="flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 shadow-2xs">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[10px] font-bold text-white">1</span>
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-800">Nhập / Viết bài</div>
-                      <div className="truncate text-[10px] text-slate-500">Dán URL hoặc Viết thủ công</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 shadow-2xs">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-bold text-white">2</span>
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-800">AI &amp; Biên tập SEO</div>
-                      <div className="truncate text-[10px] text-slate-500">Tích chọn bài → Chạy AI trọn gói</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 shadow-2xs">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-bold text-white">3</span>
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-800">Duyệt bài (Approved)</div>
-                      <div className="truncate text-[10px] text-slate-500">Kiểm tra &amp; chuyển trạng thái Duyệt</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 shadow-2xs">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-rose-600 text-[10px] font-bold text-white">4</span>
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-800">Xuất bản Web Live</div>
-                      <div className="truncate text-[10px] text-slate-500">
-                        {activeSite.has_local_static ? 'Tự đồng bộ Local + Bunny + Xóa Cache' : 'Ưu tiên Bunny Cloud + Xóa Cache'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Action Buttons */}
-                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs">
-                  <span className="rounded-md bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
-                    Đã chọn: <span className="text-indigo-600">{selectedIds.size}</span>
+                {/* Bulk Action Buttons (including Bulk Delete!) */}
+                <div className="flex flex-wrap items-center gap-2 border-t-2 border-orange-100 pt-3 text-xs">
+                  <span className="clay-pill border-orange-200 bg-orange-50 px-3 py-1 font-extrabold text-[#2D1B12]">
+                    Đã chọn: <span className="text-orange-600">{selectedIds.size}</span>
                   </span>
 
                   <button
@@ -1460,9 +1646,9 @@ export function App() {
                         await api.validateArticle(activeSiteId, id);
                       })
                     }
-                    className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
+                    className="clay-btn clay-btn-primary px-3.5 py-1.5 text-xs disabled:opacity-50"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói (Extract → Viết → SEO → Validate)
+                    <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói
                   </button>
 
                   <button
@@ -1480,9 +1666,9 @@ export function App() {
                         await api.validateArticle(activeSiteId, id);
                       })
                     }
-                    className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                    className="clay-btn clay-btn-soft px-3 py-1.5 text-xs disabled:opacity-50"
                   >
-                    <RefreshCw className="h-3.5 w-3.5" /> Rewrite lại
+                    <RefreshCw className="h-3.5 w-3.5 text-amber-600" /> Rewrite lại
                   </button>
 
                   {isAdmin ? (
@@ -1493,9 +1679,9 @@ export function App() {
                           await api.updateArticle(activeSiteId, id, { editorial_status: 'approved' });
                         })
                       }
-                      className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50"
+                      className="clay-btn clay-btn-soft px-3 py-1.5 text-xs disabled:opacity-50"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Duyệt (Approved)
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> Duyệt bài
                     </button>
                   ) : (
                     <button
@@ -1505,9 +1691,19 @@ export function App() {
                           await api.updateArticle(activeSiteId, id, { editorial_status: 'in_review' });
                         })
                       }
-                      className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                      className="clay-btn clay-btn-soft px-3 py-1.5 text-xs disabled:opacity-50"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Gửi duyệt (In Review)
+                      <CheckCircle2 className="h-3.5 w-3.5 text-amber-600" /> Gửi duyệt
+                    </button>
+                  )}
+
+                  {selectedIds.size > 0 && (
+                    <button
+                      disabled={Boolean(busyState)}
+                      onClick={handleBulkDelete}
+                      className="clay-btn border-2 border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Xóa đã chọn ({selectedIds.size})
                     </button>
                   )}
 
@@ -1515,10 +1711,10 @@ export function App() {
                     <button
                       disabled={Boolean(busyState)}
                       onClick={() => void handleBuildLocalAndPreview()}
-                      title={`Xuất toàn bộ bài Approved/Published + Grid trang chủ + Trang Tin tức + ảnh /media/ vào Local Static (${activeSite.static_folder_path}) và tự mở Live Server (127.0.0.1:4173) kiểm tra trước khi đẩy lên Bunny`}
-                      className="flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 font-semibold text-sky-800 transition hover:bg-sky-100 disabled:opacity-50"
+                      title={`Xuất toàn bộ bài Approved/Published + Grid trang chủ + Trang Tin tức + ảnh /media/ vào Local Static (${activeSite.static_folder_path}) và tự mở Live Server kiểm tra trước khi đẩy lên Bunny`}
+                      className="clay-btn clay-btn-sky px-3 py-1.5 text-xs disabled:opacity-50"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" /> Build Local &amp; Xem thử
+                      <ExternalLink className="h-3.5 w-3.5" /> Build Local
                     </button>
                   )}
 
@@ -1527,7 +1723,7 @@ export function App() {
                       disabled={Boolean(busyState)}
                       onClick={handlePublishBatch}
                       title="Chỉ đẩy các bài đã tích chọn (+ ảnh /media/ + cập nhật Grid trang chủ, Trang Tin tức & sitemap.xml) lên Bunny và tự Purge Cache"
-                      className="ml-auto flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                      className="clay-btn clay-btn-mint ml-auto px-4 py-1.5 text-xs disabled:opacity-50"
                     >
                       <Rocket className="h-3.5 w-3.5" /> Xuất bản / Cập nhật Web Live
                     </button>
@@ -1535,206 +1731,300 @@ export function App() {
                 </div>
               </div>
 
-              {/* Production Articles Table */}
-              <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white shadow-xs">
-                <table className="w-full min-w-[860px] text-left text-xs">
-                  <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 text-[11px] font-bold uppercase tracking-wider text-slate-500 backdrop-blur-xs">
-                    <tr>
-                      <th className="w-10 px-4 py-3">
-                        <input
-                          type="checkbox"
-                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                          checked={filteredArticles.length > 0 && selectedIds.size === filteredArticles.length}
-                          onChange={(e) =>
-                            setSelectedIds(e.target.checked ? new Set(filteredArticles.map((a) => a.article_id)) : new Set())
-                          }
-                        />
-                      </th>
-                      <th className="px-3 py-3">Bài viết</th>
-                      <th className="px-3 py-3">Chuyên mục</th>
-                      <th className="px-3 py-3">AI / Xử lý</th>
-                      <th className="px-3 py-3">Biên tập</th>
-                      <th className="px-3 py-3">Validate</th>
-                      <th className="px-3 py-3">Xuất bản</th>
-                      <th className="px-4 py-3 text-right">Thao tác</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredArticles.map((a) => {
-                      const isSelected = selectedIds.has(a.article_id);
-                      return (
-                        <tr
-                          key={a.article_id}
-                          className={`transition ${isSelected ? 'bg-indigo-50/40' : 'hover:bg-slate-50/80'}`}
-                        >
-                          <td className="px-4 py-3">
-                            <input
-                              type="checkbox"
-                              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                              checked={isSelected}
-                              onChange={(e) => {
-                                const next = new Set(selectedIds);
-                                if (e.target.checked) next.add(a.article_id);
-                                else next.delete(a.article_id);
-                                setSelectedIds(next);
-                              }}
-                            />
-                          </td>
-                          <td className="max-w-lg px-3 py-3">
-                            <div className="flex items-center gap-3">
-                              {(a.featured_image_path || a.original_image_url) ? (
-                                <img
-                                  src={
-                                    (a.featured_image_path || a.original_image_url).startsWith('/')
-                                      ? `/api/templates/${encodeURIComponent(a.website_id)}/static/${(a.featured_image_path || a.original_image_url).replace(/^\/+/, '')}`
-                                      : a.featured_image_path || a.original_image_url
-                                  }
-                                  alt=""
-                                  className="h-11 w-16 shrink-0 rounded-lg border border-slate-200 object-cover"
-                                />
-                              ) : (
-                                <div className="flex h-11 w-16 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-slate-300">
-                                  <FileText className="h-4 w-4" />
-                                </div>
-                              )}
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-mono text-[11px] font-bold text-slate-500">{a.article_id}</span>
-                                  {a.rewrite_count > 0 && (
-                                    <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
-                                      RW×{a.rewrite_count}
-                                    </span>
-                                  )}
-                                  {a.scheduled_at && a.publish_status !== 'PUBLISHED' && (
-                                    <span
-                                      title={`Tự động xuất bản lúc ${new Date(a.scheduled_at).toLocaleString('vi-VN')}`}
-                                      className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 ring-1 ring-indigo-200"
+              {/* Production Articles Table (2 Clean Vietnamese Status Columns + Claymorphism + Pagination) */}
+              <div className="clay-card overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[820px] text-left text-xs">
+                    <thead className="sticky top-0 z-10 border-b-2 border-orange-200 bg-orange-50/90 text-[11px] font-extrabold uppercase tracking-wider text-[#5C3D2E] backdrop-blur-xs dark:border-[#44342D] dark:bg-[#211916]">
+                      <tr>
+                        <th className="w-10 px-4 py-3.5">
+                          <input
+                            type="checkbox"
+                            aria-label="Chọn tất cả bài viết trên trang này"
+                            className="rounded border-orange-300 text-orange-600 focus:ring-orange-500"
+                            checked={
+                              paginatedArticles.length > 0 &&
+                              paginatedArticles.every((a) => selectedIds.has(a.article_id))
+                            }
+                            onChange={(e) => {
+                              const next = new Set(selectedIds);
+                              if (e.target.checked) {
+                                paginatedArticles.forEach((a) => next.add(a.article_id));
+                              } else {
+                                paginatedArticles.forEach((a) => next.delete(a.article_id));
+                              }
+                              setSelectedIds(next);
+                            }}
+                          />
+                        </th>
+                        <th className="px-3 py-3.5">Bài viết</th>
+                        <th className="px-3 py-3.5">Chuyên mục</th>
+                        <th className="px-3 py-3.5">Tiến độ biên tập</th>
+                        <th className="px-3 py-3.5">Trạng thái Live</th>
+                        <th className="px-4 py-3.5 text-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-orange-100 dark:divide-[#3A2D28]">
+                      {paginatedArticles.map((a) => {
+                        const isSelected = selectedIds.has(a.article_id);
+                        const effStatus =
+                          a.publish_status ||
+                          (a.editorial_status === 'published' || a.published_url ? 'PUBLISHED' : '');
+                        const isLive = effStatus === 'PUBLISHED';
+                        const hasPendingLiveEdit =
+                          isLive &&
+                          Boolean(a.modified_date && a.publication_date) &&
+                          new Date(a.modified_date).getTime() - new Date(a.publication_date).getTime() > 60_000;
+                        const liveOrigin = (activeSite.bunny_live_url || activeSite.domain || '').replace(/\/+$/, '');
+                        const liveUrl =
+                          a.published_url ||
+                          (isLive && liveOrigin && a.slug ? `${liveOrigin}${computeArticleRelPath(a)}` : '');
+
+                        // Compute clear Vietnamese Editorial Progress stage
+                        let stageLabel = 'Mới nhập';
+                        let stageCls = 'border-orange-200 bg-orange-50 text-orange-800';
+                        let stageDot = 'bg-orange-400';
+                        if (isArticleError(a)) {
+                          stageLabel = a.publish_status === 'FAILED' ? 'Lỗi xuất bản' : 'Cần sửa lỗi';
+                          stageCls = 'border-rose-300 bg-rose-50 text-rose-700';
+                          stageDot = 'bg-rose-500';
+                        } else if (hasPendingLiveEdit) {
+                          stageLabel = 'Có sửa đổi chưa lên Live';
+                          stageCls = 'border-amber-300 bg-amber-50 text-amber-800';
+                          stageDot = 'bg-amber-500';
+                        } else if (isLive) {
+                          stageLabel = 'Hoàn tất · Đã đăng';
+                          stageCls = 'border-emerald-300 bg-emerald-50 text-emerald-700';
+                          stageDot = 'bg-emerald-500';
+                        } else if (a.editorial_status === 'approved') {
+                          stageLabel = 'Đã duyệt · Chờ đăng';
+                          stageCls = 'border-sky-300 bg-sky-50 text-sky-700';
+                          stageDot = 'bg-sky-500';
+                        } else if (a.editorial_status === 'in_review') {
+                          stageLabel = 'Đang chờ duyệt';
+                          stageCls = 'border-violet-300 bg-violet-50 text-violet-700';
+                          stageDot = 'bg-violet-500';
+                        } else if (a.processing_status === 'generated' || a.title.trim()) {
+                          stageLabel = 'Bản nháp (Đã có nội dung)';
+                          stageCls = 'border-amber-200 bg-amber-50/80 text-amber-800';
+                          stageDot = 'bg-amber-400';
+                        }
+
+                        return (
+                          <tr
+                            key={a.article_id}
+                            className={`transition ${
+                              isSelected
+                                ? 'bg-orange-100/60 dark:bg-orange-500/15'
+                                : 'hover:bg-orange-50/60 dark:hover:bg-[#312622]'
+                            }`}
+                          >
+                            <td className="px-4 py-3">
+                              <input
+                                type="checkbox"
+                                aria-label={`Chọn bài ${a.article_id}`}
+                                className="rounded border-orange-300 text-orange-600 focus:ring-orange-500"
+                                checked={isSelected}
+                                onChange={(e) => {
+                                  const next = new Set(selectedIds);
+                                  if (e.target.checked) next.add(a.article_id);
+                                  else next.delete(a.article_id);
+                                  setSelectedIds(next);
+                                }}
+                              />
+                            </td>
+                            <td className="max-w-xl px-3 py-3">
+                              <div className="flex items-center gap-3">
+                                {(a.featured_image_path || a.original_image_url) ? (
+                                  <img
+                                    src={
+                                      (a.featured_image_path || a.original_image_url).startsWith('/')
+                                        ? `/api/templates/${encodeURIComponent(a.website_id)}/static/${(a.featured_image_path || a.original_image_url).replace(/^\/+/, '')}`
+                                        : a.featured_image_path || a.original_image_url
+                                    }
+                                    alt=""
+                                    className="h-12 w-18 shrink-0 rounded-xl border-2 border-orange-200/80 object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-12 w-18 shrink-0 items-center justify-center rounded-xl border-2 border-dashed border-orange-200 bg-orange-50/60 text-orange-300">
+                                    <FileText className="h-4 w-4" />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-[11px] font-extrabold text-[#8A6450]">{a.article_id}</span>
+                                    {a.rewrite_count > 0 && (
+                                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                                        AI×{a.rewrite_count}
+                                      </span>
+                                    )}
+                                    {a.scheduled_at && !isLive && (
+                                      <span
+                                        title={`Tự động xuất bản lúc ${new Date(a.scheduled_at).toLocaleString('vi-VN')}`}
+                                        className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700"
+                                      >
+                                        <Clock className="h-3 w-3" />
+                                        {new Date(a.scheduled_at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    onClick={() => setEditingArticle(a)}
+                                    className="mt-0.5 line-clamp-1 text-left text-[13px] font-extrabold text-[#2D1B12] hover:text-orange-600"
+                                  >
+                                    {a.title || '(Chưa có tiêu đề — bấm để biên tập)'}
+                                  </button>
+                                  <div className="truncate text-[11px] font-medium text-[#8A6450]">{a.source_name || a.source_url}</div>
+                                  {(a.error_message || a.last_publish_error) && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        notify('error', `[${a.article_id}] ${a.last_publish_error || a.error_message}`)
+                                      }
+                                      title="Nhấp để xem chi tiết lỗi & hướng dẫn khắc phục"
+                                      className="mt-1 inline-flex max-w-full items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-100"
                                     >
-                                      <Clock className="h-3 w-3" />
-                                      {new Date(a.scheduled_at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
-                                    </span>
+                                      <AlertCircle className="h-3 w-3 shrink-0" />
+                                      <span className="truncate">
+                                        Lỗi: {(a.last_publish_error || a.error_message).slice(0, 70)} (bấm xem cách sửa)
+                                      </span>
+                                    </button>
                                   )}
                                 </div>
-                                <button
-                                  onClick={() => setEditingArticle(a)}
-                                  className="mt-0.5 line-clamp-1 text-left text-[13px] font-semibold text-slate-900 hover:text-indigo-600"
+                              </div>
+                            </td>
+                            <td className="px-3 py-3 font-semibold text-[#5C3D2E]">{a.category || '—'}</td>
+                            <td className="px-3 py-3">
+                              <div className="flex flex-col items-start gap-1">
+                                <span
+                                  className={`clay-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-extrabold ${stageCls}`}
                                 >
-                                  {a.title || '(Chưa có tiêu đề — bấm để xem)'}
-                                </button>
-                                <div className="truncate text-[11px] text-slate-400">{a.source_name || a.source_url}</div>
-                                {activeSite.static_folder_path && a.slug && (a.editorial_status === 'approved' || a.editorial_status === 'published') && (
+                                  <span className={`h-1.5 w-1.5 rounded-full ${stageDot}`} />
+                                  {stageLabel}
+                                </span>
+                                {a.validation_status === 'WARNING' && (
+                                  <span className="text-[10px] font-bold text-amber-700">Cảnh báo SEO/Validation</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-3">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {isLive ? (
+                                  <span className="clay-pill inline-flex items-center gap-1.5 border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-700">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                    Đang Live
+                                  </span>
+                                ) : effStatus === 'FAILED' ? (
+                                  <span className="clay-pill inline-flex items-center gap-1.5 border-rose-300 bg-rose-50 px-2.5 py-0.5 text-[11px] font-extrabold text-rose-700">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                                    Đẩy lỗi
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-[#8A6450]">Chưa lên Live</span>
+                                )}
+                                {liveUrl && (
+                                  <a
+                                    href={liveUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title={`Mở bài đang live: ${liveUrl}`}
+                                    className="rounded-xl border border-orange-200 bg-white p-1 text-orange-600 hover:bg-orange-50"
+                                  >
+                                    <ExternalLink className="h-3.5 w-3.5" />
+                                  </a>
+                                )}
+                                {activeSite.static_folder_path && a.slug && (a.editorial_status === 'approved' || isLive) && (
                                   <button
                                     onClick={() => void handleOpenArticleLocal(a)}
-                                    title="Mở link bài viết này trực tiếp trên Local Live Server"
-                                    className="mt-1 inline-flex items-center gap-1 rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-700 hover:bg-sky-100"
+                                    title="Mở link bài viết này trên Local Live Server"
+                                    className="rounded-xl border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-700 hover:bg-sky-100"
                                   >
-                                    <ExternalLink className="h-2.5 w-2.5" /> Local: {computeArticleRelPath(a)}
-                                  </button>
-                                )}
-                                {(a.error_message || a.last_publish_error) && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      notify(
-                                        'error',
-                                        `[${a.article_id}] ${a.last_publish_error || a.error_message}`
-                                      )
-                                    }
-                                    title="Nhấp để xem chi tiết lỗi & hướng dẫn khắc phục"
-                                    className="mt-1 inline-flex max-w-full items-center gap-1 rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
-                                  >
-                                    <AlertCircle className="h-3 w-3 shrink-0" />
-                                    <span className="truncate">
-                                      Lỗi: {(a.last_publish_error || a.error_message).slice(0, 70)} (bấm xem cách sửa)
-                                    </span>
+                                    Local
                                   </button>
                                 )}
                               </div>
-                            </div>
-                          </td>
-                          <td className="px-3 py-3 text-slate-600">{a.category || '—'}</td>
-                          <td className="px-3 py-3">
-                            <StatusPill text={a.processing_status} />
-                          </td>
-                          <td className="px-3 py-3">
-                            <StatusPill text={a.editorial_status} />
-                          </td>
-                          <td className="px-3 py-3">
-                            <StatusPill text={a.validation_status || '—'} />
-                          </td>
-                          <td className="px-3 py-3">
-                            {(() => {
-                              const effStatus =
-                                a.publish_status ||
-                                (a.editorial_status === 'published' || a.published_url ? 'PUBLISHED' : '—');
-                              const liveOrigin = (activeSite.bunny_live_url || activeSite.domain || '').replace(/\/+$/, '');
-                              const liveUrl =
-                                a.published_url ||
-                                (effStatus === 'PUBLISHED' && liveOrigin && a.slug
-                                  ? `${liveOrigin}${computeArticleRelPath(a)}`
-                                  : '');
-                              return (
-                                <div className="flex items-center gap-1.5">
-                                  <StatusPill text={effStatus} />
-                                  {liveUrl && (
-                                    <a
-                                      href={liveUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      title={`Mở bài đang live: ${liveUrl}`}
-                                      className="rounded p-1 text-indigo-600 hover:bg-indigo-50"
-                                    >
-                                      <ExternalLink className="h-3.5 w-3.5" />
-                                    </a>
-                                  )}
-                                </div>
-                              );
-                            })()}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <div className="flex items-center justify-end gap-1">
-                              <button
-                                onClick={() => setEditingArticle(a)}
-                                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
-                              >
-                                Biên tập
-                              </button>
-                              <button
-                                onClick={() => {
-                                  setConfirmDlg({
-                                    title: `Xóa bài viết ${a.article_id}?`,
-                                    description: `Bạn có chắc muốn xóa bài "${a.title || a.article_id}" khỏi dự án ${activeSiteId}? Thao tác này sẽ đồng bộ xóa lên Cloud D1.`,
-                                    confirmLabel: 'Xóa bài viết',
-                                    tone: 'danger',
-                                    onConfirm: async () => {
-                                      await api.deleteArticle(activeSiteId, a.article_id);
-                                      await loadArticles(activeSiteId);
-                                      await loadWebsites();
-                                    }
-                                  });
-                                }}
-                                aria-label={`Xóa bài ${a.article_id}`}
-                                title="Xóa bài"
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  onClick={() => setEditingArticle(a)}
+                                  className="clay-btn clay-btn-soft px-3 py-1.5 text-xs"
+                                >
+                                  Biên tập
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    setConfirmDlg({
+                                      title: `Xóa bài viết ${a.article_id}?`,
+                                      description: `Bạn có chắc muốn xóa bài "${a.title || a.article_id}" khỏi dự án ${activeSiteId}? Thao tác này sẽ đồng bộ xóa lên Cloud D1.`,
+                                      confirmLabel: 'Xóa bài viết',
+                                      tone: 'danger',
+                                      onConfirm: async () => {
+                                        await api.deleteArticle(activeSiteId, a.article_id);
+                                        await loadArticles(activeSiteId);
+                                        await loadWebsites();
+                                      }
+                                    });
+                                  }}
+                                  aria-label={`Xóa bài ${a.article_id}`}
+                                  title="Xóa bài"
+                                  className="rounded-xl p-1.5 text-[#8A6450] hover:bg-rose-50 hover:text-rose-600"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredArticles.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-14 text-center">
+                            <FileText className="mx-auto h-9 w-9 text-orange-300" />
+                            <p className="font-display mt-2 text-base font-extrabold text-[#5C3D2E]">Không có bài viết nào phù hợp</p>
+                            <p className="text-xs font-medium text-[#8A6450]">Dán URL nguồn ở ô phía trên hoặc đổi bộ lọc tìm kiếm.</p>
                           </td>
                         </tr>
-                      );
-                    })}
-                    {filteredArticles.length === 0 && (
-                      <tr>
-                        <td colSpan={8} className="px-4 py-12 text-center">
-                          <FileText className="mx-auto h-8 w-8 text-slate-300" />
-                          <p className="mt-2 text-sm font-medium text-slate-500">Không có bài viết nào phù hợp</p>
-                          <p className="text-xs text-slate-400">Dán URL nguồn ở ô phía trên hoặc đổi bộ lọc tìm kiếm.</p>
-                        </td>
-                      </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination Footer (50 items/page) */}
+                {filteredArticles.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-orange-100 bg-orange-50/40 px-5 py-3 text-xs font-bold text-[#5C3D2E] dark:border-[#3A2D28] dark:bg-[#211916]">
+                    <span>
+                      Hiển thị{' '}
+                      <strong className="text-[#2D1B12]">
+                        {(safePage - 1) * ARTICLES_PAGE_SIZE + 1}–{Math.min(safePage * ARTICLES_PAGE_SIZE, filteredArticles.length)}
+                      </strong>{' '}
+                      trên tổng <strong className="text-[#2D1B12]">{filteredArticles.length}</strong> bài viết
+                    </span>
+                    {totalPages > 1 && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safePage <= 1}
+                          onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                          className="clay-btn clay-btn-soft px-3 py-1 text-xs disabled:opacity-40"
+                        >
+                          ← Trước
+                        </button>
+                        <span className="px-2 font-mono text-xs font-extrabold text-orange-700">
+                          Trang {safePage} / {totalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safePage >= totalPages}
+                          onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                          className="clay-btn clay-btn-soft px-3 py-1 text-xs disabled:opacity-40"
+                        >
+                          Sau →
+                        </button>
+                      </div>
                     )}
-                  </tbody>
-                </table>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1945,6 +2235,8 @@ export function App() {
       {editingArticle && (
         <ArticleModal
           article={editingArticle}
+          isAdmin={isAdmin}
+          onPublishNow={(articleId) => handlePublishSingleArticle(editingArticle.website_id, articleId)}
           onClose={() => setEditingArticle(null)}
           onUpdated={(updated) => {
             setEditingArticle(updated);

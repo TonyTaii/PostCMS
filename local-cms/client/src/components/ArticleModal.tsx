@@ -9,9 +9,13 @@ import {
   Eye,
   FileJson,
   Image as ImageIcon,
+  Loader2,
+  Monitor,
   Plus,
   RefreshCw,
+  Rocket,
   Save,
+  Smartphone,
   Sparkles,
   Star,
   Trash2,
@@ -24,13 +28,15 @@ import { SmartAlert } from './SmartAlert.js';
 
 interface Props {
   article: ArticleRecord;
+  isAdmin?: boolean;
+  onPublishNow?: (articleId: string) => Promise<void>;
   onClose: () => void;
   onUpdated: (a: ArticleRecord) => void;
 }
 
 type TabKey = 'content' | 'seo' | 'images' | 'preview' | 'json';
 
-export function ArticleModal({ article, onClose, onUpdated }: Props) {
+export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, onUpdated }: Props) {
   const [form, setForm] = useState<ArticleRecord>(article);
   const [tab, setTab] = useState<TabKey>('content');
   const [busy, setBusy] = useState('');
@@ -38,8 +44,18 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
   const [universalJson, setUniversalJson] = useState<string>('');
   const [hasUnsaved, setHasUnsaved] = useState(!article.article_id);
   const [authorsList, setAuthorsList] = useState<Array<{ id: string; name: string; role?: string }>>([]);
+  const [previewMode, setPreviewMode] = useState<'reader' | 'template'>('reader');
+  const [templatePreviewHtml, setTemplatePreviewHtml] = useState<string>('');
+  const [templatePreviewLoading, setTemplatePreviewLoading] = useState<boolean>(false);
+  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
 
   const isUnsavedNew = !form.article_id;
+  const isPublishedLive = form.publish_status === 'PUBLISHED' || form.editorial_status === 'published';
+  const hasUnpublishedEdits =
+    isPublishedLive &&
+    (hasUnsaved ||
+      (Boolean(form.modified_date && form.publication_date) &&
+        new Date(form.modified_date).getTime() - new Date(form.publication_date).getTime() > 60_000));
 
   useEffect(() => {
     void api.getSettings().then((res) => {
@@ -325,11 +341,12 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
     commitBlocks(next);
   }
 
-  async function saveChanges(forceDraft = false) {
+  async function saveChanges(forceDraft = false): Promise<ArticleRecord | undefined> {
     const parsedBlocks = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
     const syncedTarget = syncDerivedFields(form, parsedBlocks, { cleanEmpty: true });
     setForm(syncedTarget);
 
+    let finalSaved: ArticleRecord | undefined;
     await runAction(forceDraft ? 'Đưa bài về Nháp (draft)' : 'Lưu & tự động kiểm tra trạng thái', async () => {
       const payload = buildPersistPayload({
         ...syncedTarget,
@@ -379,8 +396,44 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
         // non-fatal
       }
       setHasUnsaved(false);
+      finalSaved = saved;
       return saved;
     });
+    return finalSaved;
+  }
+
+  async function handleSaveAndPublish() {
+    if (!onPublishNow) return;
+    const saved = await saveChanges(false);
+    if (!saved?.article_id) return;
+    setBusy(isPublishedLive ? 'Đang cập nhật bài viết lên Web Live & xóa Cache CDN' : 'Đang xuất bản bài viết lên Web Live & xóa Cache CDN');
+    setMsg('');
+    try {
+      await onPublishNow(saved.article_id);
+      setMsg(
+        isPublishedLive
+          ? 'Đã lưu & cập nhật bài viết lên Web Live + xóa cache CDN thành công!'
+          : 'Đã lưu & xuất bản bài viết lên Web Live + xóa cache CDN thành công!'
+      );
+    } catch (err) {
+      setMsg(`Lỗi xuất bản: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function loadRealTemplatePreview() {
+    setPreviewMode('template');
+    setTemplatePreviewLoading(true);
+    try {
+      const html = await api.previewTemplateDraft(form.website_id, 'post', undefined, 'auto', form);
+      setTemplatePreviewHtml(html);
+    } catch (err) {
+      setMsg(`Lỗi xem thử Template thật: ${err instanceof Error ? err.message : String(err)}`);
+      setTemplatePreviewHtml('');
+    } finally {
+      setTemplatePreviewLoading(false);
+    }
   }
 
   async function runInMemoryRewrite(mode: 'rewrite' | 'keep_source', isReRewrite: boolean) {
@@ -473,10 +526,7 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
     }
   }
 
-  function handleRichPaste(e: ClipboardEvent<HTMLDivElement>) {
-    e.preventDefault();
-    const html = e.clipboardData.getData('text/html');
-    const plain = e.clipboardData.getData('text/plain');
+  function applyClipboardContent(html: string, plain: string) {
     const parsed = parseClipboardToBlocks(html, plain);
     if (parsed.blocks.length === 0) {
       setMsg('Không đọc được nội dung từ Clipboard.');
@@ -519,53 +569,100 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
     );
   }
 
+  function handleRichPaste(e: ClipboardEvent<HTMLDivElement>) {
+    e.preventDefault();
+    const html = e.clipboardData.getData('text/html');
+    const plain = e.clipboardData.getData('text/plain');
+    applyClipboardContent(html, plain);
+  }
+
+  async function handlePasteFromClipboardButton() {
+    try {
+      let html = '';
+      let plain = '';
+      if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          if (item.types.includes('text/html')) {
+            html = await (await item.getType('text/html')).text();
+          }
+          if (item.types.includes('text/plain')) {
+            plain = await (await item.getType('text/plain')).text();
+          }
+        }
+      } else if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        plain = await navigator.clipboard.readText();
+      }
+      if (!html && !plain) {
+        setMsg('Clipboard đang trống hoặc trình duyệt chưa cấp quyền đọc. Bạn cũng có thể nhấn Ctrl + V trực tiếp khi bài trống.');
+        return;
+      }
+      applyClipboardContent(html, plain);
+    } catch {
+      setMsg('Trình duyệt chặn đọc Clipboard tự động — hãy bấm Ctrl + V vào ô dán hoặc cấp quyền Clipboard cho trang.');
+    }
+  }
+
   const blocks = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
   const candidates = safeParse<Array<{ url: string; alt?: string; caption?: string }>>(form.candidate_images_json, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b bg-slate-900 px-5 py-3 text-white">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="rounded bg-blue-600 px-2 py-0.5 text-xs font-bold">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2D1B12]/55 p-3 backdrop-blur-xs sm:p-4">
+      <div className="clay-card flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden bg-[#FFFDF9] dark:bg-[#271F1C]">
+        {/* Claymorphism Warm Header */}
+        <div className="flex items-center justify-between border-b-2 border-orange-200/80 bg-gradient-to-r from-[#2D1B12] via-[#3F261A] to-[#4F2F1E] px-5 py-3.5 text-white dark:border-[#44342D]">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-orange-500 px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-white shadow-xs">
                 {form.article_id || 'BÀI THỦ CÔNG MỚI'}
               </span>
-              <span className="text-xs text-slate-300">{form.website_id}</span>
-              <span className="rounded bg-slate-700 px-2 py-0.5 text-xs uppercase">{form.editorial_status}</span>
+              <span className="text-xs font-semibold text-orange-200">{form.website_id}</span>
+              <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold uppercase text-orange-100">
+                {form.editorial_status}
+              </span>
               {(isUnsavedNew || hasUnsaved) && (
-                <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                <span className="rounded-full bg-amber-400/25 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-200">
                   ● Chưa lưu vào DB
                 </span>
               )}
+              {hasUnpublishedEdits && (
+                <span className="rounded-full border border-amber-300/60 bg-amber-500/30 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-100">
+                  Có sửa đổi chưa lên Live
+                </span>
+              )}
             </div>
-            <h2 className="mt-1 line-clamp-1 text-sm font-semibold">{form.title || form.source_url || 'Dán bài viết vào khung bên dưới...'}</h2>
+            <h2 className="font-display mt-1 line-clamp-1 text-base font-extrabold text-white">
+              {form.title || form.source_url || 'Nhập tiêu đề hoặc dán bài viết từ Clipboard...'}
+            </h2>
           </div>
-          <button onClick={onClose} aria-label="Đóng cửa sổ biên tập" className="rounded-lg p-1.5 hover:bg-slate-700">
+          <button
+            onClick={onClose}
+            aria-label="Đóng cửa sổ biên tập"
+            className="rounded-xl bg-white/10 p-2 text-orange-100 transition hover:bg-white/20"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Data Completeness & Live Sync Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-white px-5 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-orange-100 bg-[#FFFBF5] px-5 py-2 text-xs dark:border-[#3A2D28] dark:bg-[#211916]">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${form.title.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${form.title.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
               {form.title.trim() ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
               {form.title.trim() ? 'Tiêu đề' : 'Thiếu tiêu đề'}
             </span>
-            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${form.slug.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${form.slug.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
               {form.slug.trim() ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
               {form.slug.trim() ? `/${form.slug.trim().slice(0, 28)}` : 'Thiếu Slug'}
             </span>
-            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${blocks.length > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${blocks.length > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
               {blocks.length} blocks · {candidates.length} ảnh
             </span>
-            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${form.featured_image_path || form.original_image_url ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${form.featured_image_path || form.original_image_url ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
               {form.featured_image_path || form.original_image_url ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
               {form.featured_image_path || form.original_image_url ? 'Ảnh đại diện' : 'Chưa có ảnh đại diện'}
             </span>
-            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${form.seo_title.trim() && form.meta_description.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${form.seo_title.trim() && form.meta_description.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
               {form.seo_title.trim() && form.meta_description.trim() ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
               {form.seo_title.trim() && form.meta_description.trim() ? 'SEO đủ' : 'Thiếu SEO'}
             </span>
@@ -573,97 +670,90 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
           <button
             type="button"
             onClick={handleSyncDerivedFromContent}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+            className="clay-btn clay-btn-soft px-3 py-1 text-[11px]"
           >
-            <RefreshCw className="h-3 w-3" /> Đồng bộ SEO &amp; JSON từ nội dung
+            <RefreshCw className="h-3 w-3 text-orange-600" /> Đồng bộ SEO &amp; JSON
           </button>
         </div>
 
-        {/* Quick AI Action Bar */}
-        <div className="flex flex-wrap items-center gap-2 border-b bg-slate-50 px-5 py-2.5 text-xs">
-          {!isUnsavedNew && form.source_url ? (
+        {/* Unified AI Toolbar (Rewrite Mode & Tone live here instead of above Title!) + Save & Publish */}
+        <div className="flex flex-wrap items-center gap-2 border-b-2 border-orange-100 bg-orange-50/50 px-5 py-2.5 text-xs dark:border-[#3A2D28] dark:bg-[#1E1714]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              value={form.rewrite_mode}
+              onChange={(e) => updateForm({ rewrite_mode: e.target.value as 'rewrite' | 'keep_source' })}
+              aria-label="Chế độ Rewrite"
+              className="rounded-xl border-2 border-orange-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#2D1B12]"
+            >
+              <option value="rewrite">AI: Có Rewrite</option>
+              <option value="keep_source">AI: Giữ nguồn</option>
+            </select>
+            <select
+              value={form.rewrite_tone}
+              onChange={(e) => updateForm({ rewrite_tone: e.target.value })}
+              aria-label="Văn phong (Tone)"
+              className="max-w-[190px] rounded-xl border-2 border-orange-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#2D1B12]"
+            >
+              {REWRITE_TONES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+            {!isUnsavedNew && form.source_url ? (
+              <button
+                disabled={Boolean(busy)}
+                onClick={() =>
+                  runAction('Chạy AI trọn gói (Extract → Viết → SEO → Validate)', async () => {
+                    setBusy('1/4 Extract Source...');
+                    await api.extractArticle(form.website_id, form.article_id);
+                    setBusy('2/4 Generate Article...');
+                    await api.generateArticle(form.website_id, form.article_id, {
+                      rewriteMode: form.rewrite_mode,
+                      tone: form.rewrite_tone
+                    });
+                    setBusy('3/4 Generate SEO...');
+                    await api.generateSeo(form.website_id, form.article_id);
+                    setBusy('4/4 Validate...');
+                    setHasUnsaved(false);
+                    return (await api.validateArticle(form.website_id, form.article_id)).article;
+                  })
+                }
+                className="clay-btn clay-btn-sky px-3 py-1.5 text-[11px] disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói
+              </button>
+            ) : null}
             <button
               disabled={Boolean(busy)}
-              onClick={() =>
-                runAction('Chạy AI trọn gói (Extract → Viết → SEO → Validate)', async () => {
-                  setBusy('1/4 Extract Source...');
-                  await api.extractArticle(form.website_id, form.article_id);
-                  setBusy('2/4 Generate Article...');
-                  await api.generateArticle(form.website_id, form.article_id, {
-                    rewriteMode: form.rewrite_mode,
-                    tone: form.rewrite_tone
-                  });
-                  setBusy('3/4 Generate SEO...');
-                  await api.generateSeo(form.website_id, form.article_id);
-                  setBusy('4/4 Validate...');
-                  setHasUnsaved(false);
-                  return (await api.validateArticle(form.website_id, form.article_id)).article;
-                })
-              }
-              className="flex items-center gap-1 rounded bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+              onClick={() => {
+                if (form.rewrite_mode === 'keep_source') {
+                  void runInMemoryRewrite('keep_source', false);
+                } else {
+                  void runInMemoryRewrite('rewrite', (form.rewrite_count || 0) > 0);
+                }
+              }}
+              className="clay-btn clay-btn-soft px-3 py-1.5 text-[11px] disabled:opacity-50"
             >
-              <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói
+              {form.rewrite_mode === 'keep_source' ? (
+                <>
+                  <Sparkles className="h-3.5 w-3.5 text-orange-600" /> AI Cập nhật SEO
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 text-orange-600" /> AI Rewrite ({form.rewrite_count})
+                </>
+              )}
             </button>
-          ) : null}
-          <button
-            disabled={Boolean(busy)}
-            onClick={() => {
-              if (form.rewrite_mode === 'keep_source') {
-                void runInMemoryRewrite('keep_source', false);
-              } else {
-                void runInMemoryRewrite('rewrite', (form.rewrite_count || 0) > 0);
-              }
-            }}
-            className={`flex items-center gap-1 rounded px-3 py-1.5 font-semibold text-white disabled:opacity-50 ${
-              form.rewrite_mode === 'keep_source'
-                ? 'bg-indigo-600 hover:bg-indigo-700'
-                : 'bg-amber-600 hover:bg-amber-700'
-            }`}
-          >
-            {form.rewrite_mode === 'keep_source' ? (
-              <>
-                <Sparkles className="h-3.5 w-3.5" /> AI Cập nhật SEO &amp; Thông tin (Giữ nội dung)
-              </>
-            ) : (
-              <>
-                <RefreshCw className="h-3.5 w-3.5" /> AI Rewrite &amp; SEO ({form.rewrite_count})
-              </>
-            )}
-          </button>
-          {form.rewrite_mode === 'rewrite' && (
-            <button
-              disabled={Boolean(busy)}
-              onClick={() => void runInMemoryRewrite('keep_source', false)}
-              title="Giữ nguyên 100% nội dung bạn đã viết/sửa, chỉ nhờ AI cập nhật lại Excerpt, Slug, Chuyên mục, Tags & SEO"
-              className="flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
-            >
-              <Sparkles className="h-3.5 w-3.5" /> AI chỉ cập nhật SEO/Metadata
-            </button>
-          )}
-          <div className="ml-auto flex items-center gap-2">
-            <span
-              title="Trạng thái tự động nhảy: đủ nội dung & PASS/WARNING → Approved (sẵn sàng xuất bản); thiếu nội dung hoặc ERROR → Draft."
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                form.editorial_status === 'published'
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : form.editorial_status === 'approved'
-                    ? 'bg-sky-100 text-sky-800'
-                    : 'bg-slate-200 text-slate-700'
-              }`}
-            >
-              <CheckCircle2 className="h-3 w-3" />
-              {form.editorial_status === 'published'
-                ? 'Đã xuất bản'
-                : form.editorial_status === 'approved'
-                  ? `Sẵn sàng đăng (${form.validation_status || 'OK'})`
-                  : `Nháp (${form.validation_status || 'draft'})`}
-            </span>
+          </div>
+
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             {form.editorial_status === 'approved' && (
               <button
                 type="button"
                 disabled={Boolean(busy)}
                 onClick={() => void saveChanges(true)}
-                className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                className="clay-btn clay-btn-soft px-2.5 py-1.5 text-[11px] disabled:opacity-50"
               >
                 Đưa về nháp
               </button>
@@ -671,42 +761,54 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
             <button
               disabled={Boolean(busy)}
               onClick={() => void saveChanges(false)}
-              className={`flex items-center gap-1.5 rounded-lg px-4 py-1.5 font-bold text-white transition disabled:opacity-50 ${
-                isUnsavedNew || hasUnsaved ? 'bg-indigo-600 hover:bg-indigo-700 shadow-xs' : 'bg-slate-900 hover:bg-slate-800'
-              }`}
+              className="clay-btn clay-btn-primary px-4 py-1.5 text-xs disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" /> Lưu
             </button>
+            {isAdmin && onPublishNow && (
+              <button
+                disabled={Boolean(busy)}
+                onClick={() => void handleSaveAndPublish()}
+                title="Lưu thay đổi, tự kiểm định và đẩy thẳng bài viết này lên Web Live + Xóa Cache CDN"
+                className="clay-btn clay-btn-mint px-4 py-1.5 text-xs disabled:opacity-50"
+              >
+                <Rocket className="h-3.5 w-3.5" /> {isPublishedLive ? 'Lưu & Cập nhật Live' : 'Lưu & Xuất bản Live'}
+              </button>
+            )}
           </div>
         </div>
 
         {busy && (
-          <div className="flex items-center gap-2 border-b border-indigo-200 bg-indigo-50 px-5 py-2 text-xs font-semibold text-indigo-800">
+          <div className="flex items-center gap-2 border-b border-orange-200 bg-orange-50 px-5 py-2 text-xs font-bold text-orange-900 dark:border-orange-500/30 dark:bg-orange-950/50 dark:text-orange-200">
             <img src="/brand/spinner-loading.svg" alt="Đang xử lý..." className="h-5 w-5 shrink-0" />
             <span>Đang xử lý: {busy}...</span>
           </div>
         )}
         {!busy && msg && (
-          <div className="border-b px-5 py-2">
+          <div className="border-b border-orange-100 px-5 py-2 dark:border-[#3A2D28]">
             <SmartAlert message={msg} onDismiss={() => setMsg('')} compact />
           </div>
         )}
 
         {/* Tabs */}
-        <div className="flex border-b bg-white px-5 text-xs font-semibold">
+        <div className="flex flex-wrap border-b-2 border-orange-100 bg-[#FFFDF9] px-5 text-xs font-extrabold dark:border-[#3A2D28] dark:bg-[#271F1C]">
           {(
             [
-              ['content', 'Nội dung & Rewrite'],
+              ['content', 'Nội dung bài viết'],
               ['seo', 'SEO Metadata'],
               ['images', `Hình ảnh (${candidates.length})`],
-              ['preview', 'Review bài viết'],
-              ['json', 'Universal JSON & Validation']
+              ['preview', 'Xem trước (Preview)'],
+              ['json', 'JSON & Validation']
             ] as Array<[TabKey, string]>
           ).map(([k, label]) => (
             <button
               key={k}
               onClick={() => (k === 'json' ? loadJsonTab() : setTab(k))}
-              className={`border-b-2 px-4 py-2.5 ${tab === k ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+              className={`border-b-3 px-4 py-2.5 transition ${
+                tab === k
+                  ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+                  : 'border-transparent text-[#8A6450] hover:text-[#2D1B12] dark:hover:text-white'
+              }`}
             >
               {k === 'preview' && <Eye className="mr-1 inline h-3.5 w-3.5" />}
               {k === 'images' && <ImageIcon className="mr-1 inline h-3.5 w-3.5" />}
@@ -717,43 +819,16 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
         </div>
 
         {/* Tab Body */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 overflow-y-auto bg-[#FFF7ED]/50 p-5 dark:bg-[#1A1412]">
           {tab === 'content' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Chế độ Rewrite</label>
-                  <select
-                    value={form.rewrite_mode}
-                    onChange={(e) => setForm({ ...form, rewrite_mode: e.target.value as 'rewrite' | 'keep_source' })}
-                    className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
-                  >
-                    <option value="rewrite">Có Rewrite (viết lại theo văn phong)</option>
-                    <option value="keep_source">Không Rewrite (giữ nguyên nguồn)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Văn phong (Tone)</label>
-                  <select
-                    value={form.rewrite_tone}
-                    onChange={(e) => setForm({ ...form, rewrite_tone: e.target.value })}
-                    className="mt-1 w-full rounded border px-2.5 py-1.5 text-sm"
-                  >
-                    {REWRITE_TONES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
               <div>
-                <label className="text-xs font-semibold text-slate-600">Tiêu đề (Title)</label>
+                <label className="text-xs font-extrabold text-[#5C3D2E]">Tiêu đề bài viết (H1)</label>
                 <input
                   value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                  className="mt-1 w-full rounded border px-3 py-2 text-sm font-semibold"
+                  onChange={(e) => updateForm({ title: e.target.value })}
+                  placeholder="Nhập tiêu đề bài viết..."
+                  className="mt-1 w-full rounded-2xl border-2 border-orange-200 bg-white px-3.5 py-2.5 text-base font-bold text-[#2D1B12] focus:border-orange-400 focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -860,54 +935,61 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                   className="mt-1 w-full rounded border px-3 py-2 text-sm"
                 />
               </div>
-              {/* Smart Rich Paste & Inline Visual Block Editor */}
-              <div className="rounded-xl border-2 border-dashed border-indigo-300 bg-indigo-50/40 p-3.5 space-y-2.5">
+              {/* Smart Clipboard Paste Button + Inline Visual Block Editor */}
+              <div className="clay-card p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-bold text-indigo-900">
-                    <ClipboardPaste className="h-4 w-4 text-indigo-600" />
-                    Khung Dán &amp; Chỉnh sửa Nội dung trực tiếp (thêm/sửa/xóa chữ &amp; ảnh → tự đồng bộ JSON &amp; các trường khi Lưu)
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-[#2D1B12]">
+                    <ClipboardPaste className="h-4 w-4 text-orange-600" />
+                    Nội dung bài viết ({blocks.length} blocks)
                   </div>
-                  <div className="flex flex-wrap items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handlePasteFromClipboardButton()}
+                      className="clay-btn clay-btn-primary px-3 py-1 text-[11px]"
+                    >
+                      <ClipboardPaste className="h-3.5 w-3.5" /> Dán từ Clipboard
+                    </button>
                     <button
                       type="button"
                       onClick={() => addBlock('paragraph')}
-                      className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                      className="clay-btn clay-btn-soft px-2.5 py-1 text-[11px]"
                     >
-                      <Plus className="h-3 w-3" /> Đoạn văn
+                      <Plus className="h-3 w-3 text-orange-600" /> Đoạn văn
                     </button>
                     <button
                       type="button"
                       onClick={() => addBlock('heading')}
-                      className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                      className="clay-btn clay-btn-soft px-2.5 py-1 text-[11px]"
                     >
-                      <Plus className="h-3 w-3" /> Tiêu đề
+                      <Plus className="h-3 w-3 text-orange-600" /> Tiêu đề
                     </button>
                     <button
                       type="button"
                       onClick={() => addBlock('image')}
-                      className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50"
+                      className="clay-btn clay-btn-soft px-2.5 py-1 text-[11px]"
                     >
-                      <ImageIcon className="h-3 w-3" /> Thêm ảnh
+                      <ImageIcon className="h-3 w-3 text-emerald-600" /> Thêm ảnh
                     </button>
                     <button
                       type="button"
                       onClick={() => addBlock('list')}
-                      className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                      className="clay-btn clay-btn-soft px-2.5 py-1 text-[11px]"
                     >
-                      <Plus className="h-3 w-3" /> Danh sách
+                      <Plus className="h-3 w-3 text-sky-600" /> Danh sách
                     </button>
                     <button
                       type="button"
                       onClick={() => addBlock('quote')}
-                      className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                      className="clay-btn clay-btn-soft px-2.5 py-1 text-[11px]"
                     >
-                      <Plus className="h-3 w-3" /> Trích dẫn
+                      <Plus className="h-3 w-3 text-violet-600" /> Trích dẫn
                     </button>
                     {blocks.length > 0 && (
                       <button
                         type="button"
                         onClick={() => commitBlocks([])}
-                        className="rounded border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
+                        className="rounded-xl border-2 border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
                       >
                         Xóa trắng
                       </button>
@@ -915,22 +997,19 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                   </div>
                 </div>
 
-                {/* Dedicated Smart Paste strip (always available without interfering with typing inside blocks) */}
-                <div
-                  contentEditable
-                  suppressContentEditableWarning
-                  onPaste={handleRichPaste}
-                  onInput={(e) => {
-                    // Keep paste strip clean if user accidentally types here
-                    e.currentTarget.textContent = '';
-                  }}
-                  data-placeholder={
-                    blocks.length === 0
-                      ? 'Click vào đây và bấm Ctrl + V để dán trọn bài viết (gồm cả tiêu đề, nội dung chữ và hình ảnh), hoặc bấm nút "+ Đoạn văn" / "+ Thêm ảnh" ở trên...'
-                      : 'Click vào đây & bấm Ctrl + V nếu muốn dán đè trọn bài viết mới từ Clipboard...'
-                  }
-                  className="cursor-text rounded-lg border border-indigo-200 bg-white/90 px-3 py-2 text-xs text-slate-500 empty:before:content-[attr(data-placeholder)] focus:border-indigo-500 focus:outline-none"
-                />
+                {/* Empty-state Ctrl+V Smart Paste zone (only shown when article has no blocks yet) */}
+                {blocks.length === 0 && (
+                  <div
+                    contentEditable
+                    suppressContentEditableWarning
+                    onPaste={handleRichPaste}
+                    onInput={(e) => {
+                      e.currentTarget.textContent = '';
+                    }}
+                    data-placeholder="Click vào đây và nhấn Ctrl + V để dán trọn bài viết (gồm cả tiêu đề, chữ và hình ảnh), hoặc bấm nút 'Dán từ Clipboard' / '+ Đoạn văn' ở trên..."
+                    className="cursor-text rounded-2xl border-2 border-dashed border-orange-300 bg-orange-50/50 px-4 py-8 text-center text-xs font-semibold text-[#8A6450] empty:before:content-[attr(data-placeholder)] focus:border-orange-500 focus:bg-white focus:outline-none dark:border-[#5C463C] dark:bg-[#211916]"
+                  />
+                )}
 
                 {/* Inline Editable Blocks */}
                 {blocks.length > 0 && (
@@ -1124,16 +1203,6 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                   </div>
                 )}
               </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-600">Structured Content Blocks (JSON)</label>
-                <textarea
-                  rows={10}
-                  value={form.blocks_json}
-                  onChange={(e) => setForm({ ...form, blocks_json: e.target.value })}
-                  className="mt-1 w-full rounded border bg-slate-50 px-3 py-2 font-mono text-xs"
-                />
-              </div>
             </div>
           )}
 
@@ -1299,78 +1368,169 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
           )}
 
           {tab === 'preview' && (
-            <article className="mx-auto max-w-2xl space-y-4 rounded-lg border bg-white p-6 shadow-sm">
-              <div className="text-xs font-bold uppercase tracking-wider text-blue-700">{form.category || 'Tin tức'}</div>
-              <h1 className="text-2xl font-bold leading-snug text-slate-900">{form.title || '(Chưa có tiêu đề)'}</h1>
-              <p className="text-base italic text-slate-600">{form.excerpt}</p>
-              {(form.featured_image_path || form.original_image_url) && (
-                <figure>
-                  <img
-                    src={
-                      (form.featured_image_path || form.original_image_url).startsWith('/')
-                        ? `/api/templates/${encodeURIComponent(form.website_id)}/static/${(form.featured_image_path || form.original_image_url).replace(/^\/+/, '')}`
-                        : form.featured_image_path || form.original_image_url
-                    }
-                    alt={form.image_alt}
-                    className="w-full rounded-lg object-cover"
-                  />
-                  {form.image_caption && <figcaption className="mt-1 text-center text-xs text-slate-500">{form.image_caption}</figcaption>}
-                </figure>
-              )}
-              <div className="space-y-3 text-[15px] leading-relaxed text-slate-800">
-                {blocks.map((b, i) => {
-                  const bodyTxt = String(b.text ?? b.content ?? '');
-                  if (b.type === 'heading') {
-                    return (
-                      <h2 key={i} className="pt-2 text-lg font-bold text-slate-900">
-                        {bodyTxt}
-                      </h2>
-                    );
-                  }
-                  if (b.type === 'image') {
-                    const rawImg = String(b.src || '');
-                    const imgSrc = rawImg.startsWith('/')
-                      ? `/api/templates/${encodeURIComponent(form.website_id)}/static/${rawImg.replace(/^\/+/, '')}`
-                      : rawImg;
-                    return (
-                      <figure key={i} className="my-3">
-                        <img src={imgSrc} alt={String(b.alt || '')} className="w-full rounded-lg" />
-                        {Boolean(b.caption) && <figcaption className="mt-1 text-center text-xs text-slate-500">{String(b.caption)}</figcaption>}
-                      </figure>
-                    );
-                  }
-                  if (b.type === 'list' && Array.isArray(b.items)) {
-                    return (
-                      <ul key={i} className="list-disc space-y-1 pl-5">
-                        {b.items.map((item, j) => (
-                          <li key={j}>{String(item)}</li>
-                        ))}
-                      </ul>
-                    );
-                  }
-                  if (b.type === 'quote') {
-                    return (
-                      <blockquote key={i} className="border-l-4 border-blue-500 bg-slate-50 py-2 pl-4 italic text-slate-700">
-                        {bodyTxt}
-                      </blockquote>
-                    );
-                  }
-                  return <p key={i}>{bodyTxt}</p>;
-                })}
+            <div className="space-y-4">
+              {/* Preview Mode Switcher: Reader vs Real Website Template */}
+              <div className="clay-card flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode('reader')}
+                    className={`clay-btn px-3.5 py-1.5 text-xs ${
+                      previewMode === 'reader' ? 'clay-btn-primary' : 'clay-btn-soft'
+                    }`}
+                  >
+                    <Eye className="h-3.5 w-3.5" /> Xem nhanh (Reader)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadRealTemplatePreview()}
+                    className={`clay-btn px-3.5 py-1.5 text-xs ${
+                      previewMode === 'template' ? 'clay-btn-sky' : 'clay-btn-soft'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Xem thử trên Template thật
+                  </button>
+                </div>
+
+                {previewMode === 'template' && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewDevice('desktop')}
+                      aria-label="Xem thử giao diện Desktop"
+                      className={`rounded-xl border-2 p-1.5 ${
+                        previewDevice === 'desktop' ? 'border-orange-400 bg-orange-50 text-orange-700' : 'border-orange-100 bg-white text-[#8A6450]'
+                      }`}
+                    >
+                      <Monitor className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewDevice('mobile')}
+                      aria-label="Xem thử giao diện Mobile"
+                      className={`rounded-xl border-2 p-1.5 ${
+                        previewDevice === 'mobile' ? 'border-orange-400 bg-orange-50 text-orange-700' : 'border-orange-100 bg-white text-[#8A6450]'
+                      }`}
+                    >
+                      <Smartphone className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void loadRealTemplatePreview()}
+                      className="clay-btn clay-btn-soft px-3 py-1 text-[11px]"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${templatePreviewLoading ? 'animate-spin' : ''}`} /> Làm mới
+                    </button>
+                  </div>
+                )}
               </div>
-            </article>
+
+              {previewMode === 'template' ? (
+                <div className="clay-card flex h-[62vh] w-full justify-center overflow-hidden bg-orange-100/50 p-2 dark:bg-[#14100E]">
+                  {templatePreviewLoading ? (
+                    <div className="flex h-full items-center gap-2 text-xs font-bold text-[#5C3D2E]">
+                      <Loader2 className="h-4 w-4 animate-spin text-orange-600" /> Đang render bài viết trên Template thật của website...
+                    </div>
+                  ) : templatePreviewHtml ? (
+                    <iframe
+                      title="Xem thử bài viết trên Template thật"
+                      srcDoc={templatePreviewHtml}
+                      className={`h-full rounded-2xl border-2 border-orange-200 bg-white shadow-sm transition-all ${
+                        previewDevice === 'mobile' ? 'w-[390px]' : 'w-full'
+                      }`}
+                    />
+                  ) : (
+                    <div className="flex h-full items-center text-xs font-semibold text-[#8A6450]">
+                      Không tải được bản xem thử Template thật. Hãy kiểm tra cấu hình Template Studio của website này.
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <article className="clay-card mx-auto max-w-3xl space-y-4 p-6 lg:p-8">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-orange-600">{form.category || 'Tin tức'}</div>
+                  <h1 className="font-display text-2xl font-extrabold leading-snug text-[#2D1B12]">{form.title || '(Chưa có tiêu đề)'}</h1>
+                  <p className="text-base italic text-[#5C3D2E]">{form.excerpt}</p>
+                  {(form.featured_image_path || form.original_image_url) && (
+                    <figure>
+                      <img
+                        src={
+                          (form.featured_image_path || form.original_image_url).startsWith('/')
+                            ? `/api/templates/${encodeURIComponent(form.website_id)}/static/${(form.featured_image_path || form.original_image_url).replace(/^\/+/, '')}`
+                            : form.featured_image_path || form.original_image_url
+                        }
+                        alt={form.image_alt}
+                        className="w-full rounded-2xl border-2 border-orange-100 object-cover"
+                      />
+                      {form.image_caption && <figcaption className="mt-1.5 text-center text-xs text-[#8A6450]">{form.image_caption}</figcaption>}
+                    </figure>
+                  )}
+                  <div className="space-y-3 text-[15px] leading-relaxed text-[#2D1B12]">
+                    {blocks.map((b, i) => {
+                      const bodyTxt = String(b.text ?? b.content ?? '');
+                      if (b.type === 'heading') {
+                        return (
+                          <h2 key={i} className="font-display pt-2 text-lg font-extrabold text-[#2D1B12]">
+                            {bodyTxt}
+                          </h2>
+                        );
+                      }
+                      if (b.type === 'image') {
+                        const rawImg = String(b.src || '');
+                        const imgSrc = rawImg.startsWith('/')
+                          ? `/api/templates/${encodeURIComponent(form.website_id)}/static/${rawImg.replace(/^\/+/, '')}`
+                          : rawImg;
+                        return (
+                          <figure key={i} className="my-3">
+                            <img src={imgSrc} alt={String(b.alt || '')} className="w-full rounded-2xl" />
+                            {Boolean(b.caption) && <figcaption className="mt-1 text-center text-xs text-[#8A6450]">{String(b.caption)}</figcaption>}
+                          </figure>
+                        );
+                      }
+                      if (b.type === 'list' && Array.isArray(b.items)) {
+                        return (
+                          <ul key={i} className="list-disc space-y-1 pl-5">
+                            {b.items.map((item, j) => (
+                              <li key={j}>{String(item)}</li>
+                            ))}
+                          </ul>
+                        );
+                      }
+                      if (b.type === 'quote') {
+                        return (
+                          <blockquote key={i} className="rounded-r-2xl border-l-4 border-orange-400 bg-orange-50/70 py-2.5 pl-4 italic text-[#5C3D2E]">
+                            {bodyTxt}
+                          </blockquote>
+                        );
+                      }
+                      return <p key={i}>{bodyTxt}</p>;
+                    })}
+                  </div>
+                </article>
+              )}
+            </div>
           )}
 
           {tab === 'json' && (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {form.validation_report && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs whitespace-pre-wrap text-amber-900">
+                <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-3.5 text-xs whitespace-pre-wrap text-amber-950">
                   <strong>Validation Report ({form.validation_status}):</strong>
                   {'\n'}
                   {form.validation_report}
                 </div>
               )}
-              <pre className="max-h-[55vh] overflow-auto rounded-lg bg-slate-900 p-4 text-xs text-emerald-300">
+              <details className="clay-card p-4">
+                <summary className="cursor-pointer text-xs font-extrabold text-[#2D1B12]">
+                  Chỉnh sửa Structured Content Blocks (JSON nâng cao) — bấm để mở
+                </summary>
+                <textarea
+                  rows={10}
+                  value={form.blocks_json}
+                  onChange={(e) => updateForm({ blocks_json: e.target.value })}
+                  className="mt-3 w-full rounded-2xl border-2 border-orange-200 bg-orange-50/40 px-3 py-2 font-mono text-xs"
+                />
+              </details>
+              <pre className="max-h-[55vh] overflow-auto rounded-2xl border-2 border-orange-200/40 bg-[#1A1412] p-4 text-xs text-emerald-300">
                 {universalJson || 'Đang tải...'}
               </pre>
             </div>

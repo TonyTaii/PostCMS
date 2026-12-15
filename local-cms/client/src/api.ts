@@ -266,13 +266,14 @@ export const api = {
   previewTemplateDraft: async (
     websiteId: string,
     target: 'post' | 'home' | 'archive',
-    draft: Partial<WebsiteTemplateRecord>,
-    source: 'auto' | 'bunny' | 'local' = 'bunny'
+    draft?: Partial<WebsiteTemplateRecord>,
+    source: 'auto' | 'bunny' | 'local' = 'bunny',
+    article?: Partial<ArticleRecord>
   ): Promise<string> => {
     const resp = await fetch(`/api/templates/${encodeURIComponent(websiteId)}/preview-draft/${target}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source, draft })
+      body: JSON.stringify({ source, ...(draft ? { draft } : {}), ...(article ? { article } : {}) })
     });
     if (!resp.ok) throw new Error(`Preview draft failed (HTTP ${resp.status})`);
     return resp.text();

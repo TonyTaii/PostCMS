@@ -628,9 +628,10 @@ app.post('/api/templates/:websiteId/preview-draft/:target', async (c) => {
   const body = (await c.req.json()) as {
     source?: 'auto' | 'bunny' | 'local';
     draft?: Partial<WebsiteTemplateRecord>;
+    article?: Partial<ArticleRecord>;
   };
   const preferSource = body.source === 'bunny' ? 'bunny' : body.source === 'local' ? 'local' : 'auto';
-  const html = renderTemplatePreview(websiteId, target, preferSource, body.draft);
+  const html = renderTemplatePreview(websiteId, target, preferSource, body.draft, body.article);
   return c.html(html);
 });
 

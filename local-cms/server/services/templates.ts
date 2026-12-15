@@ -2101,7 +2101,8 @@ export function renderTemplatePreview(
   websiteId: string,
   target: 'post' | 'home' | 'archive',
   preferSource: 'auto' | 'bunny' | 'local' = 'auto',
-  overrideTpl?: Partial<WebsiteTemplateRecord>
+  overrideTpl?: Partial<WebsiteTemplateRecord>,
+  articleOverride?: Partial<ArticleRecord>
 ): string {
   const site = getWebsite(websiteId);
   const baseTpl = getWebsiteTemplate(websiteId);
@@ -2185,10 +2186,17 @@ export function renderTemplatePreview(
     return rewritePreviewAssetUrls(injectBaseTag(html, baseTag), staticPrefix);
   }
 
-  const firstArticle = articles[0];
-  const sampleItem = indexItems[0];
+  const firstArticle = articleOverride
+    ? ({
+        ...(articles[0] || {}),
+        ...articleOverride,
+        website_id: websiteId
+      } as ArticleRecord)
+    : articles[0];
+  const sampleItem = articleOverride && firstArticle ? articleToIndexItem(firstArticle, site) : indexItems[0];
   const relatedHtml = indexItems
-    .slice(1, 1 + (tpl.related_limit || 4))
+    .filter((item) => !articleOverride?.slug || item.slug !== articleOverride.slug)
+    .slice(0, tpl.related_limit || 4)
     .map((item) => renderCard(cardTpl, item))
     .join('\n');
 
