@@ -69,6 +69,56 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getSettings: () => req<{ settings: PublicSettings }>('/api/settings'),
+  checkAppUpdate: (refresh = false) =>
+    req<{
+      info: {
+        currentVersion: string;
+        currentCommit: string;
+        mode: 'git' | 'packaged';
+        platform: string;
+        updateAvailable: boolean;
+        latestVersion: string;
+        latestCommit: string;
+        commitsBehind: number;
+        changelog: string[];
+        releaseUrl: string;
+        installerUrl: string;
+        installerName: string;
+        checkedAt: string;
+        note?: string;
+      };
+      job: {
+        state: 'idle' | 'checking' | 'updating' | 'ready_to_restart' | 'error';
+        progress: number;
+        step: string;
+        error: string;
+        downloadedInstallerPath?: string;
+        updatedAt: number;
+      };
+    }>(`/api/app/update/check${refresh ? '?refresh=1' : ''}`),
+  getAppUpdateStatus: () =>
+    req<{
+      job: {
+        state: 'idle' | 'checking' | 'updating' | 'ready_to_restart' | 'error';
+        progress: number;
+        step: string;
+        error: string;
+        downloadedInstallerPath?: string;
+        updatedAt: number;
+      };
+    }>('/api/app/update/status'),
+  applyAppUpdate: () =>
+    req<{
+      job: {
+        state: 'idle' | 'checking' | 'updating' | 'ready_to_restart' | 'error';
+        progress: number;
+        step: string;
+        error: string;
+        downloadedInstallerPath?: string;
+        updatedAt: number;
+      };
+    }>('/api/app/update/apply', { method: 'POST' }),
+  restartApp: () => req<{ mode: 'electron' | 'node'; message: string }>('/api/app/restart', { method: 'POST' }),
   saveSettings: (payload: Record<string, unknown>) =>
     req<{ settings: PublicSettings }>('/api/settings', { method: 'POST', body: JSON.stringify(payload) }),
   loadModels: (provider: string) => req<{ models: string[] }>(`/api/ai/models?provider=${encodeURIComponent(provider)}`),

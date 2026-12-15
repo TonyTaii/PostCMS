@@ -70,6 +70,7 @@ export function App() {
   const [busyState, setBusyState] = useState<{ text: string; progress?: number } | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [d1Sync, setD1Sync] = useState<Awaited<ReturnType<typeof api.getD1SyncStatus>>['status'] | null>(null);
+  const [appUpdate, setAppUpdate] = useState<Awaited<ReturnType<typeof api.checkAppUpdate>>['info'] | null>(null);
   const lastRemoteVersionRef = useRef<number>(0);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const onboardingCheckedRef = useRef(false);
@@ -147,6 +148,11 @@ export function App() {
       .then((res) => {
         if (res.settings?.workspaceRole) setWorkspaceRole(res.settings.workspaceRole);
       })
+      .catch(() => {});
+    // Non-blocking background check for new PostCMS Studio updates
+    void api
+      .checkAppUpdate(false)
+      .then((res) => setAppUpdate(res.info))
       .catch(() => {});
   }, [loadWebsites]);
 
@@ -920,6 +926,17 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {appUpdate?.updateAvailable && (
+              <button
+                type="button"
+                onClick={() => setView('settings')}
+                title={`Có bản cập nhật mới (${appUpdate.commitsBehind > 0 ? `${appUpdate.commitsBehind} commits` : `v${appUpdate.latestVersion}`}) — bấm để cập nhật trực tiếp trong app`}
+                className="clay-btn clay-btn-primary px-3 py-1 text-[11px]"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Cập nhật mới {appUpdate.commitsBehind > 0 ? `(+${appUpdate.commitsBehind})` : `v${appUpdate.latestVersion}`}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleManualD1Sync()}

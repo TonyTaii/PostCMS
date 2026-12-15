@@ -32,7 +32,15 @@ async function startBackend() {
   // Packaged app uses OS-standard writable userData folder (critical for macOS read-only .app bundles)
   if (app.isPackaged) {
     process.env.POSTCMS_DATA_DIR = app.getPath('userData');
+    process.env.POSTCMS_PACKAGED = '1';
   }
+  globalThis.__postcmsRelaunch = () => {
+    app.relaunch();
+    app.exit(0);
+  };
+  globalThis.__postcmsOpenPath = (filePath) => {
+    void shell.openPath(filePath);
+  };
   process.env.POSTCMS_CLIENT_DIST = path.resolve(__dirname, '..', 'dist');
   process.env.STATICPRESS_BIN = getStaticPressBinPath();
   process.env.POSTCMS_NO_AUTOSTART = '1';

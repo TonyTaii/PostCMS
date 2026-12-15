@@ -24,6 +24,12 @@ import {
   upsertWebsite
 } from './db.js';
 import { fetchAvailableModels } from './services/ai.js';
+import {
+  applyAppUpdateInApp,
+  checkForAppUpdate,
+  getAppUpdateJobStatus,
+  triggerAppRestart
+} from './services/appUpdater.js';
 import { crawlAndSynthesizeTemplateFromUrl, type CrawlTemplateRequest } from './services/templateCrawler.js';
 import {
   exportWorkspaceInviteToken,
@@ -171,6 +177,29 @@ app.post('/api/settings', async (c) => {
     }
   }
   return c.json({ ok: true, settings: getPublicSettings(), d1Sync: getD1SyncStatus() });
+});
+
+// --- IN-APP SELF-UPDATER (Git Fast-Forward + GitHub Releases) ---
+app.get('/api/app/update/check', async (c) => {
+  const refresh = c.req.query('refresh') === '1';
+  const info = await checkForAppUpdate(refresh);
+  return c.json({ ok: true, info, job: getAppUpdateJobStatus() });
+});
+
+app.get('/api/app/update/status', (c) => {
+  return c.json({ ok: true, job: getAppUpdateJobStatus() });
+});
+
+app.post('/api/app/update/apply', async (c) => {
+  assertAdmin('Cập nhật ứng dụng PostCMS');
+  const job = await applyAppUpdateInApp();
+  return c.json({ ok: job.state !== 'error', job, ...(job.error ? { error: job.error } : {}) });
+});
+
+app.post('/api/app/restart', (c) => {
+  assertAdmin('Khởi động lại ứng dụng PostCMS');
+  const res = triggerAppRestart();
+  return c.json({ ok: true, ...res });
 });
 
 // --- REALTIME D1 SYNC ---

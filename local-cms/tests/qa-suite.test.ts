@@ -413,7 +413,9 @@ describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', ()
         ['POST', '/api/templates/qa-site-1/publish-bunny', {}],
         ['POST', '/api/migration/execute', { websiteId: 'qa-site-1', items: [] }],
         ['POST', '/api/staticpress/export', { websiteId: 'qa-site-1', siteUrl: 'https://example.com', outputDir: 'C:/tmp' }],
-        ['POST', '/api/settings', { aiApiKey: 'stolen', publisherHmacSecret: 'hacked' }]
+        ['POST', '/api/settings', { aiApiKey: 'stolen', publisherHmacSecret: 'hacked' }],
+        ['POST', '/api/app/update/apply', {}],
+        ['POST', '/api/app/restart', {}]
       ];
       const bypassed: string[] = [];
       for (const [method, url, body] of checks) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, Crown, Mail, PenLine, Plus, RefreshCw, Save, Star, Trash2, UploadCloud, Users } from 'lucide-react';
+import { Activity, CheckCircle2, Crown, Download, ExternalLink, Mail, PenLine, Plus, RefreshCw, RotateCw, Save, Star, Trash2, UploadCloud, Users } from 'lucide-react';
 import type { PublicSettings } from '../../../server/types.js';
 import { api } from '../api.js';
 import { SmartAlert } from './SmartAlert.js';
@@ -24,6 +24,9 @@ export function SettingsView() {
   const [includeAiInToken, setIncludeAiInToken] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<Awaited<ReturnType<typeof api.checkAppUpdate>>['info'] | null>(null);
+  const [updateJob, setUpdateJob] = useState<Awaited<ReturnType<typeof api.getAppUpdateStatus>>['job'] | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   async function load() {
     const res = await api.getSettings();
@@ -31,8 +34,61 @@ export function SettingsView() {
     setHasUnsavedChanges(false);
   }
 
+  async function handleCheckUpdate(forceRefresh = false) {
+    setCheckingUpdate(true);
+    try {
+      const res = await api.checkAppUpdate(forceRefresh);
+      setUpdateInfo(res.info);
+      setUpdateJob(res.job);
+    } catch (err) {
+      setStatus(`Lỗi kiểm tra cập nhật: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
+  async function handleApplyUpdate() {
+    setUpdateJob({ state: 'updating', progress: 10, step: 'Đang bắt đầu cập nhật PostCMS Studio...', error: '', updatedAt: Date.now() });
+    const poller = setInterval(async () => {
+      try {
+        const st = await api.getAppUpdateStatus();
+        setUpdateJob(st.job);
+      } catch {
+        // ignore transient poll
+      }
+    }, 600);
+    try {
+      const res = await api.applyAppUpdate();
+      setUpdateJob(res.job);
+      if (res.job.state === 'ready_to_restart') {
+        setStatus('Đã cập nhật phiên bản mới thành công! Hãy bấm "Khởi động lại App ngay" để áp dụng.');
+      } else if (res.job.error) {
+        setStatus(`Lỗi cập nhật: ${res.job.error}`);
+      }
+    } catch (err) {
+      setStatus(`Lỗi cập nhật: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      clearInterval(poller);
+    }
+  }
+
+  async function handleRestartApp() {
+    try {
+      const res = await api.restartApp();
+      setStatus(res.message);
+      if (res.mode === 'node') {
+        setTimeout(() => {
+          window.location.reload();
+        }, 3000);
+      }
+    } catch (err) {
+      setStatus(`Lỗi khởi động lại: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   useEffect(() => {
     void load();
+    void handleCheckUpdate(false);
   }, []);
 
   useEffect(() => {
@@ -558,6 +614,126 @@ export function SettingsView() {
         <p className="text-[11px] text-slate-400">
           Sau khi thêm/đổi mặc định, bấm nút <strong>Lưu Settings</strong> ở góc trên bên phải để lưu vào SQLite.
         </p>
+      </section>
+
+      {/* In-App Self-Updater Card */}
+      <section className="clay-card space-y-3.5 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-base font-extrabold text-[#2D1B12]">5. Cập nhật ứng dụng trực tiếp (In-App Update)</h2>
+              {updateInfo && (
+                <span className="clay-pill border-orange-200 bg-orange-50 px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-orange-800">
+                  v{updateInfo.currentVersion}
+                  {updateInfo.currentCommit ? ` · #${updateInfo.currentCommit}` : ''}
+                </span>
+              )}
+              {updateInfo && (
+                <span
+                  className={`clay-pill inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-extrabold ${
+                    updateInfo.updateAvailable
+                      ? 'border-amber-300 bg-amber-50 text-amber-800'
+                      : 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                  }`}
+                >
+                  {updateInfo.updateAvailable ? (
+                    <>Có bản cập nhật mới!</>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-3 w-3" /> Đang ở bản mới nhất
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-xs font-medium text-[#8A6450]">
+              {updateInfo?.mode === 'git'
+                ? 'Chế độ Git Source: tự động tải commit mới từ GitHub (git pull --ff-only), build lại giao diện & server, sau đó khởi động lại ngay trong app.'
+                : 'Chế độ Desktop App: kiểm tra GitHub Releases và tải bộ cài đặt (.exe / .dmg) mới nhất trực tiếp trong ứng dụng.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={checkingUpdate || updateJob?.state === 'updating'}
+              onClick={() => void handleCheckUpdate(true)}
+              className="clay-btn clay-btn-soft px-3.5 py-1.5 text-xs disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} /> Kiểm tra cập nhật
+            </button>
+            {isAdmin && updateInfo?.updateAvailable && updateJob?.state !== 'ready_to_restart' && (
+              <button
+                type="button"
+                disabled={updateJob?.state === 'updating'}
+                onClick={() => void handleApplyUpdate()}
+                className="clay-btn clay-btn-primary px-4 py-1.5 text-xs disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {updateJob?.state === 'updating' ? 'Đang cập nhật...' : 'Cập nhật trực tiếp ngay'}
+              </button>
+            )}
+            {isAdmin && updateJob?.state === 'ready_to_restart' && (
+              <button
+                type="button"
+                onClick={() => void handleRestartApp()}
+                className="clay-btn clay-btn-mint px-4 py-1.5 text-xs"
+              >
+                <RotateCw className="h-3.5 w-3.5" /> Khởi động lại App ngay
+              </button>
+            )}
+            {updateInfo?.releaseUrl && (
+              <a
+                href={updateInfo.releaseUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="clay-btn clay-btn-soft px-3 py-1.5 text-xs"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> Releases
+              </a>
+            )}
+          </div>
+        </div>
+
+        {/* Live Update Progress Bar */}
+        {updateJob && (updateJob.state === 'updating' || updateJob.state === 'ready_to_restart' || updateJob.state === 'error') && (
+          <div
+            className={`rounded-2xl border-2 p-3.5 text-xs ${
+              updateJob.state === 'error'
+                ? 'border-rose-300 bg-rose-50 text-rose-900'
+                : updateJob.state === 'ready_to_restart'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                  : 'border-orange-200 bg-orange-50/70 text-[#2D1B12]'
+            }`}
+          >
+            <div className="flex items-center justify-between font-bold">
+              <span>{updateJob.step}</span>
+              {updateJob.state !== 'error' && <span>{updateJob.progress}%</span>}
+            </div>
+            {updateJob.state === 'updating' && (
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-orange-200/70">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-orange-400 to-orange-600 transition-all duration-300"
+                  style={{ width: `${updateJob.progress}%` }}
+                />
+              </div>
+            )}
+            {updateJob.error && <p className="mt-1 font-mono text-[11px] text-rose-700">{updateJob.error}</p>}
+          </div>
+        )}
+
+        {/* Changelog preview when updates are available */}
+        {updateInfo?.updateAvailable && updateInfo.changelog.length > 0 && (
+          <div className="rounded-2xl border-2 border-orange-100 bg-orange-50/40 p-3.5 text-xs dark:border-[#3A2D28] dark:bg-[#211916]">
+            <div className="mb-1.5 font-extrabold text-[#2D1B12]">
+              Thay đổi mới ({updateInfo.commitsBehind > 0 ? `${updateInfo.commitsBehind} commits mới` : `v${updateInfo.latestVersion}`}):
+            </div>
+            <ul className="space-y-1 font-mono text-[11px] text-[#5C3D2E]">
+              {updateInfo.changelog.map((line, i) => (
+                <li key={i} className="truncate">• {line}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       {/* About & Author */}
