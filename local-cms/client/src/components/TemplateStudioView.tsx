@@ -865,61 +865,124 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
       )}
       {!busy && msg && <SmartAlert message={msg} onDismiss={() => setMsg('')} compact />}
 
+      {/* 2 PRIMARY CREATION MODE TABS (Big Cards — Clearly Separate Guided 3-Step vs AI Crawl) */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => setStudioTab('workflow')}
+          className={`group flex items-start gap-3.5 rounded-2xl border-2 p-4 text-left transition ${
+            studioTab === 'workflow'
+              ? 'border-slate-900 bg-white shadow-md ring-2 ring-slate-900/10 dark:border-indigo-400 dark:ring-indigo-500/20'
+              : 'border-slate-200 bg-white/80 hover:border-slate-300 hover:bg-white'
+          }`}
+        >
+          <div
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition ${
+              studioTab === 'workflow'
+                ? 'bg-slate-900 text-white shadow-xs dark:bg-indigo-600'
+                : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
+            }`}
+          >
+            <Compass className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-extrabold text-slate-900">1. Quy trình 3 Bước (Từ Web gốc)</span>
+              {stage === 'ready' ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                  <CheckCircle2 className="h-3 w-3" /> Đã hoàn thiện
+                </span>
+              ) : stage === 'need_extract' ? (
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
+                  Bước 1/3: Tách Shell gốc
+                </span>
+              ) : (
+                <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[10px] font-bold text-sky-900">
+                  Bước 2/3: Chọn Preset
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              Giữ nguyên <strong>Header, Footer, Font &amp; CSS</strong> từ Static Local hoặc Bunny Storage rồi ghép Preset cho phần bài viết / tin tức còn thiếu.
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStudioTab('crawler')}
+          className={`group flex items-start gap-3.5 rounded-2xl border-2 p-4 text-left transition ${
+            studioTab === 'crawler'
+              ? 'border-indigo-600 bg-indigo-50/40 shadow-md ring-2 ring-indigo-500/15'
+              : 'border-slate-200 bg-white/80 hover:border-indigo-300 hover:bg-indigo-50/20'
+          }`}
+        >
+          <div
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition ${
+              studioTab === 'crawler'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-100'
+            }`}
+          >
+            <Globe className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-extrabold text-slate-900">2. AI Crawl Web mẫu (Từ URL bất kỳ)</span>
+              {crawlDraftTpl ? (
+                <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-[10px] font-bold text-purple-800">
+                  🟣 Có bản nháp chưa duyệt
+                </span>
+              ) : (
+                <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                  ✨ Xem thử an toàn
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              Dán link website tham khảo (Static / WordPress / React / Next.js) để AI tổng hợp <strong>bản nháp độc lập</strong> — không làm thay đổi trang đang Live cho đến khi bạn xác nhận.
+            </p>
+          </div>
+        </button>
+      </div>
+
       {/* Main Workspace */}
       <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
-        {/* Clean 4-Tab Bar */}
+        {/* Secondary Utility Bar (Preview / Source / Library + Source Status) */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-slate-50/80 px-4 py-2">
-          <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
-            <button
-              onClick={() => setStudioTab('workflow')}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                studioTab === 'workflow' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Compass className="h-3.5 w-3.5" />
-              Quy trình 3 Bước
-              {stage !== 'ready' && (
-                <span className="ml-0.5 h-2 w-2 rounded-full bg-amber-400" />
-              )}
-            </button>
-            <button
-              onClick={() => setStudioTab('crawler')}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                studioTab === 'crawler' ? 'bg-indigo-600 text-white shadow-xs' : 'text-indigo-700 hover:bg-indigo-50'
-              }`}
-            >
-              <Globe className="h-3.5 w-3.5" />
-              AI Crawl Web mẫu
-            </button>
-            <button
-              onClick={() => {
-                setPreviewMode('live');
-                setStudioTab('preview');
-                setPreviewNonce((n) => n + 1);
-              }}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                studioTab === 'preview' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {stage !== 'ready' ? <Lock className="h-3 w-3 text-amber-500" /> : <Eye className="h-3.5 w-3.5" />}
-              Xem thử Live
-            </button>
-            <button
-              onClick={() => setStudioTab('source')}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                studioTab === 'source' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Code2 className="h-3.5 w-3.5" /> Source HTML
-            </button>
-            <button
-              onClick={() => setStudioTab('library')}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                studioTab === 'library' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Library className="h-3.5 w-3.5" /> Thư viện &amp; Gán Site ({library.length})
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Công cụ:</span>
+            <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
+              <button
+                onClick={() => {
+                  setPreviewMode('live');
+                  setStudioTab('preview');
+                  setPreviewNonce((n) => n + 1);
+                }}
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                  studioTab === 'preview' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {stage !== 'ready' ? <Lock className="h-3 w-3 text-amber-500" /> : <Eye className="h-3.5 w-3.5" />}
+                Xem thử Live
+              </button>
+              <button
+                onClick={() => setStudioTab('source')}
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                  studioTab === 'source' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Code2 className="h-3.5 w-3.5" /> Source HTML
+              </button>
+              <button
+                onClick={() => setStudioTab('library')}
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                  studioTab === 'library' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Library className="h-3.5 w-3.5" /> Thư viện &amp; Gán Site ({library.length})
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 text-[11px] text-slate-500">
