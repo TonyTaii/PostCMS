@@ -1840,19 +1840,38 @@ function renderArchivePages(params: {
   margin: 4px 0 !important;
   text-decoration: none !important;
 }
+.elementor-posts-container.elementor-grid > *:hover h2,
+.elementor-posts-container.elementor-grid > *:hover h2 a,
+.elementor-posts-container.elementor-grid > *:hover h3,
+.elementor-posts-container.elementor-grid > *:hover h3 a,
 .elementor-posts-container.elementor-grid h2 a:hover,
 .elementor-posts-container.elementor-grid h3 a:hover,
+.elementor-posts-container.elementor-grid h4 a:hover,
+.elementor-loop-container.elementor-grid > *:hover h2,
+.elementor-loop-container.elementor-grid > *:hover h2 a,
+.elementor-loop-container.elementor-grid > *:hover h3,
+.elementor-loop-container.elementor-grid > *:hover h3 a,
+.elementor-loop-container.elementor-grid h2 a:hover,
+.elementor-loop-container.elementor-grid h3 a:hover,
+.pcms-archive-grid > *:hover h2,
+.pcms-archive-grid > *:hover h2 a,
+.pcms-archive-grid > *:hover h3,
+.pcms-archive-grid > *:hover h3 a,
 .pcms-archive-grid h2 a:hover,
 .pcms-archive-grid h3 a:hover {
-  color: var(--e-global-color-primary, #1b4332) !important;
+  color: #1b4332 !important;
+  text-decoration: underline !important;
 }
 .elementor-posts-container.elementor-grid h5,
 .elementor-posts-container.elementor-grid h5 a,
+.elementor-posts-container.elementor-grid h5 a:hover,
 .elementor-loop-container.elementor-grid h5,
 .elementor-loop-container.elementor-grid h5 a,
+.elementor-loop-container.elementor-grid h5 a:hover,
 .pcms-archive-grid h5,
-.pcms-archive-grid h5 a {
-  color: var(--e-global-color-primary, #1b4332) !important;
+.pcms-archive-grid h5 a,
+.pcms-archive-grid h5 a:hover {
+  color: #1b4332 !important;
   font-size: 12px !important;
   font-weight: 700 !important;
   line-height: 1.3 !important;
