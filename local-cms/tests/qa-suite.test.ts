@@ -198,6 +198,34 @@ describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', ()
     const html = await previewResp.text();
     assert.ok(html.includes('Tiêu đề xem trước thật trên Template'), 'Article title must render in preview');
     assert.ok(html.includes('Đoạn nội dung xem thử trực tiếp.'), 'Article body must render in preview');
+
+    // Regression: Applying a Preset must use site's own homepage shell (NEVER stale Elysian archive/post shell),
+    // normalize relative wp-content paths to /wp-content/..., and preserve <style>/<link> after <footer>
+    await apiJson('/api/templates/qa-site-1', {
+      method: 'PUT',
+      body: JSON.stringify({
+        home_template_html:
+          '<!DOCTYPE html><html><head><title>Park</title><link rel="stylesheet" href="wp-content/themes/park/style.css"></head><body><header><img src="wp-content/uploads/park-logo.png">PARK HEADER</header><main>{{NEWS_GRID_CARDS}}</main><footer>PARK FOOTER</footer><style>.park-footer-css{color:red}</style></body></html>',
+        post_template_html:
+          '<!DOCTYPE html><html><head><title>Old</title></head><body><header>ELYSIAN OLD HEADER</header><main>{{POST_CONTENT}}</main><footer>ELYSIAN OLD FOOTER</footer></body></html>',
+        archive_template_html:
+          '<!DOCTYPE html><html><head><title>Old</title></head><body><header>ELYSIAN OLD HEADER</header><main>{{ARCHIVE_GRID_CARDS}}</main><footer>ELYSIAN OLD FOOTER</footer></body></html>'
+      })
+    });
+    const presetRes = await apiJson<{
+      template: { post_template_html: string; archive_template_html: string };
+    }>('/api/templates/qa-site-1/apply-preset', {
+      method: 'POST',
+      body: JSON.stringify({ presetId: 'modern_magazine', scope: 'both' })
+    });
+    assert.equal(presetRes.status, 200);
+    for (const rendered of [presetRes.data.template.post_template_html, presetRes.data.template.archive_template_html]) {
+      assert.ok(!rendered.includes('ELYSIAN OLD'), 'Must never leak old Elysian header/footer into preset');
+      assert.ok(rendered.includes('PARK HEADER') && rendered.includes('PARK FOOTER'), 'Must preserve site own header/footer');
+      assert.ok(rendered.includes('href="/wp-content/themes/park/style.css"'), 'Relative CSS path must be root-relative');
+      assert.ok(rendered.includes('src="/wp-content/uploads/park-logo.png"'), 'Relative image path must be root-relative');
+      assert.ok(rendered.includes('.park-footer-css'), 'Stylesheet/style tags after <footer> must be preserved');
+    }
   });
 
   test('TC-06: Settings save & mask secrets (never expose plaintext API key)', async () => {

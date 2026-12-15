@@ -1559,27 +1559,38 @@ export function applyPresetWithStaticShell(
   const homePath = folder ? path.join(folder, 'index.html') : '';
   const homeRawHtml = homePath && fs.existsSync(homePath) ? fs.readFileSync(homePath, 'utf8') : '';
 
-  // For child post pages, ALWAYS prefer extracting Header/Footer/Head shell from a subpage (NOT homepage)
-  // because many WP themes only apply transparent on-top header CSS on the homepage!
+  // Prefer an ORIGINAL (non-PostCMS-generated) subpage if available in StaticPress manifest;
+  // otherwise ALWAYS prefer the website's own homepage (homeRawHtml / tpl.home_template_html)
+  // so stale post/archive templates (e.g. copied from another website) can NEVER hijack Header/Footer!
+  const isPostCmsGeneratedHtml = (h: string) =>
+    /pcms-post-shell|pcms-post-lux|pcms-post-classic|pcms-post-compact|pcms-archive-shell|pcms-card-elysian/i.test(h);
+
   let subpageRelUsed = '';
   let postShellSourceHtml = '';
   if (folder && fs.existsSync(folder)) {
     const manifest = readStaticPressManifest(folder);
     const manifestSample = (manifest?.samplePostPath || '').replace(/^\/+/, '');
     if (manifestSample && fs.existsSync(path.join(folder, manifestSample))) {
-      subpageRelUsed = manifestSample;
-      postShellSourceHtml = fs.readFileSync(path.join(folder, manifestSample), 'utf8');
-    } else {
+      const cand = fs.readFileSync(path.join(folder, manifestSample), 'utf8');
+      if (cand && !isPostCmsGeneratedHtml(cand)) {
+        subpageRelUsed = manifestSample;
+        postShellSourceHtml = cand;
+      }
+    }
+    if (!postShellSourceHtml) {
       const detectedSubpage = findFirstSamplePostHtml(folder);
       if (detectedSubpage && fs.existsSync(path.join(folder, detectedSubpage))) {
-        subpageRelUsed = detectedSubpage;
-        postShellSourceHtml = fs.readFileSync(path.join(folder, detectedSubpage), 'utf8');
+        const cand = fs.readFileSync(path.join(folder, detectedSubpage), 'utf8');
+        if (cand && !isPostCmsGeneratedHtml(cand)) {
+          subpageRelUsed = detectedSubpage;
+          postShellSourceHtml = cand;
+        }
       }
     }
   }
-  // Ensure postShellSourceHtml preserves original Header/Footer/CSS/Font even when current templates are shell placeholders
+  // Always prioritize the website's own homepage shell BEFORE stale post/archive templates!
   if (!postShellSourceHtml) {
-    const candidates = [homeRawHtml, tpl.archive_template_html, tpl.post_template_html, tpl.home_template_html];
+    const candidates = [homeRawHtml, tpl.home_template_html, tpl.post_template_html, tpl.archive_template_html];
     postShellSourceHtml =
       candidates.find((h) => h && /<header\b|elementor-location-header|<footer\b|wp-content/i.test(h)) ||
       candidates.find((h) => Boolean(h)) ||
@@ -1687,6 +1698,16 @@ ${responsiveHeaderOffsetSnippet}
   return { template: saved, report: notes, workflow: analyzeWebsiteTemplateWorkflow(websiteId) };
 }
 
+function normalizeShellAssetPaths(fragment: string): string {
+  if (!fragment) return '';
+  // Convert relative wp-content/wp-includes/assets/media paths (e.g. "wp-content/...", "./assets/...", "../wp-content/...")
+  // to root-relative "/wp-content/..." so child post & archive pages at /tin-tuc/... NEVER 404 their CSS, fonts, or logos!
+  return fragment.replace(
+    /(\b(?:href|src|data-src|data-lazy-src)\s*=\s*["'])(?:\.\.?\/)*(wp-content|wp-includes|assets|media)\//gi,
+    '$1/$2/'
+  );
+}
+
 function extractSiteShell(html: string) {
   if (!html || !/<head\b/i.test(html)) {
     return { hasShell: false, headWithSeoSlot: '', bodyOpenTag: '<body>', headerHtml: '', footerHtml: '', trailingScripts: '' };
@@ -1703,6 +1724,7 @@ function extractSiteShell(html: string) {
   if (!headWithSeoSlot.includes('{{SEO_HEAD}}')) {
     headWithSeoSlot = headWithSeoSlot.replace(/<\/head>/i, '  {{SEO_HEAD}}\n</head>');
   }
+  headWithSeoSlot = normalizeShellAssetPaths(headWithSeoSlot);
 
   const bodyOpenM = html.match(/<body\b[^>]*>/i);
   const bodyOpenTag = bodyOpenM ? bodyOpenM[0] : '<body>';
@@ -1711,20 +1733,23 @@ function extractSiteShell(html: string) {
   const headerSpan =
     findBalancedSpan(html, /<(?:div|header)\b[^>]*data-elementor-type=["']header["'][^>]*>/i) ||
     findBalancedSpan(html, /<header\b[^>]*>/i);
-  const headerHtml = headerSpan ? html.slice(headerSpan.start, headerSpan.end) : '';
+  const headerHtml = normalizeShellAssetPaths(headerSpan ? html.slice(headerSpan.start, headerSpan.end) : '');
 
   // Extract Elementor footer or semantic <footer>
   const footerSpan =
     findBalancedSpan(html, /<(?:div|footer)\b[^>]*data-elementor-type=["']footer["'][^>]*>/i) ||
     findBalancedSpan(html, /<footer\b[^>]*>/i);
-  const footerHtml = footerSpan ? html.slice(footerSpan.start, footerSpan.end) : '';
+  const footerHtml = normalizeShellAssetPaths(footerSpan ? html.slice(footerSpan.start, footerSpan.end) : '');
 
-  // Keep scripts after footer so menus/animations keep working
+  // Keep stylesheets, inline styles, AND scripts after footer so WP/Elementor footer & menu CSS/JS keep working!
   let trailingScripts = '';
   if (footerSpan) {
     const afterFooter = html.slice(footerSpan.end).replace(/<\/body>[\s\S]*$/i, '');
-    const scripts = afterFooter.match(/<script\b[\s\S]*?<\/script>/gi) || [];
-    trailingScripts = scripts.join('\n');
+    const trailingAssets =
+      afterFooter.match(
+        /<link\b[^>]*rel=["']stylesheet["'][^>]*>|<style\b[\s\S]*?<\/style>|<script\b[\s\S]*?<\/script>/gi
+      ) || [];
+    trailingScripts = normalizeShellAssetPaths(trailingAssets.join('\n'));
   }
 
   return {
