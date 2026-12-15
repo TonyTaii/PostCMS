@@ -56,7 +56,7 @@
         }
       ],
       "icon": "../staticpress-engine/assets/icon.ico",
-      "artifactName": "PostCMS-Studio-${version}-win-${arch}-${target}.${ext}",
+      "artifactName": "PostCMS-Studio-${version}-win-${arch}.${ext}",
       "extraResources": [
         {
           "from": "../staticpress-engine/target/release/StaticPress.exe",
@@ -65,10 +65,14 @@
       ]
     },
     "nsis": {
+      "artifactName": "PostCMS-Studio-${version}-win-${arch}-Setup.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
+    },
+    "portable": {
+      "artifactName": "PostCMS-Studio-${version}-win-${arch}-Portable.${ext}"
     },
     "mac": {
       "category": "public.app-category.developer-tools",
