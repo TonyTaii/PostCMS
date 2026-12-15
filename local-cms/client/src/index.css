@@ -60,6 +60,11 @@ html.dark {
     color: var(--text-primary);
   }
 
+  h1, h2, h3, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.02em;
+  }
+
   code, pre, .font-mono {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   }
@@ -83,6 +88,37 @@ html.dark {
     outline-offset: 2px !important;
     box-shadow: 0 0 0 4px var(--ring-focus);
   }
+}
+
+/* Commercial Ambient Canvas, Frosted Topbar & Hero Surface (UI/UX Pro Max) */
+.pcms-canvas-bg {
+  background-color: var(--surface-canvas);
+  background-image:
+    radial-gradient(at 92% 4%, rgba(99, 102, 241, 0.09) 0px, transparent 42%),
+    radial-gradient(at 8% 96%, rgba(168, 85, 247, 0.06) 0px, transparent 42%);
+}
+html.dark .pcms-canvas-bg {
+  background-color: var(--surface-canvas);
+  background-image:
+    radial-gradient(at 92% 4%, rgba(99, 102, 241, 0.16) 0px, transparent 45%),
+    radial-gradient(at 8% 96%, rgba(168, 85, 247, 0.09) 0px, transparent 45%);
+}
+
+.pcms-topbar {
+  background-color: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+html.dark .pcms-topbar {
+  background-color: rgba(15, 23, 42, 0.82);
+}
+
+.pcms-hero-card {
+  background: linear-gradient(135deg, #ffffff 0%, #f5f7ff 58%, #eef2ff 100%);
+  box-shadow: var(--shadow-card);
+}
+html.dark .pcms-hero-card {
+  background: linear-gradient(135deg, #111827 0%, #141d34 58%, #1c1f40 100%);
 }
 
 /* Respect OS reduced-motion preference (UI/UX Pro Max Priority #7) */

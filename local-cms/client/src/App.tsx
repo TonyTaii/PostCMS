@@ -684,7 +684,91 @@ export function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex flex-1 flex-col overflow-hidden">
+      <main className="pcms-canvas-bg flex flex-1 flex-col overflow-hidden">
+        {/* Commercial Frosted Top Header Bar */}
+        <header className="pcms-topbar sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 px-6 dark:border-slate-800/80">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <span className="font-semibold text-slate-400">PostCMS Studio</span>
+            <span className="text-slate-300 dark:text-slate-600">/</span>
+            <span className="truncate font-bold text-slate-900 dark:text-white">
+              {view === 'dashboard'
+                ? 'Tổng quan Newsroom'
+                : view === 'project'
+                  ? activeSite?.website_name || 'Quản lý bài viết'
+                  : view === 'websites'
+                    ? 'Quản lý Websites'
+                    : view === 'staticpress'
+                      ? 'Convert WP → Static'
+                      : view === 'templates'
+                        ? 'Template Studio'
+                        : view === 'migration'
+                          ? 'WP / Static Migration'
+                          : view === 'batches'
+                            ? 'Publish Queue'
+                            : view === 'logs'
+                              ? 'Lịch sử Publish'
+                              : 'Cài đặt & Keys'}
+            </span>
+            {view === 'project' && activeSite && (
+              <span className="hidden rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 sm:inline-block">
+                {activeSite.website_id}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleManualD1Sync()}
+              disabled={!d1Sync?.configured || d1Sync?.syncing}
+              title={
+                d1Sync?.configured
+                  ? `Cloudflare D1 Realtime Sync (${d1Sync.clientId}). Bấm để đồng bộ ngay.`
+                  : 'Chưa nối Cloudflare D1'
+              }
+              className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:border-indigo-300 disabled:opacity-70 sm:inline-flex"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  d1Sync?.syncing
+                    ? 'animate-ping bg-sky-500'
+                    : d1Sync?.lastError
+                      ? 'bg-amber-500'
+                      : d1Sync?.configured
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-400'
+                }`}
+              />
+              <span>
+                {d1Sync?.syncing
+                  ? 'Đang đồng bộ D1...'
+                  : d1Sync?.configured
+                    ? `Cloud D1${d1Sync.pendingPushCount > 0 ? ` · ${d1Sync.pendingPushCount} chờ` : ' · Synced'}`
+                    : 'Local Mode'}
+              </span>
+            </button>
+
+            <span
+              className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold md:inline-flex ${
+                isAdmin ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/80' : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80'
+              }`}
+            >
+              {isAdmin ? <Crown className="h-3 w-3" /> : <PenLine className="h-3 w-3" />}
+              {isAdmin ? 'Admin' : 'Editor'}
+            </span>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Chuyển sang Giao diện Sáng' : 'Chuyển sang Giao diện Tối'}
+              title={theme === 'dark' ? 'Giao diện Sáng (Light Mode)' : 'Giao diện Tối (Dark Mode)'}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-2xs transition hover:border-indigo-300 hover:text-indigo-600"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-indigo-600" />}
+            </button>
+          </div>
+        </header>
+
         {/* Progress bar when busy (using PostCMS animated brand spinner!) */}
         {busyState && (
           <div className="border-b border-indigo-200 bg-indigo-50/90 px-6 py-2.5 dark:border-indigo-500/30 dark:bg-indigo-950/60">
@@ -707,26 +791,74 @@ export function App() {
         <div className="flex-1 overflow-y-auto">
           {/* DASHBOARD */}
           {view === 'dashboard' && (
-            <div className="mx-auto max-w-6xl space-y-6 p-8">
-              <div className="flex items-end justify-between">
-                <div>
-                  <h1 className="text-2xl font-bold tracking-tight text-slate-900">Tổng quan Newsroom</h1>
-                  <p className="mt-1 text-sm text-slate-500">Quản lý nội dung, biên tập AI và xuất bản đa website tốc độ cao.</p>
+            <div className="mx-auto max-w-[1360px] space-y-6 p-6">
+              {/* Commercial Hero Header Card */}
+              <div className="pcms-hero-card relative overflow-hidden rounded-2xl border border-indigo-200/70 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600/10 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                      <Sparkles className="h-3 w-3" /> PostCMS Studio · AI Newsroom &amp; StaticPress
+                    </div>
+                    <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+                      Tổng quan hệ thống xuất bản
+                    </h1>
+                    <p className="max-w-2xl text-xs leading-relaxed text-slate-600">
+                      Quản lý đồng bộ <strong>{totalKpis.sites}</strong> dự án website, biên tập AI chuẩn SEO, đồng bộ thời gian thực qua Cloudflare D1 và xuất bản tốc độ cao lên Bunny CDN.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {isAdmin && (
+                      <button
+                        onClick={() => setView('staticpress')}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-indigo-300 hover:text-indigo-700"
+                      >
+                        <Zap className="h-3.5 w-3.5 text-indigo-600" /> Convert WP → Static
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setView('websites')}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+                    >
+                      <Plus className="h-4 w-4" /> Quản lý Websites
+                    </button>
+                  </div>
                 </div>
-                <button
-                  onClick={() => setView('websites')}
-                  className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-slate-800"
-                >
-                  <Plus className="h-4 w-4" /> Quản lý Websites
-                </button>
               </div>
 
               {/* KPI Strip */}
               <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-                <KpiCard label="Website Dự án" value={totalKpis.sites} accent="text-slate-900" sub="Đang hoạt động" />
-                <KpiCard label="Tổng bài viết" value={totalKpis.total} accent="text-indigo-600" sub={`${totalKpis.approved} bài chờ xuất bản`} />
-                <KpiCard label="Đã xuất bản" value={totalKpis.published} accent="text-emerald-600" sub="Live trên CDN / GitHub" />
-                <KpiCard label="Bài lỗi / Cần sửa" value={totalKpis.errors} accent={totalKpis.errors > 0 ? 'text-rose-600' : 'text-slate-400'} sub="Kiểm tra Validation" />
+                <KpiCard
+                  label="Website Dự án"
+                  value={totalKpis.sites}
+                  accent="text-slate-900"
+                  sub="Đang hoạt động"
+                  icon={<Globe className="h-4.5 w-4.5 text-indigo-600" />}
+                  iconBg="bg-indigo-50"
+                />
+                <KpiCard
+                  label="Tổng bài viết"
+                  value={totalKpis.total}
+                  accent="text-indigo-600"
+                  sub={`${totalKpis.approved} bài chờ xuất bản`}
+                  icon={<FileText className="h-4.5 w-4.5 text-sky-600" />}
+                  iconBg="bg-sky-50"
+                />
+                <KpiCard
+                  label="Đã xuất bản Live"
+                  value={totalKpis.published}
+                  accent="text-emerald-600"
+                  sub="Live trên Bunny CDN / GitHub"
+                  icon={<CheckCircle2 className="h-4.5 w-4.5 text-emerald-600" />}
+                  iconBg="bg-emerald-50"
+                />
+                <KpiCard
+                  label="Bài lỗi / Cần sửa"
+                  value={totalKpis.errors}
+                  accent={totalKpis.errors > 0 ? 'text-rose-600' : 'text-slate-400'}
+                  sub="Kiểm tra Validation"
+                  icon={<AlertCircle className={`h-4.5 w-4.5 ${totalKpis.errors > 0 ? 'text-rose-600' : 'text-slate-400'}`} />}
+                  iconBg={totalKpis.errors > 0 ? 'bg-rose-50' : 'bg-slate-100'}
+                />
               </div>
 
               {/* Project Cards */}
@@ -1548,12 +1680,29 @@ export function App() {
   );
 }
 
-function KpiCard({ label, value, accent, sub }: { label: string; value: number; accent: string; sub: string }) {
+function KpiCard({
+  label,
+  value,
+  accent,
+  sub,
+  icon,
+  iconBg = 'bg-slate-100'
+}: {
+  label: string;
+  value: number;
+  accent: string;
+  sub: string;
+  icon?: React.ReactNode;
+  iconBg?: string;
+}) {
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
-      <div className="text-xs font-semibold text-slate-500">{label}</div>
-      <div className={`mt-2 text-3xl font-extrabold tracking-tight ${accent}`}>{value}</div>
-      <div className="mt-1 text-[11px] text-slate-400">{sub}</div>
+    <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs transition duration-150 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-semibold text-slate-500">{label}</div>
+        {icon && <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${iconBg}`}>{icon}</div>}
+      </div>
+      <div className={`mt-2.5 text-3xl font-extrabold tracking-tight tabular-nums ${accent}`}>{value}</div>
+      <div className="mt-1 text-xs text-slate-400">{sub}</div>
     </div>
   );
 }
