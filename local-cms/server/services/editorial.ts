@@ -68,13 +68,13 @@ export async function generateArticle(
     `Rewrite Mode: ${mode}`,
     mode === 'rewrite'
       ? [
-          `Editorial Tone / Style: ${tone}`,
-          'STRICT REWRITE REQUIREMENTS:',
-          '- You MUST write a genuinely NEW, compelling headline (DO NOT copy or lightly tweak the original headline verbatim).',
-          '- Create a matching NEW SEO slug from the new headline.',
-          '- Completely rewrite the lead paragraph, subheadings, and body sentences with fresh structure, transitions, and phrasing in the requested editorial tone.',
-          '- Preserve 100% of factual numbers, dates, project names, locations, and quotes accurately — never fabricate facts.'
-        ].join('\n')
+        `Editorial Tone / Style: ${tone}`,
+        'STRICT REWRITE REQUIREMENTS:',
+        '- You MUST write a genuinely NEW, compelling headline (DO NOT copy or lightly tweak the original headline verbatim).',
+        '- Create a matching NEW SEO slug from the new headline.',
+        '- Completely rewrite the lead paragraph, subheadings, and body sentences with fresh structure, transitions, and phrasing in the requested editorial tone.',
+        '- Preserve 100% of factual numbers, dates, project names, locations, and quotes accurately — never fabricate facts.'
+      ].join('\n')
       : 'Preserve source wording faithfully (no rewrite).',
     isReRewrite
       ? 'This is a RE-REWRITE: choose a distinctly different angle, brand-new headline, and freshly restructured paragraphs.'
@@ -96,14 +96,22 @@ export async function generateArticle(
   const out = await callAiJson<AiArticleOutput>(systemPrompt, userPrompt);
   const title = (out.title || row.title || 'Untitled Article').trim();
   const slug = slugify(out.slug || title);
-  const blocks = (Array.isArray(out.blocks) ? out.blocks : []).map((raw) => {
-    const b = { ...raw };
-    if (!b.text && typeof b.content === 'string') {
-      b.text = b.content;
-      delete b.content;
-    }
-    return b;
-  });
+  const blocks = (Array.isArray(out.blocks) ? out.blocks : [])
+    .map((raw) => {
+      const b = { ...raw };
+      if (!b.text && typeof b.content === 'string') {
+        b.text = b.content;
+        delete b.content;
+      }
+      return b;
+    })
+    .filter((b) => {
+      if (String(b.type || '') === 'image') {
+        const src = String(b.src || '').trim();
+        return Boolean(src) && !isLikelyJunkImageUrl(src);
+      }
+      return true;
+    });
 
   const firstCandidate = candidates[0];
   const featMeta = out.featuredImage || {};
@@ -335,13 +343,13 @@ export async function rewriteDraftInMemory(input: RewriteDraftInput) {
     `Rewrite Mode: ${mode}`,
     mode === 'rewrite'
       ? [
-          `Editorial Tone / Style: ${tone}`,
-          'STRICT REWRITE REQUIREMENTS:',
-          '- You MUST write a genuinely NEW, compelling headline (DO NOT copy or lightly tweak the original headline verbatim).',
-          '- Create a matching NEW SEO slug from the new headline.',
-          '- Completely rewrite the lead paragraph, subheadings, and body sentences with fresh structure, transitions, and phrasing in the requested editorial tone.',
-          '- Preserve 100% of factual numbers, dates, project names, locations, and quotes accurately — never fabricate facts.'
-        ].join('\n')
+        `Editorial Tone / Style: ${tone}`,
+        'STRICT REWRITE REQUIREMENTS:',
+        '- You MUST write a genuinely NEW, compelling headline (DO NOT copy or lightly tweak the original headline verbatim).',
+        '- Create a matching NEW SEO slug from the new headline.',
+        '- Completely rewrite the lead paragraph, subheadings, and body sentences with fresh structure, transitions, and phrasing in the requested editorial tone.',
+        '- Preserve 100% of factual numbers, dates, project names, locations, and quotes accurately — never fabricate facts.'
+      ].join('\n')
       : 'Preserve source wording faithfully (no rewrite).',
     isReRewrite
       ? 'This is a RE-REWRITE: choose a distinctly different angle, brand-new headline, and freshly restructured paragraphs.'
@@ -364,14 +372,22 @@ export async function rewriteDraftInMemory(input: RewriteDraftInput) {
   const excerpt = (out.excerpt || '').trim();
   const category = (out.category || input.category || 'Tin tức').trim();
   const tags = Array.isArray(out.tags) ? out.tags.join(', ') : input.tags || '';
-  const blocks = (Array.isArray(out.blocks) ? out.blocks : []).map((raw) => {
-    const b = { ...raw };
-    if (!b.text && typeof b.content === 'string') {
-      b.text = b.content;
-      delete b.content;
-    }
-    return b;
-  });
+  const blocks = (Array.isArray(out.blocks) ? out.blocks : [])
+    .map((raw) => {
+      const b = { ...raw };
+      if (!b.text && typeof b.content === 'string') {
+        b.text = b.content;
+        delete b.content;
+      }
+      return b;
+    })
+    .filter((b) => {
+      if (String(b.type || '') === 'image') {
+        const src = String(b.src || '').trim();
+        return Boolean(src) && !isLikelyJunkImageUrl(src);
+      }
+      return true;
+    });
 
   const rewrittenMap = new Map<string, { filename?: string; alt?: string; caption?: string }>();
   for (const ri of out.rewrittenImages || []) {

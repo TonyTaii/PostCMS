@@ -171,9 +171,9 @@ app.post('/api/settings', async (c) => {
     const isFreshJoin = !hasEverSyncedD1() && listWebsites().length === 0;
     if (isFreshJoin) {
       clearAllSyncOutbox();
-      void syncWithD1Now(true, { pullOnly: true }).catch(() => {});
+      void syncWithD1Now(true, { pullOnly: true }).catch(() => { });
     } else {
-      void syncWithD1Now(false).catch(() => {});
+      void syncWithD1Now(false).catch(() => { });
     }
   }
   return c.json({ ok: true, settings: getPublicSettings(), d1Sync: getD1SyncStatus() });
@@ -541,7 +541,11 @@ app.delete('/api/websites/:websiteId/articles/:articleId', (c) => {
 });
 
 app.post('/api/websites/:websiteId/articles/:articleId/extract', async (c) => {
-  const res = await extractSourceForArticle(c.req.param('websiteId'), c.req.param('articleId'));
+  const opts = (await c.req.json().catch(() => ({}))) as {
+    forceRefresh?: boolean;
+    useAiVerify?: boolean;
+  };
+  const res = await extractSourceForArticle(c.req.param('websiteId'), c.req.param('articleId'), opts);
   return c.json({ ok: true, result: res, article: getArticle(c.req.param('websiteId'), c.req.param('articleId')) });
 });
 

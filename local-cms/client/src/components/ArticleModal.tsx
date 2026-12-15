@@ -697,28 +697,52 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
               ))}
             </select>
             {!isUnsavedNew && form.source_url ? (
-              <button
-                disabled={Boolean(busy)}
-                onClick={() =>
-                  runAction('Chạy AI trọn gói (Extract → Viết → SEO → Validate)', async () => {
-                    setBusy('1/4 Extract Source...');
-                    await api.extractArticle(form.website_id, form.article_id);
-                    setBusy('2/4 Generate Article...');
-                    await api.generateArticle(form.website_id, form.article_id, {
-                      rewriteMode: form.rewrite_mode,
-                      tone: form.rewrite_tone
-                    });
-                    setBusy('3/4 Generate SEO...');
-                    await api.generateSeo(form.website_id, form.article_id);
-                    setBusy('4/4 Validate...');
-                    setHasUnsaved(false);
-                    return (await api.validateArticle(form.website_id, form.article_id)).article;
-                  })
-                }
-                className="clay-btn clay-btn-sky px-3 py-1.5 text-[11px] disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  disabled={Boolean(busy)}
+                  onClick={() =>
+                    runAction('Crawl lại nội dung & lọc ảnh chính xác từ URL gốc', async () => {
+                      setBusy('Đang crawl lại URL & AI kiểm định nội dung/ảnh Featured...');
+                      setHasUnsaved(false);
+                      return (
+                        await api.extractArticle(form.website_id, form.article_id, {
+                          forceRefresh: true,
+                          useAiVerify: true
+                        })
+                      ).article;
+                    })
+                  }
+                  title="Tải lại URL gốc, tự lọc bỏ logo/SVG/header/footer và dùng AI xác nhận đúng nội dung & ảnh Featured"
+                  className="clay-btn clay-btn-soft px-2.5 py-1.5 text-[11px] disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-sky-600" /> Crawl lại URL
+                </button>
+                <button
+                  disabled={Boolean(busy)}
+                  onClick={() =>
+                    runAction('Chạy AI trọn gói (Extract → Viết → SEO → Validate)', async () => {
+                      setBusy('1/4 Extract & AI kiểm định nội dung/ảnh...');
+                      await api.extractArticle(form.website_id, form.article_id, {
+                        forceRefresh: true,
+                        useAiVerify: true
+                      });
+                      setBusy('2/4 Generate Article...');
+                      await api.generateArticle(form.website_id, form.article_id, {
+                        rewriteMode: form.rewrite_mode,
+                        tone: form.rewrite_tone
+                      });
+                      setBusy('3/4 Generate SEO...');
+                      await api.generateSeo(form.website_id, form.article_id);
+                      setBusy('4/4 Validate...');
+                      setHasUnsaved(false);
+                      return (await api.validateArticle(form.website_id, form.article_id)).article;
+                    })
+                  }
+                  className="clay-btn clay-btn-sky px-3 py-1.5 text-[11px] disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" /> Chạy AI trọn gói
+                </button>
+              </div>
             ) : null}
             <button
               disabled={Boolean(busy)}

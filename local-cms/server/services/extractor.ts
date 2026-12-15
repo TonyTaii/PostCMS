@@ -1,5 +1,6 @@
 import { getArticle, updateArticleFields } from '../db.js';
 import { slugify } from '../types.js';
+import { callAiJson } from './ai.js';
 
 const BLOCKED_HOSTS = [
   /^localhost$/i,
@@ -51,10 +52,20 @@ export interface ExtractedArticleData {
   images: ExtractedImage[];
 }
 
-export async function extractSourceForArticle(websiteId: string, articleId: string) {
+export interface ExtractSourceOptions {
+  forceRefresh?: boolean;
+  useAiVerify?: boolean;
+}
+
+export async function extractSourceForArticle(
+  websiteId: string,
+  articleId: string,
+  opts?: ExtractSourceOptions
+) {
   const row = getArticle(websiteId, articleId);
   if (!row) throw new Error(`Không tìm thấy bài viết ${articleId}`);
   const url = assertSafeUrl(row.source_url).toString();
+  const forceRefresh = Boolean(opts?.forceRefresh);
 
   updateArticleFields(websiteId, articleId, { processing_status: 'extracting', error_message: '' });
 
@@ -69,10 +80,73 @@ export async function extractSourceForArticle(websiteId: string, articleId: stri
     const html = await resp.text();
     const extracted = extractMainArticleFromHtml(html, url);
 
-    const firstImg = extracted.images[0] || null;
-    const nextTitle = row.title.trim() || extracted.title;
-    const nextSlug = row.slug.trim() || (nextTitle ? slugify(nextTitle) : '');
-    const nextExcerpt = row.excerpt.trim() || extracted.excerpt;
+    let verifiedTitle = extracted.title;
+    let verifiedExcerpt = extracted.excerpt;
+    let verifiedFeaturedUrl = extracted.featuredImageUrl;
+    let verifiedImages = extracted.images;
+    let verifiedText = extracted.text;
+    let verifiedBlocks = extracted.blocks;
+
+    // Optional AI verification: triggers when explicitly requested OR when DOM extraction confidence is low
+    const lowConfidence = verifiedBlocks.length < 2 || verifiedText.length < 280 || (!verifiedFeaturedUrl && verifiedImages.length > 1);
+    if (opts?.useAiVerify || lowConfidence) {
+      try {
+        const imgSummary = verifiedImages.slice(0, 15).map((im, idx) => ({
+          idx,
+          url: im.url,
+          alt: im.alt.slice(0, 120),
+          caption: im.caption.slice(0, 120)
+        }));
+        const aiCheck = await callAiJson<{
+          featuredImageUrl?: string;
+          mainImageUrls?: string[];
+          cleanedMainText?: string;
+          title?: string;
+          excerpt?: string;
+        }>(
+          [
+            'You are a strict Newsroom Extraction Verifier.',
+            'Given raw extracted article text and candidate image list from a webpage:',
+            '1. Pick the BEST real photo as featuredImageUrl from the candidate list (MUST be a genuine article photo, NEVER a logo, SVG, icon, avatar, badge, or ad banner; return "" if none qualify).',
+            '2. Return mainImageUrls containing ONLY images that genuinely illustrate the main article.',
+            '3. Clean out any leftover navigation, sidebar, related-post lists, cookie notices, or footer text from cleanedMainText while keeping 100% of the real article paragraphs.',
+            'Return ONLY valid JSON: {"title":"","excerpt":"","featuredImageUrl":"","mainImageUrls":[],"cleanedMainText":""}'
+          ].join('\n'),
+          `Source URL: ${url}\nTitle: ${verifiedTitle}\nCandidate Images:\n${JSON.stringify(imgSummary)}\n\nEXTRACTED TEXT:\n${verifiedText.slice(0, 14000)}`,
+          { rpmLimit: 15, rpdLimit: 500 }
+        );
+        const allowedUrls = new Set(verifiedImages.map((im) => im.url));
+        if (aiCheck.featuredImageUrl && allowedUrls.has(aiCheck.featuredImageUrl) && !isLikelyJunkImageUrl(aiCheck.featuredImageUrl)) {
+          verifiedFeaturedUrl = aiCheck.featuredImageUrl;
+        }
+        if (Array.isArray(aiCheck.mainImageUrls) && aiCheck.mainImageUrls.length > 0) {
+          const keepSet = new Set(aiCheck.mainImageUrls.filter((u) => allowedUrls.has(u) && !isLikelyJunkImageUrl(u)));
+          if (verifiedFeaturedUrl) keepSet.add(verifiedFeaturedUrl);
+          if (keepSet.size > 0) {
+            verifiedImages = verifiedImages.filter((im) => keepSet.has(im.url));
+            verifiedBlocks = verifiedBlocks.filter(
+              (b) => b.type !== 'image' || (typeof b.src === 'string' && keepSet.has(b.src))
+            );
+          }
+        }
+        if (aiCheck.cleanedMainText && aiCheck.cleanedMainText.trim().length >= 160) {
+          verifiedText = aiCheck.cleanedMainText.trim();
+        }
+        if (aiCheck.title?.trim() && (!verifiedTitle || forceRefresh)) {
+          verifiedTitle = aiCheck.title.trim();
+        }
+        if (aiCheck.excerpt?.trim() && (!verifiedExcerpt || forceRefresh)) {
+          verifiedExcerpt = aiCheck.excerpt.trim();
+        }
+      } catch {
+        // Non-fatal: fallback gracefully to deterministic DOM extraction (e.g. if AI key not configured)
+      }
+    }
+
+    const firstImg = verifiedImages[0] || null;
+    const nextTitle = (!forceRefresh && row.title.trim()) || verifiedTitle;
+    const nextSlug = (!forceRefresh && row.slug.trim()) || (nextTitle ? slugify(nextTitle) : '');
+    const nextExcerpt = (!forceRefresh && row.excerpt.trim()) || verifiedExcerpt;
     const existingBlocks = (() => {
       try {
         const parsed = JSON.parse(row.blocks_json || '[]');
@@ -82,45 +156,49 @@ export async function extractSourceForArticle(websiteId: string, articleId: stri
       }
     })();
 
+    // Always replace stale/junk original_image_url (e.g. old SVG/logo) or when forceRefresh is true
+    const keepExistingImg =
+      !forceRefresh && row.original_image_url.trim() && !isLikelyJunkImageUrl(row.original_image_url);
     const nextFeaturedUrl =
-      row.original_image_url.trim() ||
-      extracted.featuredImageUrl ||
+      (keepExistingImg ? row.original_image_url.trim() : '') ||
+      verifiedFeaturedUrl ||
       (firstImg ? firstImg.url : '');
 
     updateArticleFields(websiteId, articleId, {
       processing_status: 'extracted',
-      extracted_text: extracted.text.slice(0, 45000),
+      extracted_text: verifiedText.slice(0, 45000),
       source_attribution_json: JSON.stringify({
         name: row.source_name || extracted.siteName,
         url,
         type: row.source_type || 'article'
       }),
-      candidate_images_json: JSON.stringify(extracted.images),
+      candidate_images_json: JSON.stringify(verifiedImages),
       original_image_url: nextFeaturedUrl,
-      image_alt: row.image_alt || (firstImg?.alt || nextTitle),
-      image_caption: row.image_caption || (firstImg?.caption || ''),
-      image_filename: row.image_filename || (nextSlug ? `${nextSlug}.webp` : ''),
+      image_alt: (!forceRefresh && row.image_alt) || (firstImg?.alt || nextTitle),
+      image_caption: (!forceRefresh && row.image_caption) || (firstImg?.caption || ''),
+      image_filename: (!forceRefresh && row.image_filename) || (nextSlug ? `${nextSlug}.webp` : ''),
       title: nextTitle,
       slug: nextSlug,
       excerpt: nextExcerpt,
-      category: row.category.trim() || extracted.category,
-      tags: row.tags.trim() || extracted.tags.join(', '),
+      category: (!forceRefresh && row.category.trim()) || extracted.category,
+      tags: (!forceRefresh && row.tags.trim()) || extracted.tags.join(', '),
       author: row.author && row.author !== 'Ban Biên Tập' ? row.author : extracted.author || row.author || 'Ban Biên Tập',
       publication_date: row.publication_date || extracted.publishedAt,
-      seo_title: row.seo_title.trim() || nextTitle,
-      meta_description: row.meta_description.trim() || nextExcerpt,
-      breadcrumb_title: row.breadcrumb_title.trim() || nextTitle,
-      ...(existingBlocks.length === 0 && extracted.blocks.length > 0
-        ? { blocks_json: JSON.stringify(extracted.blocks, null, 2) }
+      seo_title: (!forceRefresh && row.seo_title.trim()) || nextTitle,
+      meta_description: (!forceRefresh && row.meta_description.trim()) || nextExcerpt,
+      breadcrumb_title: (!forceRefresh && row.breadcrumb_title.trim()) || nextTitle,
+      ...((forceRefresh || existingBlocks.length === 0) && verifiedBlocks.length > 0
+        ? { blocks_json: JSON.stringify(verifiedBlocks, null, 2) }
         : {}),
       error_message: ''
     });
 
     return {
-      title: extracted.title,
-      textLength: extracted.text.length,
-      imageCount: extracted.images.length,
-      blockCount: extracted.blocks.length
+      title: verifiedTitle,
+      textLength: verifiedText.length,
+      imageCount: verifiedImages.length,
+      blockCount: verifiedBlocks.length,
+      featuredImageUrl: nextFeaturedUrl
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -390,10 +468,42 @@ function resolveImgUrlFromTag(tag: string, pageUrl: string, siteName = ''): { ur
   return { url: resolved, width, height, score };
 }
 
+function normalizeImgKey(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.origin}${u.pathname}`.toLowerCase();
+  } catch {
+    return url.trim().toLowerCase();
+  }
+}
+
+function collectChromeImageUrls(html: string, pageUrl: string): Set<string> {
+  const chromeUrls = new Set<string>();
+  const chromeRegions = html.match(/<(header|footer|nav)\b[\s\S]*?<\/\1>/gi) || [];
+  for (const region of chromeRegions) {
+    const imgTags = region.match(/<img\b[^>]*>/gi) || [];
+    for (const tag of imgTags) {
+      const m =
+        tag.match(/\bdata-lazy-src=["']([^"']+)["']/i) ||
+        tag.match(/\bdata-src=["']([^"']+)["']/i) ||
+        tag.match(/\bsrc=["']([^"']+)["']/i);
+      if (m?.[1]) {
+        const resolved = unwrapProxyImageUrl(decodeEntities(m[1].trim()), pageUrl);
+        if (resolved) {
+          chromeUrls.add(resolved);
+          chromeUrls.add(normalizeImgKey(resolved));
+        }
+      }
+    }
+  }
+  return chromeUrls;
+}
+
 function htmlToStructuredBlocks(
   mainHtml: string,
   pageUrl: string,
-  siteName = ''
+  siteName = '',
+  chromeImageUrls?: Set<string>
 ): { blocks: Array<Record<string, unknown>>; images: ExtractedImage[]; bestImageUrl: string } {
   const blocks: Array<Record<string, unknown>> = [];
   const images: ExtractedImage[] = [];
@@ -404,6 +514,9 @@ function htmlToStructuredBlocks(
   const registerImg = (resolved: { url: string; score: number } | null, alt: string, caption: string) => {
     if (!resolved || !resolved.url) return;
     const src = resolved.url;
+    if (chromeImageUrls && (chromeImageUrls.has(src) || chromeImageUrls.has(normalizeImgKey(src)))) {
+      return;
+    }
     const finalScore = resolved.score + (caption ? 15 : 0) + (images.length === 0 ? 10 : 0);
     if (finalScore > bestImageScore) {
       bestImageScore = finalScore;
@@ -526,6 +639,8 @@ export function extractMainArticleFromHtml(html: string, pageUrl: string): Extra
     (typeof ld?.datePublished === 'string' && ld.datePublished.trim()) ||
     extractMetaContent(html, ['article:published_time', 'og:updated_time', 'pubdate']);
 
+  const chromeImageUrls = collectChromeImageUrls(html, pageUrl);
+
   let rawMetaFeatured = extractMetaContent(html, ['og:image', 'twitter:image', 'og:image:secure_url']);
   if (!rawMetaFeatured && ld?.image) {
     const imgObj = Array.isArray(ld.image) ? ld.image[0] : ld.image;
@@ -537,7 +652,9 @@ export function extractMainArticleFromHtml(html: string, pageUrl: string): Extra
   let featuredImageUrl = '';
   if (rawMetaFeatured) {
     const resolvedMeta = unwrapProxyImageUrl(rawMetaFeatured, pageUrl);
-    if (resolvedMeta && !isLikelyJunkImageUrl(resolvedMeta)) {
+    const isChromeLogo =
+      resolvedMeta && (chromeImageUrls.has(resolvedMeta) || chromeImageUrls.has(normalizeImgKey(resolvedMeta)));
+    if (resolvedMeta && !isLikelyJunkImageUrl(resolvedMeta) && !isChromeLogo) {
       featuredImageUrl = resolvedMeta;
     }
   }
@@ -586,7 +703,7 @@ export function extractMainArticleFromHtml(html: string, pageUrl: string): Extra
   }
 
   const mainHtml = removeNoiseBlocks(bestHtml || cleanedDoc);
-  const { blocks, images, bestImageUrl } = htmlToStructuredBlocks(mainHtml, pageUrl, siteName);
+  const { blocks, images, bestImageUrl } = htmlToStructuredBlocks(mainHtml, pageUrl, siteName, chromeImageUrls);
 
   if (!featuredImageUrl && bestImageUrl) {
     featuredImageUrl = bestImageUrl;

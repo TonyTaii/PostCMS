@@ -339,8 +339,8 @@ export function App() {
           const id = createdIds[i];
           const basePct = 15 + Math.round((i / createdIds.length) * 80);
           try {
-            setBusyState({ text: `[${id}] (${i + 1}/${createdIds.length}) 1/4 Trích xuất nguồn...`, progress: basePct });
-            await api.extractArticle(activeSiteId, id);
+            setBusyState({ text: `[${id}] (${i + 1}/${createdIds.length}) 1/4 Trích xuất & AI lọc ảnh...`, progress: basePct });
+            await api.extractArticle(activeSiteId, id, { forceRefresh: true, useAiVerify: true });
             setBusyState({ text: `[${id}] (${i + 1}/${createdIds.length}) 2/4 AI viết bài...`, progress: Math.min(95, basePct + 20) });
             await api.generateArticle(activeSiteId, id, {
               rewriteMode: bulkRewriteMode,
@@ -1726,8 +1726,8 @@ export function App() {
                     onClick={() =>
                       runBulk('Chạy AI trọn gói', async (id, idx, total) => {
                         const basePct = (idx / total) * 100;
-                        setBusyState({ text: `[${id}] 1/4 Extract Source...`, progress: Math.round(basePct + 5) });
-                        await api.extractArticle(activeSiteId, id);
+                        setBusyState({ text: `[${id}] 1/4 Extract & AI kiểm định nội dung/ảnh...`, progress: Math.round(basePct + 5) });
+                        await api.extractArticle(activeSiteId, id, { forceRefresh: true, useAiVerify: true });
                         setBusyState({ text: `[${id}] 2/4 Generate Article...`, progress: Math.round(basePct + 35) });
                         await api.generateArticle(activeSiteId, id, {
                           rewriteMode: bulkRewriteMode,

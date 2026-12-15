@@ -582,12 +582,14 @@ describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', ()
       <html><head>
         <title>Tiến độ dự án tháng 12 | Demo Site</title>
         <meta property="og:site_name" content="Demo Site" />
-        <meta property="og:image" content="https://cdn.example.com/brand-logo.svg" />
+        <meta property="og:image" content="https://cdn.example.com/2bad72b0-c37c-4fd3-bc60.png" />
       </head><body>
-        <header><img src="/img/logo.png" alt="Demo Site" /><a href="/contact">Liên hệ</a></header>
+        <header><img src="https://cdn.example.com/2bad72b0-c37c-4fd3-bc60.png" alt="" /><a href="/contact">Liên hệ</a></header>
         <main></main>
         <div hidden id="S:0">
           <div class="wb-post-body-content">
+            <img src="https://cdn.example.com/2bad72b0-c37c-4fd3-bc60.png" alt="" />
+            <img src="https://cdn.example.com/brand-logo.svg" alt="" />
             <img src="https://cdn.example.com/uuid-loading.png" alt="Loading..." />
             <img src="https://cdn.example.com/uuid-social.png" alt="social" />
             <img src="https://cdn.example.com/tiny-icon.png" width="48" height="48" />
@@ -600,7 +602,7 @@ describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', ()
       </body></html>`;
     const extracted = extractMainArticleFromHtml(sampleHtml, 'https://demo.example.com/vi/posts/tien-do-thang-12');
     assert.equal(extracted.featuredImageUrl, 'https://cdn.example.com/real-construction-photo.jpg');
-    assert.ok(!extracted.images.some((im) => /logo|svg|loading|social|tiny-icon/i.test(im.url)), 'Junk images leaked into candidate list');
+    assert.ok(!extracted.images.some((im) => /2bad72b0|logo|svg|loading|social|tiny-icon/i.test(im.url)), 'Chrome UUID logo or junk images leaked into candidate list');
     assert.ok(extracted.text.includes('hoàn thành đổ bê tông tầng 5'), 'Main content from Next.js Suspense container was missed');
     assert.ok(!extracted.text.includes('All rights reserved'), 'Footer noise leaked into main article text');
   });

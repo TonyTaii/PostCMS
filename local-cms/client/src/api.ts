@@ -237,10 +237,14 @@ export const api = {
     req<{ ok: boolean }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}`, {
       method: 'DELETE'
     }),
-  extractArticle: (websiteId: string, articleId: string) =>
-    req<{ article: ArticleRecord; result: { title: string; textLength: number; imageCount: number } }>(
+  extractArticle: (
+    websiteId: string,
+    articleId: string,
+    opts?: { forceRefresh?: boolean; useAiVerify?: boolean }
+  ) =>
+    req<{ article: ArticleRecord; result: { title: string; textLength: number; imageCount: number; featuredImageUrl?: string } }>(
       `/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}/extract`,
-      { method: 'POST' }
+      { method: 'POST', body: JSON.stringify(opts || {}) }
     ),
   generateArticle: (
     websiteId: string,
