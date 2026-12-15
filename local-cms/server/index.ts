@@ -104,7 +104,7 @@ import {
   type WebsiteTemplateRecord
 } from './services/templates.js';
 import { buildUniversalJson, validateArticle } from './services/universal.js';
-import type { ArticleRecord, WebsiteRecord } from './types.js';
+import { slugify, type ArticleRecord, type WebsiteRecord } from './types.js';
 
 const app = new Hono();
 
@@ -126,6 +126,11 @@ app.get('/api/settings', (c) => c.json({ ok: true, settings: getPublicSettings()
 
 app.post('/api/settings', async (c) => {
   const body = (await c.req.json()) as Record<string, unknown>;
+  const isAdminRole = getWorkspaceRole() === 'admin';
+  const hasAdminKeys = Object.keys(body).some((k) => k !== 'authors');
+  if (!isAdminRole && hasAdminKeys) {
+    assertAdmin('Thay đổi cấu hình hệ thống & khóa bảo mật');
+  }
   const map: Record<string, string> = {
     aiProvider: 'AI_PROVIDER',
     aiModel: 'AI_MODEL',
@@ -295,7 +300,15 @@ app.post('/api/websites/:websiteId/sync-bunny-live', async (c) => {
 app.post('/api/websites', async (c) => {
   assertAdmin('Lưu cấu hình Website');
   const body = (await c.req.json()) as WebsiteRecord & { bunny_storage_key?: string };
-  if (!body.website_id?.trim()) throw new Error('Website ID là bắt buộc.');
+  const cleanId = (body.website_id || '').trim();
+  if (!cleanId) throw new Error('Website ID là bắt buộc.');
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(cleanId) || cleanId.includes('..')) {
+    return c.json(
+      { ok: false, error: 'Website ID không hợp lệ (chỉ dùng chữ cái, số, dấu gạch ngang/dưới/chấm và không chứa "..").' },
+      400
+    );
+  }
+  body.website_id = cleanId;
   upsertWebsite(body);
   const saved = getWebsite(body.website_id.trim())!;
 
@@ -460,8 +473,13 @@ app.post('/api/websites/:websiteId/articles/manual', async (c) => {
     now
   );
   const { article_id: _a, website_id: _w, id: _id, ...rest } = body;
-  if (Object.keys(rest).length > 0) {
-    updateArticleFields(websiteId, articleId, { ...rest, modified_date: now });
+  const autoSlug = !String(rest.slug || '').trim() && String(body.title || '').trim() ? slugify(String(body.title)) : '';
+  const mergedRest: Partial<ArticleRecord> = {
+    ...rest,
+    ...(autoSlug ? { slug: autoSlug } : {})
+  };
+  if (Object.keys(mergedRest).length > 0) {
+    updateArticleFields(websiteId, articleId, { ...mergedRest, modified_date: now });
   } else {
     emitDbMutation({ entityType: 'article', entityKey: `${websiteId}::${articleId}` });
   }
@@ -533,12 +551,14 @@ app.post('/api/publish/batch', async (c) => {
 });
 
 app.post('/api/publish/run', async (c) => {
+  assertAdmin('Chạy hàng đợi xuất bản Web Live');
   const body = (await c.req.json().catch(() => ({}))) as { batchId?: string };
   const run = await processBatch(body.batchId);
   return c.json({ ok: true, run });
 });
 
 app.post('/api/publish/retry', async (c) => {
+  assertAdmin('Thử lại các job xuất bản lỗi');
   const body = (await c.req.json().catch(() => ({}))) as { batchId?: string };
   const res = await retryFailedJobs(body.batchId);
   return c.json({ ok: true, result: res });
@@ -570,6 +590,7 @@ app.post('/api/migration/scan', async (c) => {
 });
 
 app.post('/api/migration/execute', async (c) => {
+  assertAdmin('Thực thi WP / Static Migration');
   const body = (await c.req.json()) as ExecuteMigrationRequest;
   const result = await executeMigration(body);
   return c.json({ ok: true, result });
@@ -586,6 +607,7 @@ app.get('/api/templates/:websiteId', (c) => {
 });
 
 app.put('/api/templates/:websiteId', async (c) => {
+  assertAdmin('Lưu Template Website');
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json()) as Partial<WebsiteTemplateRecord>;
   const current = getWebsiteTemplate(websiteId);
@@ -785,6 +807,7 @@ app.post('/api/staticpress/discover', async (c) => {
 });
 
 app.post('/api/staticpress/export', async (c) => {
+  assertAdmin('Convert WP sang Static');
   const body = (await c.req.json()) as StartExportRequest;
   const job = startStaticPressExport(body);
   return c.json({ ok: true, job });
@@ -846,6 +869,9 @@ const distDir = path.resolve(process.env.POSTCMS_CLIENT_DIST || path.join(proces
 if (fs.existsSync(distDir)) {
   app.get('*', (c) => {
     const reqPath = c.req.path || '/';
+    if (reqPath.startsWith('/api/')) {
+      return c.json({ ok: false, error: `API route not found: ${reqPath}` }, 404);
+    }
     const rel = reqPath.replace(/^\/+/, '');
     const candidate = path.resolve(distDir, rel);
     if (rel && candidate.startsWith(distDir) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {

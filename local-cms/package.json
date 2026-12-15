@@ -23,6 +23,7 @@
     "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-server/server.mjs --external:electron",
     "build:all": "npm run build && npm run build:server",
     "start": "tsx server/index.ts",
+    "test": "tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "electron:dev": "npm run build:all && electron .",
     "electron:pack": "npm run build:all && electron-builder --dir",

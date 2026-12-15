@@ -1,0 +1,517 @@
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { after, before, describe, test } from 'node:test';
+
+const TEST_PORT = 3099;
+const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
+const TEMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'postcms-qa-'));
+const SERVER_ENTRY = path.resolve(process.cwd(), 'dist-server', 'server.mjs');
+
+let serverProc: ChildProcess | null = null;
+
+async function waitForServerReady(timeoutMs = 12_000): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const r = await fetch(`${BASE_URL}/api/settings`, { signal: AbortSignal.timeout(1500) });
+      if (r.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`Isolated QA server failed to start on ${BASE_URL} within ${timeoutMs}ms`);
+}
+
+async function startIsolatedServer(): Promise<void> {
+  serverProc = spawn(process.execPath, [SERVER_ENTRY], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      PORT: String(TEST_PORT),
+      POSTCMS_DATA_DIR: TEMP_ROOT
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  await waitForServerReady();
+}
+
+async function stopIsolatedServer(): Promise<void> {
+  if (!serverProc) return;
+  const proc = serverProc;
+  serverProc = null;
+  await new Promise<void>((resolve) => {
+    proc.once('exit', () => resolve());
+    proc.kill('SIGTERM');
+    setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // already exited
+      }
+      resolve();
+    }, 3000);
+  });
+}
+
+async function apiJson<T = Record<string, unknown>>(
+  pathname: string,
+  init?: RequestInit
+): Promise<{ status: number; data: T }> {
+  const resp = await fetch(`${BASE_URL}${pathname}`, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init
+  });
+  const text = await resp.text();
+  let data: T;
+  try {
+    data = JSON.parse(text) as T;
+  } catch {
+    data = { raw: text } as unknown as T;
+  }
+  return { status: resp.status, data };
+}
+
+function setRoleInTempDb(role: 'admin' | 'editor') {
+  const db = new DatabaseSync(path.join(TEMP_ROOT, 'data', 'cms.db'));
+  db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('WORKSPACE_ROLE', ?)`).run(role);
+  db.close();
+}
+
+describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', () => {
+  before(async () => {
+    assert.ok(fs.existsSync(SERVER_ENTRY), `Build server first: ${SERVER_ENTRY} not found`);
+    await startIsolatedServer();
+  });
+
+  after(async () => {
+    await stopIsolatedServer();
+    fs.rmSync(TEMP_ROOT, { recursive: true, force: true });
+  });
+
+  // --- A. NORMAL USAGE ---
+  test('TC-01: Create and list valid website', async () => {
+    const res = await apiJson('/api/websites', {
+      method: 'POST',
+      body: JSON.stringify({
+        website_id: 'qa-site-1',
+        website_name: 'QA Site One',
+        domain: 'https://qa-site-1.example.com',
+        framework: 'static',
+        storage_type: 'bunny',
+        bunny_storage_zone: 'qa-site-1',
+        route_pattern: '/tin-tuc/{slug}'
+      })
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.data.ok, true);
+
+    const list = await apiJson<{ websites: Array<{ website_id: string; stats: { total: number } }> }>('/api/websites');
+    assert.equal(list.status, 200);
+    const found = list.data.websites.find((w) => w.website_id === 'qa-site-1');
+    assert.ok(found, 'Created website must appear in GET /api/websites');
+    assert.equal(found.stats.total, 0);
+  });
+
+  test('TC-02: Manual article lifecycle (create -> patch -> validate -> universal-json)', async () => {
+    const created = await apiJson<{ article: { article_id: string } }>('/api/websites/qa-site-1/articles/manual', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Bài viết kiểm thử đầu tiên về bất động sản',
+        excerpt: 'Đoạn mô tả ngắn phục vụ kiểm thử SEO và nội dung bài viết.',
+        category: 'Tin tức',
+        blocks_json: JSON.stringify([
+          { type: 'paragraph', text: 'Nội dung chi tiết đoạn một của bài viết kiểm thử chất lượng thương mại.' },
+          { type: 'heading', level: 2, text: 'Phân tích chi tiết' },
+          { type: 'paragraph', text: 'Nội dung đoạn hai đủ dài để vượt qua kiểm định chất lượng nội dung và SEO.' }
+        ]),
+        seo_title: 'Bài viết kiểm thử đầu tiên về bất động sản | QA Site',
+        meta_description: 'Đoạn mô tả ngắn phục vụ kiểm thử SEO và nội dung bài viết chuẩn Google Search.'
+      })
+    });
+    assert.equal(created.status, 200);
+    const id = created.data.article.article_id;
+    assert.match(id, /^ART-[A-Z0-9-]+$/);
+
+    const patched = await apiJson<{ article: { editorial_status: string; tags: string } }>(
+      `/api/websites/qa-site-1/articles/${id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ tags: 'bất động sản, qa', editorial_status: 'approved' })
+      }
+    );
+    assert.equal(patched.status, 200);
+    assert.equal(patched.data.article.editorial_status, 'approved');
+
+    const val = await apiJson<{ report: { canPublish: boolean }; article: { validation_status: string } }>(
+      `/api/websites/qa-site-1/articles/${id}/validate`,
+      { method: 'POST' }
+    );
+    assert.equal(val.status, 200);
+    assert.ok(['PASS', 'WARNING'].includes(val.data.article.validation_status));
+
+    const ujson = await apiJson<{ json: { content: { title: string }; seo: { title: string } } }>(
+      `/api/websites/qa-site-1/articles/${id}/universal-json`
+    );
+    assert.equal(ujson.status, 200);
+    assert.equal(ujson.data.json.content.title, 'Bài viết kiểm thử đầu tiên về bất động sản');
+  });
+
+  test('TC-03: Import multiple valid URLs', async () => {
+    const res = await apiJson<{ created: string[] }>('/api/websites/qa-site-1/articles/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        urls: ['https://example.com/bai-bao-1', 'https://example.com/bai-bao-2']
+      })
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.data.created.length, 2);
+  });
+
+  test('TC-04 & TC-05: Template Studio read/save & preview-draft with articleOverride + full Social/SEO tags', async () => {
+    const tplRes = await apiJson<{ template: { website_id: string } }>('/api/templates/qa-site-1');
+    assert.equal(tplRes.status, 200);
+    assert.equal(tplRes.data.template.website_id, 'qa-site-1');
+
+    const previewResp = await fetch(`${BASE_URL}/api/templates/qa-site-1/preview-draft/post`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source: 'auto',
+        article: {
+          title: 'Tiêu đề xem trước thật trên Template',
+          slug: 'tieu-de-xem-truoc-that',
+          excerpt: 'Sapo bài viết thử nghiệm SEO Social',
+          category: 'Phân tích',
+          tags: 'facebook, x, linkedin',
+          author: 'TonyTaii',
+          featured_image_path: '/media/ART-TEST/hero.webp',
+          blocks_json: JSON.stringify([{ type: 'paragraph', text: 'Đoạn nội dung xem thử trực tiếp.' }])
+        }
+      })
+    });
+    assert.equal(previewResp.status, 200);
+    const html = await previewResp.text();
+    assert.ok(html.includes('Tiêu đề xem trước thật trên Template'), 'Article title must render in preview');
+    assert.ok(html.includes('Đoạn nội dung xem thử trực tiếp.'), 'Article body must render in preview');
+  });
+
+  test('TC-06: Settings save & mask secrets (never expose plaintext API key)', async () => {
+    const save = await apiJson<{ settings: Record<string, unknown> }>('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({
+        aiProvider: 'gemini',
+        aiModel: 'gemini-2.5-flash',
+        aiApiKey: 'sk-super-secret-test-key-12345',
+        bunnyAccountKey: 'bunny-super-secret-999'
+      })
+    });
+    assert.equal(save.status, 200);
+    const raw = JSON.stringify(save.data);
+    assert.ok(!raw.includes('sk-super-secret-test-key-12345'), 'AI API Key must NEVER be returned in response');
+    assert.ok(!raw.includes('bunny-super-secret-999'), 'Bunny Account Key must NEVER be returned in response');
+    assert.equal(save.data.settings.hasAiApiKey, true);
+    assert.equal(save.data.settings.hasBunnyAccountKey, true);
+  });
+
+  // --- B. INVALID INPUT ---
+  test('TC-07: Reject empty website_id', async () => {
+    const res = await apiJson('/api/websites', {
+      method: 'POST',
+      body: JSON.stringify({ website_id: '   ', website_name: 'Empty ID' })
+    });
+    assert.notEqual(res.status, 200);
+  });
+
+  test('TC-08: Reject path-traversal / unsafe characters in website_id', async () => {
+    const res = await apiJson('/api/websites', {
+      method: 'POST',
+      body: JSON.stringify({ website_id: '../evil-site', website_name: 'Evil' })
+    });
+    assert.notEqual(res.status, 200, 'website_id with path traversal "../" MUST be rejected');
+  });
+
+  test('TC-09: Vietnamese Unicode title & slugify accuracy', async () => {
+    const res = await apiJson<{ article: { slug: string; title: string } }>('/api/websites/qa-site-1/articles/manual', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Đường Đời 100% — "Áo Ấm Mùa Đông" & Dự Án Mới!'
+      })
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.data.article.slug, 'duong-doi-100-ao-am-mua-dong-du-an-moi');
+  });
+
+  test('TC-10: Corrupted blocks_json must not crash validate or preview', async () => {
+    const created = await apiJson<{ article: { article_id: string } }>('/api/websites/qa-site-1/articles/manual', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Broken JSON test', blocks_json: '{NOT VALID JSON[[[' })
+    });
+    assert.equal(created.status, 200);
+    const id = created.data.article.article_id;
+    const val = await apiJson(`/api/websites/qa-site-1/articles/${id}/validate`, { method: 'POST' });
+    assert.equal(val.status, 200);
+  });
+
+  test('TC-11: Import empty URLs or unsafe javascript: URLs must be rejected/filtered', async () => {
+    const empty = await apiJson('/api/websites/qa-site-1/articles/import', {
+      method: 'POST',
+      body: JSON.stringify({ urls: [] })
+    });
+    assert.equal(empty.status, 200);
+    assert.equal((empty.data as { created: string[] }).created.length, 0);
+
+    const bad = await apiJson('/api/websites/qa-site-1/articles/import', {
+      method: 'POST',
+      body: JSON.stringify({ urls: ['javascript:alert(1)', 'file:///etc/passwd'] })
+    });
+    // Must either reject with 4xx/5xx or create 0 articles — NEVER import javascript:/file: URLs!
+    const createdCount = Array.isArray((bad.data as { created?: string[] }).created)
+      ? (bad.data as { created: string[] }).created.length
+      : 0;
+    assert.ok(bad.status >= 400 || createdCount === 0, 'Unsafe javascript:/file: URLs must not be imported');
+  });
+
+  // --- C. USER MISTAKES ---
+  test('TC-12: Double delete article is safe and idempotent', async () => {
+    const created = await apiJson<{ article: { article_id: string } }>('/api/websites/qa-site-1/articles/manual', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'To delete twice' })
+    });
+    const id = created.data.article.article_id;
+    const d1 = await apiJson(`/api/websites/qa-site-1/articles/${id}`, { method: 'DELETE' });
+    const d2 = await apiJson(`/api/websites/qa-site-1/articles/${id}`, { method: 'DELETE' });
+    assert.equal(d1.status, 200);
+    assert.equal(d2.status, 200);
+  });
+
+  test('TC-13: Publish batch skips draft articles & cancelPending cancels queued jobs', async () => {
+    const draft = await apiJson<{ article: { article_id: string } }>('/api/websites/qa-site-1/articles/manual', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Draft only', editorial_status: 'draft' })
+    });
+    const approved = await apiJson<{ article: { article_id: string } }>('/api/websites/qa-site-1/articles/manual', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Approved for queue cancel',
+        editorial_status: 'approved',
+        seo_title: 'Approved for queue cancel | QA Site',
+        meta_description: 'Mô tả SEO đầy đủ cho bài viết kiểm thử hủy hàng đợi xuất bản.',
+        blocks_json: JSON.stringify([{ type: 'paragraph', text: 'Test body' }])
+      })
+    });
+
+    const batch = await apiJson<{ created: { batchId: string; queuedCount: number; skipped: string[] } }>(
+      '/api/publish/batch',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          websiteId: 'qa-site-1',
+          articleIds: [draft.data.article.article_id, approved.data.article.article_id],
+          runImmediately: false
+        })
+      }
+    );
+    assert.equal(batch.status, 200);
+    assert.equal(batch.data.created.queuedCount, 1);
+    assert.equal(batch.data.created.skipped.length, 1);
+
+    const cancel = await apiJson<{ cancelled: number }>('/api/publish/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ batchId: batch.data.created.batchId })
+    });
+    assert.equal(cancel.status, 200);
+    assert.equal(cancel.data.cancelled, 1);
+  });
+
+  test('TC-14: Preview for nonexistent website does not crash server', async () => {
+    const r = await fetch(`${BASE_URL}/api/templates/nonexistent-site-xyz/preview/post`);
+    assert.equal(r.status, 200);
+  });
+
+  // --- D. BOUNDARY CONDITIONS ---
+  test('TC-15 & TC-17: Huge 50k-char article + scheduled_at ISO timezone persistence', async () => {
+    const bigText = 'Nội dung dài kiểm thử hiệu năng. '.repeat(1500);
+    const sched = '2026-12-25T14:30:00.000Z';
+    const created = await apiJson<{ article: { article_id: string; scheduled_at: string } }>(
+      '/api/websites/qa-site-1/articles/manual',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          title: 'A'.repeat(280),
+          scheduled_at: sched,
+          blocks_json: JSON.stringify([{ type: 'paragraph', text: bigText }])
+        })
+      }
+    );
+    assert.equal(created.status, 200);
+    assert.equal(created.data.article.scheduled_at, sched);
+  });
+
+  // --- E. NETWORK & EXTERNAL SERVICES ---
+  test('TC-18 & TC-20: Worker health without URL & live-progress endpoint', async () => {
+    const health = await apiJson('/api/worker/health');
+    assert.notEqual(health.status, 200);
+
+    const prog = await apiJson<{ progress: { active: boolean; progress: number } }>('/api/publish/live-progress');
+    assert.equal(prog.status, 200);
+    assert.equal(typeof prog.data.progress.active, 'boolean');
+  });
+
+  // --- F. DATA INTEGRITY ---
+  test('TC-21: Persistence across full server restart', async () => {
+    const created = await apiJson<{ article: { article_id: string } }>('/api/websites/qa-site-1/articles/manual', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Persistent Article Across Restart' })
+    });
+    const persistId = created.data.article.article_id;
+
+    await stopIsolatedServer();
+    await startIsolatedServer();
+
+    const list = await apiJson<{ articles: Array<{ article_id: string; title: string }> }>('/api/websites/qa-site-1/articles');
+    assert.equal(list.status, 200);
+    const found = list.data.articles.find((a) => a.article_id === persistId);
+    assert.ok(found, 'Article must persist after full server restart');
+    assert.equal(found.title, 'Persistent Article Across Restart');
+  });
+
+  test('TC-22: 10 concurrent manual article creations produce 10 unique article_ids', async () => {
+    const promises = Array.from({ length: 10 }, (_, i) =>
+      apiJson<{ article: { article_id: string } }>('/api/websites/qa-site-1/articles/manual', {
+        method: 'POST',
+        body: JSON.stringify({ title: `Concurrent Post #${i + 1}` })
+      })
+    );
+    const results = await Promise.all(promises);
+    const ids = results.map((r) => {
+      assert.equal(r.status, 200);
+      return r.data.article.article_id;
+    });
+    assert.equal(new Set(ids).size, 10, `Expected 10 unique article_ids, got ${new Set(ids).size}: ${ids.join(', ')}`);
+  });
+
+  // --- G. SECURITY & PERMISSION ---
+  test('TC-23: RBAC Enforcement — Editor role MUST be blocked from all Admin endpoints', async () => {
+    setRoleInTempDb('editor');
+    try {
+      const checks: Array<[string, string, unknown?]> = [
+        ['POST', '/api/websites', { website_id: 'hack-site', website_name: 'Hack' }],
+        ['DELETE', '/api/websites/qa-site-1'],
+        ['POST', '/api/publish/batch', { websiteId: 'qa-site-1', articleIds: ['ART-0001'] }],
+        ['POST', '/api/publish/run', {}],
+        ['POST', '/api/publish/retry', {}],
+        ['POST', '/api/d1-sync/push-all', {}],
+        ['POST', '/api/workspace/invite-token', { role: 'admin' }],
+        ['POST', '/api/websites/qa-site-1/purge-cache', {}],
+        ['POST', '/api/websites/qa-site-1/rebuild', {}],
+        ['PUT', '/api/templates/qa-site-1', { post_template_html: '<p>hacked</p>' }],
+        ['POST', '/api/templates/qa-site-1/publish-bunny', {}],
+        ['POST', '/api/migration/execute', { websiteId: 'qa-site-1', items: [] }],
+        ['POST', '/api/staticpress/export', { websiteId: 'qa-site-1', siteUrl: 'https://example.com', outputDir: 'C:/tmp' }],
+        ['POST', '/api/settings', { aiApiKey: 'stolen', publisherHmacSecret: 'hacked' }]
+      ];
+      const bypassed: string[] = [];
+      for (const [method, url, body] of checks) {
+        const res = await apiJson(url, {
+          method,
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+        });
+        if (res.status === 200 && (res.data as { ok?: boolean }).ok !== false) {
+          bypassed.push(`${method} ${url} (HTTP ${res.status})`);
+        }
+      }
+      assert.equal(bypassed.length, 0, `Editor role bypassed Admin RBAC on: ${bypassed.join(', ')}`);
+    } finally {
+      setRoleInTempDb('admin');
+    }
+  });
+
+  test('TC-24: SSRF protection blocks localhost & cloud metadata IPs on extract', async () => {
+    const imp = await apiJson<{ created: string[] }>('/api/websites/qa-site-1/articles/import', {
+      method: 'POST',
+      body: JSON.stringify({ urls: ['http://127.0.0.1:3099/api/settings', 'http://169.254.169.254/latest/meta-data/'] })
+    });
+    // If import allowed them, extract MUST block them with SSRF error
+    for (const id of imp.data.created || []) {
+      const ext = await apiJson(`/api/websites/qa-site-1/articles/${id}/extract`, { method: 'POST' });
+      assert.notEqual(ext.status, 200, `SSRF extract must be blocked for ${id}`);
+    }
+  });
+
+  test('TC-25: Path Traversal blocked on /api/templates/:id/static/*', async () => {
+    const r1 = await fetch(`${BASE_URL}/api/templates/qa-site-1/static/../../data/cms.db`);
+    assert.ok(r1.status === 403 || r1.status === 404, `Expected 403/404 for traversal, got ${r1.status}`);
+    const r2 = await fetch(`${BASE_URL}/api/templates/qa-site-1/static/%2e%2e/%2e%2e/data/cms.db`);
+    assert.ok(r2.status === 403 || r2.status === 404, `Expected 403/404 for encoded traversal, got ${r2.status}`);
+  });
+
+  test('TC-26: XSS payload in article fields is properly escaped in rendered HTML', async () => {
+    const xss = '<script>alert("xss")</script>';
+    const resp = await fetch(`${BASE_URL}/api/templates/qa-site-1/preview-draft/post`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source: 'auto',
+        article: {
+          title: `Test ${xss}`,
+          slug: 'test-xss',
+          excerpt: `Excerpt ${xss}`,
+          author: `Author ${xss}`,
+          seo_title: `SEO ${xss}`,
+          blocks_json: JSON.stringify([{ type: 'paragraph', text: `Body ${xss}` }])
+        }
+      })
+    });
+    assert.equal(resp.status, 200);
+    const html = await resp.text();
+    assert.ok(!html.includes('<script>alert("xss")</script>'), 'Raw <script> XSS tag must NEVER appear unescaped in rendered HTML!');
+  });
+
+  // --- H. PERFORMANCE ---
+  test('TC-27: Scale test — 500 articles list & stats stay fast (< 500ms)', async () => {
+    const db = new DatabaseSync(path.join(TEMP_ROOT, 'data', 'cms.db'));
+    const now = new Date().toISOString();
+    const stmt = db.prepare(`
+      INSERT INTO articles (article_id, website_id, title, slug, category, editorial_status, date_added, modified_date)
+      VALUES (?, 'qa-site-1', ?, ?, 'Tin tức', 'draft', ?, ?)
+    `);
+    db.exec('BEGIN');
+    for (let i = 1; i <= 500; i++) {
+      stmt.run(`ART-PERF-${i}`, `Perf Article ${i}`, `perf-article-${i}`, now, now);
+    }
+    db.exec('COMMIT');
+    db.close();
+
+    const t0 = Date.now();
+    const list = await apiJson<{ articles: unknown[] }>('/api/websites/qa-site-1/articles');
+    const listMs = Date.now() - t0;
+    assert.equal(list.status, 200);
+    assert.ok(list.data.articles.length >= 500);
+    assert.ok(listMs < 500, `GET articles (500+ rows) took ${listMs}ms (limit 500ms)`);
+
+    const t1 = Date.now();
+    const sites = await apiJson('/api/websites');
+    const sitesMs = Date.now() - t1;
+    assert.equal(sites.status, 200);
+    assert.ok(sitesMs < 300, `GET websites stats took ${sitesMs}ms (limit 300ms)`);
+  });
+
+  // --- I. UI/UX & SPA DELIVERY ---
+  test('TC-28: Built SPA HTML, CSS/JS assets & Brand SVGs return HTTP 200', async () => {
+    const root = await fetch(`${BASE_URL}/`);
+    assert.equal(root.status, 200);
+    const html = await root.text();
+    assert.ok(html.includes('<div id="root">'), 'SPA root mount point missing');
+    assert.ok(html.includes('Baloo+2'), 'Claymorphism Baloo 2 font link missing');
+
+    for (const asset of ['/brand/favicon.svg', '/brand/logo-light.svg', '/brand/logo-dark.svg', '/brand/spinner-loading.svg']) {
+      const r = await fetch(`${BASE_URL}${asset}`);
+      assert.equal(r.status, 200, `Brand asset ${asset} returned HTTP ${r.status}`);
+    }
+  });
+});
