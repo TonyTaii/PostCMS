@@ -51,11 +51,7 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
 
   const isUnsavedNew = !form.article_id;
   const isPublishedLive = form.publish_status === 'PUBLISHED' || form.editorial_status === 'published';
-  const hasUnpublishedEdits =
-    isPublishedLive &&
-    (hasUnsaved ||
-      (Boolean(form.modified_date && form.publication_date) &&
-        new Date(form.modified_date).getTime() - new Date(form.publication_date).getTime() > 60_000));
+  const hasUnpublishedEdits = isPublishedLive && (hasUnsaved || form.editorial_status !== 'published');
 
   useEffect(() => {
     void api.getSettings().then((res) => {

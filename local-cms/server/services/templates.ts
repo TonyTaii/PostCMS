@@ -2441,7 +2441,7 @@ export async function localizeArticleImagesToStaticFolder(
  * - Updates homepage `index.html` Grid Loop Cards (preserving all other homepage sections)
  * - Writes `sitemap.xml` & `robots.txt`
  */
-export async function buildLocalStaticSite(websiteId: string) {
+export async function buildLocalStaticSite(websiteId: string, onlyLocalizeArticleIds?: string[]) {
   const site = getWebsite(websiteId);
   if (!site) throw new Error(`Không tìm thấy website "${websiteId}"`);
   const tpl = getWebsiteTemplate(websiteId);
@@ -2468,11 +2468,16 @@ export async function buildLocalStaticSite(websiteId: string) {
     );
   }
 
-  // 0. Download & localize all article images into <outDir>/media/<article_id>/ and sync SQLite JSON
+  // 0. Download & localize article images into <outDir>/media/<article_id>/ (only target articles during delta publish!)
+  const onlySet = onlyLocalizeArticleIds && onlyLocalizeArticleIds.length > 0 ? new Set(onlyLocalizeArticleIds) : null;
   const articles: ArticleRecord[] = [];
   let downloadedImagesCount = 0;
   const imageWarnings: string[] = [];
   for (const art of rawArticles) {
+    if (onlySet && !onlySet.has(art.article_id)) {
+      articles.push(art);
+      continue;
+    }
     const loc = await localizeArticleImagesToStaticFolder(art, site, outDir);
     articles.push(loc.article);
     downloadedImagesCount += loc.downloaded;

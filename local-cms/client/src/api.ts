@@ -236,6 +236,17 @@ export const api = {
     }),
   cancelPending: (batchId?: string) =>
     req<{ cancelled: number }>('/api/publish/cancel', { method: 'POST', body: JSON.stringify({ batchId }) }),
+  getPublishLiveProgress: () =>
+    req<{
+      progress: {
+        active: boolean;
+        step: string;
+        progress: number;
+        detail: string;
+        startedAt: number;
+        updatedAt: number;
+      };
+    }>('/api/publish/live-progress'),
   listBatches: () => req<{ batches: PublishBatchRecord[]; queue: PublishQueueRecord[] }>('/api/publish/batches'),
   listLogs: () => req<{ logs: PublishLogRecord[] }>('/api/publish/logs'),
 

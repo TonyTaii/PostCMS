@@ -403,10 +403,42 @@ export function App() {
     });
   }
 
-  async function handlePublishSingleArticle(websiteId: string, articleId: string) {
-    setBusyState({ text: `Đang xuất bản bài ${articleId} lên Web Live & cập nhật CDN...`, progress: 60 });
+  async function withPublishProgressPolling<T>(initialText: string, fn: () => Promise<T>): Promise<T> {
+    const started = Date.now();
+    setBusyState({ text: initialText, progress: 8 });
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.getPublishLiveProgress();
+        const p = res.progress;
+        const elapsedSec = Math.max(1, Math.round((Date.now() - started) / 1000));
+        if (p.active && p.step) {
+          setBusyState({
+            text: `${p.step}${p.detail ? ` · ${p.detail}` : ''} (${elapsedSec}s)`,
+            progress: p.progress || 15
+          });
+        } else {
+          setBusyState((prev) =>
+            prev ? { ...prev, text: `${initialText} (${elapsedSec}s)` } : prev
+          );
+        }
+      } catch {
+        // ignore transient polling error
+      }
+    }, 500);
     try {
-      const res = await api.publishBatch(websiteId, [articleId]);
+      return await fn();
+    } finally {
+      clearInterval(timer);
+      setBusyState(null);
+    }
+  }
+
+  async function handlePublishSingleArticle(websiteId: string, articleId: string) {
+    try {
+      const res = await withPublishProgressPolling(
+        `Đang khởi tạo xuất bản ${articleId} lên Web Live...`,
+        () => api.publishBatch(websiteId, [articleId])
+      );
       await loadArticles(websiteId);
       await loadWebsites();
       const warnings = res.run.finalizeWarnings || [];
@@ -423,8 +455,6 @@ export function App() {
     } catch (err) {
       notify('error', err instanceof Error ? err.message : String(err));
       throw err;
-    } finally {
-      setBusyState(null);
     }
   }
 
@@ -468,12 +498,11 @@ export function App() {
       confirmLabel: 'Xuất bản ngay',
       tone: 'success',
       onConfirm: async () => {
-        setBusyState({
-          text: `Đang xuất bản ${ids.length} bài lên Web Live (${activeSiteId}) & cập nhật Trang chủ/Sitemap/CDN...`,
-          progress: 55
-        });
         try {
-          const res = await api.publishBatch(activeSiteId, ids);
+          const res = await withPublishProgressPolling(
+            `Đang xuất bản ${ids.length} bài lên Web Live (${activeSiteId})...`,
+            () => api.publishBatch(activeSiteId, ids)
+          );
           await loadArticles(activeSiteId);
           await loadWebsites();
           const warnings = res.run.finalizeWarnings || [];
@@ -488,8 +517,6 @@ export function App() {
           notify(hasIssue ? 'error' : 'success', parts.join(' · '));
         } catch (err) {
           notify('error', err instanceof Error ? err.message : String(err));
-        } finally {
-          setBusyState(null);
         }
       }
     });
@@ -1796,10 +1823,8 @@ export function App() {
                           a.publish_status ||
                           (a.editorial_status === 'published' || a.published_url ? 'PUBLISHED' : '');
                         const isLive = effStatus === 'PUBLISHED';
-                        const hasPendingLiveEdit =
-                          isLive &&
-                          Boolean(a.modified_date && a.publication_date) &&
-                          new Date(a.modified_date).getTime() - new Date(a.publication_date).getTime() > 60_000;
+                        // Only flag pending live edits when a previously-published article was actually edited (editorial_status moved back to approved/draft)
+                        const hasPendingLiveEdit = isLive && a.editorial_status !== 'published';
                         const liveOrigin = (activeSite.bunny_live_url || activeSite.domain || '').replace(/\/+$/, '');
                         const liveUrl =
                           a.published_url ||
@@ -1922,13 +1947,30 @@ export function App() {
                             <td className="px-3 py-3">
                               <div className="flex flex-col items-start gap-1">
                                 <span
+                                  title={
+                                    hasPendingLiveEdit
+                                      ? 'Bài đã được chỉnh sửa trong CMS sau lần xuất bản trước — bấm Biên tập → Lưu & Cập nhật Live để đồng bộ lên web.'
+                                      : undefined
+                                  }
                                   className={`clay-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-extrabold ${stageCls}`}
                                 >
                                   <span className={`h-1.5 w-1.5 rounded-full ${stageDot}`} />
                                   {stageLabel}
                                 </span>
                                 {a.validation_status === 'WARNING' && (
-                                  <span className="text-[10px] font-bold text-amber-700">Cảnh báo SEO/Validation</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      notify(
+                                        'info',
+                                        `Cảnh báo SEO/Validation [${a.article_id}]:\n${a.validation_report || 'Một số trường SEO (độ dài SEO Title, Meta Description hoặc Alt ảnh) chưa đạt mức tối ưu — mở Biên tập → tab JSON & Validation để xem.'}`
+                                      )
+                                    }
+                                    title={a.validation_report || 'Bấm để xem chi tiết cảnh báo SEO/Validation'}
+                                    className="text-left text-[10px] font-bold text-amber-700 underline decoration-amber-400 underline-offset-2 hover:text-amber-800"
+                                  >
+                                    Cảnh báo SEO/Validation (xem chi tiết)
+                                  </button>
                                 )}
                               </div>
                             </td>

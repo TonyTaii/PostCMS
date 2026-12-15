@@ -73,6 +73,40 @@ function signWorkerRequest(method: string, pathname: string, rawBody: string, se
   };
 }
 
+export interface PublishLiveProgress {
+  active: boolean;
+  step: string;
+  progress: number;
+  detail: string;
+  startedAt: number;
+  updatedAt: number;
+}
+
+let livePublishProgress: PublishLiveProgress = {
+  active: false,
+  step: '',
+  progress: 0,
+  detail: '',
+  startedAt: 0,
+  updatedAt: 0
+};
+
+export function getPublishLiveProgress(): PublishLiveProgress {
+  return { ...livePublishProgress };
+}
+
+function setPublishProgress(step: string, progress: number, detail = '', active = true) {
+  const now = Date.now();
+  livePublishProgress = {
+    active,
+    step,
+    progress,
+    detail,
+    startedAt: active ? livePublishProgress.startedAt || now : 0,
+    updatedAt: now
+  };
+}
+
 export async function callPublisherWorker<T>(method: string, pathname: string, bodyObj?: unknown): Promise<T> {
   const cfg = getWorkerConfig();
   const rawBody = bodyObj !== undefined ? JSON.stringify(bodyObj) : '';
@@ -86,6 +120,7 @@ export async function callPublisherWorker<T>(method: string, pathname: string, b
       const resp = await fetch(`${cfg.baseUrl}${pathname}`, {
         method: method.toUpperCase(),
         headers: { 'Content-Type': 'application/json', ...headers },
+        signal: AbortSignal.timeout(30_000),
         ...(rawBody ? { body: rawBody } : {})
       });
       const text = await resp.text();
@@ -1183,14 +1218,23 @@ export async function processBatch(optionalBatchId?: string) {
   const imageWarningsBySite = new Map<string, string[]>();
   let succeeded = 0;
   let failed = 0;
+  livePublishProgress.startedAt = Date.now();
+  setPublishProgress('Bước 1/4: Chuẩn bị & tối ưu ảnh bài viết', 12, `${pending.length} bài trong hàng đợi`);
 
-  for (const job of pending) {
+  for (let jobIdx = 0; jobIdx < pending.length; jobIdx++) {
+    const job = pending[jobIdx];
     if (!touched.has(job.batch_id)) touched.set(job.batch_id, new Set());
     touched.get(job.batch_id)!.add(job.website_id);
 
     const attempts = job.attempts + 1;
     db.prepare('UPDATE publish_queue SET status = ?, attempts = ? WHERE job_id = ?').run('SENDING', attempts, job.job_id);
     updateArticleFields(job.website_id, job.article_id, { publish_status: 'SENDING' });
+    const jobPct = 15 + Math.round(((jobIdx + 1) / Math.max(1, pending.length)) * 30);
+    setPublishProgress(
+      `Bước 1/4: Đang tải ảnh & xử lý bài ${job.article_id} (${jobIdx + 1}/${pending.length})`,
+      jobPct,
+      job.website_id
+    );
 
     try {
       const site = getWebsite(job.website_id);
@@ -1303,10 +1347,15 @@ export async function processBatch(optionalBatchId?: string) {
       if (publishedIds.length === 0) continue;
 
       const tpl = getWebsiteTemplate(websiteId);
-      // 1. If this machine has a Local Static Folder, keep it in sync automatically before pushing delta to Bunny!
+      // 1. If this machine has a Local Static Folder, keep it in sync automatically (delta-only image localization!)
       if (tpl.static_folder_path && fs.existsSync(tpl.static_folder_path)) {
+        setPublishProgress(
+          `Bước 2/4: Đang đồng bộ nhanh thư mục Static Local (${websiteId})`,
+          55,
+          `${publishedIds.length} bài mới`
+        );
         try {
-          await buildLocalStaticSite(websiteId);
+          await buildLocalStaticSite(websiteId, publishedIds);
           localSyncedWebsites.push(websiteId);
         } catch (localErr) {
           finalizeWarnings.push(
@@ -1317,7 +1366,13 @@ export async function processBatch(optionalBatchId?: string) {
 
       try {
         // 2. Render & upload directly from local-cms to Bunny Storage + Purge Bunny CDN (supports both NEWS01 and Custom WP/AI Templates)
+        setPublishProgress(
+          `Bước 3/4: Đang đẩy HTML, ảnh & Sitemap lên Bunny Storage (${websiteId})`,
+          74,
+          `${publishedIds.length} bài viết`
+        );
         const tplRes = await publishWebsiteTemplateToBunny(websiteId, publishedIds);
+        setPublishProgress(`Bước 4/4: Hoàn tất Bunny Storage & Xóa Cache CDN (${websiteId})`, 95, `${tplRes.uploadedCount} files`);
         if (tplRes.cdnPurged) cdnPurgedWebsites.push(websiteId);
         finalizedWebsites.push(websiteId);
 
@@ -1362,6 +1417,8 @@ export async function processBatch(optionalBatchId?: string) {
       }
     }
   }
+
+  setPublishProgress('Hoàn tất xuất bản!', 100, '', false);
 
   return {
     processed: pending.length,

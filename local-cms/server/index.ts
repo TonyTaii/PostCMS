@@ -47,6 +47,7 @@ import {
   createBatch,
   deleteWebsiteConfigOnWorker,
   getBunnyPullZoneInfo,
+  getPublishLiveProgress,
   getWebsiteActiveLiveUrl,
   parseWebsiteMetaConfig,
   processBatch,
@@ -547,6 +548,10 @@ app.post('/api/publish/cancel', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { batchId?: string };
   const cancelled = cancelPendingJobs(body.batchId);
   return c.json({ ok: true, cancelled });
+});
+
+app.get('/api/publish/live-progress', (c) => {
+  return c.json({ ok: true, progress: getPublishLiveProgress() });
 });
 
 app.get('/api/publish/batches', (c) => {
