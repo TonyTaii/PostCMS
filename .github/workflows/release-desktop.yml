@@ -20,8 +20,8 @@ jobs:
           - label: Windows x64
             os: windows-latest
             platform: win
-          - label: macOS Apple Silicon (arm64)
-            os: macos-14
+          - label: macOS (x64 / Rosetta arm64)
+            os: macos-15-intel
             platform: mac
 
     steps:
@@ -80,7 +80,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CSC_LINK != '' && 'true' || 'false' }}
-        run: npx electron-builder --mac --arm64 --publish never
+        run: npx electron-builder --mac --x64 --publish never
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
