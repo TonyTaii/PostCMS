@@ -67,6 +67,7 @@ export function OnboardingWizard({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Đóng hướng dẫn khởi tạo"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
             title="Đóng hướng dẫn"
           >

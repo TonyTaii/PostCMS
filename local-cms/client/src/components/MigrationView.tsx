@@ -21,6 +21,7 @@ import type {
 } from '../../../server/services/migration.js';
 import { api, type WebsiteWithStats } from '../api.js';
 import { SmartAlert } from './SmartAlert.js';
+import { ConfirmDialog, type ConfirmDialogState } from './ui/index.js';
 
 interface Props {
   websites: WebsiteWithStats[];
@@ -46,6 +47,7 @@ export function MigrationView({ websites, onDone }: Props) {
   const [warnings, setWarnings] = useState<string[]>([]);
   const [busy, setBusy] = useState('');
   const [resultMsg, setResultMsg] = useState('');
+  const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
 
   const selectedSite = websites.find((w) => w.website_id === websiteId);
 
@@ -86,21 +88,7 @@ export function MigrationView({ websites, onDone }: Props) {
     }
   }
 
-  async function handleExecute() {
-    const chosen = items.filter((i) => selectedSlugs.has(i.slug));
-    if (chosen.length === 0) {
-      setResultMsg('Hãy tích chọn ít nhất 1 bài viết để chuyển.');
-      return;
-    }
-    const mismatchCount = chosen.filter((i) => i.urlMismatch).length;
-    if (mismatchCount > 0 && actionMode === 'rerender') {
-      const ok = confirm(
-        `CẢNH BÁO: Có ${mismatchCount} bài bị lệch đường dẫn URL cũ so với Route Pattern (${routePattern}).\n` +
-          'Nếu tiếp tục Re-render, bài sẽ ghi sang URL mới và có thể gây trùng lặp URL cũ trên Bunny.\n\nBạn vẫn muốn tiếp tục?'
-      );
-      if (!ok) return;
-    }
-
+  async function runExecuteMigration(chosen: ScannedMigrationItem[]) {
     setBusy(
       actionMode === 'adopt'
         ? `Đang Adopt ${chosen.length} bài vào Local SQLite + Cloudflare D1 Index (không ghi đè HTML)...`
@@ -127,6 +115,26 @@ export function MigrationView({ websites, onDone }: Props) {
     } finally {
       setBusy('');
     }
+  }
+
+  function handleExecute() {
+    const chosen = items.filter((i) => selectedSlugs.has(i.slug));
+    if (chosen.length === 0) {
+      setResultMsg('Hãy tích chọn ít nhất 1 bài viết để chuyển.');
+      return;
+    }
+    const mismatchCount = chosen.filter((i) => i.urlMismatch).length;
+    if (mismatchCount > 0 && actionMode === 'rerender') {
+      setConfirmDlg({
+        title: `Cảnh báo: ${mismatchCount} bài bị lệch đường dẫn URL`,
+        description: `Route Pattern hiện tại là (${routePattern}). Nếu tiếp tục Re-render, bài sẽ ghi sang URL mới và có thể gây trùng lặp URL cũ trên Bunny.\n\nBạn vẫn muốn tiếp tục?`,
+        confirmLabel: 'Vẫn tiếp tục Re-render',
+        tone: 'danger',
+        onConfirm: () => runExecuteMigration(chosen)
+      });
+      return;
+    }
+    void runExecuteMigration(chosen);
   }
 
   return (
@@ -488,6 +496,7 @@ export function MigrationView({ websites, onDone }: Props) {
           </div>
         </div>
       )}
+      <ConfirmDialog dialog={confirmDlg} onClose={() => setConfirmDlg(null)} />
     </div>
   );
 }

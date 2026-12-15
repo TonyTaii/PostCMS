@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Activity, Plus, RefreshCw, Save, Star, Trash2, Users } from 'lucide-react';
+import { Activity, Crown, PenLine, Plus, RefreshCw, Save, Star, Trash2, UploadCloud, Users } from 'lucide-react';
 import type { PublicSettings } from '../../../server/types.js';
 import { api } from '../api.js';
 import { SmartAlert } from './SmartAlert.js';
+import { ConfirmDialog, type ConfirmDialogState } from './ui/index.js';
 
 export function SettingsView() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
@@ -21,6 +22,7 @@ export function SettingsView() {
   const [inviteRole, setInviteRole] = useState<'admin' | 'editor'>('editor');
   const [includeBunnyInToken, setIncludeBunnyInToken] = useState(true);
   const [includeAiInToken, setIncludeAiInToken] = useState(false);
+  const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
 
   async function load() {
     const res = await api.getSettings();
@@ -88,20 +90,21 @@ export function SettingsView() {
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-bold text-slate-900">Cài đặt hệ thống (Local SQLite)</h1>
             <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                 settings.workspaceRole === 'admin'
                   ? 'bg-indigo-100 text-indigo-800'
                   : 'bg-amber-100 text-amber-800'
               }`}
             >
-              {settings.workspaceRole === 'admin' ? '👑 Quản trị viên (Admin)' : '✍️ Biên tập viên (Editor)'}
+              {settings.workspaceRole === 'admin' ? <Crown className="h-3 w-3" /> : <PenLine className="h-3 w-3" />}
+              {settings.workspaceRole === 'admin' ? 'Quản trị viên (Admin)' : 'Biên tập viên (Editor)'}
             </span>
           </div>
           <p className="text-xs text-slate-500">Toàn bộ API keys &amp; secrets được lưu cục bộ trong data/cms.db (gitignored).</p>
         </div>
         <button
           onClick={handleSave}
-          className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+          className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
         >
           <Save className="h-4 w-4" /> Lưu Settings
         </button>
@@ -246,26 +249,28 @@ export function SettingsView() {
               </button>
               <button
                 type="button"
-                onClick={async () => {
-                  if (
-                    !confirm(
-                      'Chỉ dùng nút này trên MÁY CHÍNH đang chứa dữ liệu gốc để đẩy toàn bộ Website, Bài viết và Template lên Cloud D1. Tiếp tục?'
-                    )
-                  ) {
-                    return;
-                  }
-                  try {
-                    setStatus('Đang đẩy toàn bộ dữ liệu máy chính lên Cloud D1...');
-                    const res = await api.pushAllToD1();
-                    setStatus(`✅ Đã đẩy toàn bộ ${res.pushed} bản ghi lên Cloud D1!`);
-                  } catch (e) {
-                    setStatus(`❌ Lỗi đẩy Cloud D1: ${e instanceof Error ? e.message : String(e)}`);
-                  }
+                onClick={() => {
+                  setConfirmDlg({
+                    title: 'Đẩy toàn bộ dữ liệu máy chính lên Cloud D1?',
+                    description:
+                      'Chỉ dùng thao tác này trên MÁY CHÍNH đang chứa dữ liệu gốc để đẩy toàn bộ Website, Bài viết và Template lên Cloud D1.',
+                    confirmLabel: 'Đẩy lên D1 ngay',
+                    tone: 'primary',
+                    onConfirm: async () => {
+                      try {
+                        setStatus('Đang đẩy toàn bộ dữ liệu máy chính lên Cloud D1...');
+                        const res = await api.pushAllToD1();
+                        setStatus(`Đã đẩy toàn bộ ${res.pushed} bản ghi lên Cloud D1!`);
+                      } catch (e) {
+                        setStatus(`Lỗi đẩy Cloud D1: ${e instanceof Error ? e.message : String(e)}`);
+                      }
+                    }
+                  });
                 }}
                 title="Chỉ chạy trên máy chính để đẩy dữ liệu gốc lên Cloud D1"
-                className="rounded-md border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
               >
-                ⬆ Đẩy dữ liệu máy chính lên Cloud D1
+                <UploadCloud className="h-3.5 w-3.5" /> Đẩy dữ liệu máy chính lên Cloud D1
               </button>
             </div>
           </div>
@@ -449,12 +454,13 @@ export function SettingsView() {
                 {settings.authors.length > 1 && (
                   <button
                     type="button"
+                    aria-label={`Xóa tác giả ${a.name}`}
                     onClick={() => {
                       const next = settings.authors.filter((x) => x.id !== a.id);
                       if (!next.some((x) => x.isDefault) && next[0]) next[0].isDefault = true;
                       setSettings({ ...settings, authors: next });
                     }}
-                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -540,6 +546,7 @@ export function SettingsView() {
           </div>
         </div>
       </section>
+      <ConfirmDialog dialog={confirmDlg} onClose={() => setConfirmDlg(null)} />
     </div>
   );
 }

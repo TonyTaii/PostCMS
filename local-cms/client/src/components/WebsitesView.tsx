@@ -1,8 +1,24 @@
 import { useState } from 'react';
-import { Cloud, ExternalLink, Globe, Loader2, Lock, Plus, RefreshCw, ShieldCheck, Trash2, X, Zap } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Cloud,
+  ExternalLink,
+  Globe,
+  Laptop,
+  Loader2,
+  Lock,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  X,
+  Zap
+} from 'lucide-react';
 import type { WebsiteRecord } from '../../../server/types.js';
 import { api, type WebsiteWithStats } from '../api.js';
 import { SmartAlert } from './SmartAlert.js';
+import { ConfirmDialog, type ConfirmDialogState } from './ui/index.js';
 
 interface Props {
   websites: WebsiteWithStats[];
@@ -39,6 +55,7 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
   const [bunnyKey, setBunnyKey] = useState('');
   const [provisioningId, setProvisioningId] = useState('');
   const [syncingAllBunny, setSyncingAllBunny] = useState(false);
+  const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
   const [msg, setMsg] = useState('');
 
   // Bunny Custom Domain & SSL/HTTPS panel state
@@ -91,19 +108,27 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
     }
   }
 
-  async function handleRemoveCustomDomain(hostname: string) {
-    if (!domainPanelSiteId || !confirm(`Gỡ Custom Domain "${hostname}" khỏi Bunny Pull Zone?`)) return;
-    setDomainBusy(true);
-    try {
-      const res = await api.removeBunnyCustomDomain(domainPanelSiteId, hostname);
-      setDomainInfo(res.info);
-      setMsg(`Đã gỡ Custom Domain "${hostname}" khỏi Bunny.`);
-      onChanged();
-    } catch (err) {
-      setMsg(`Lỗi gỡ domain: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setDomainBusy(false);
-    }
+  function handleRemoveCustomDomain(hostname: string) {
+    if (!domainPanelSiteId) return;
+    setConfirmDlg({
+      title: `Gỡ Custom Domain "${hostname}"?`,
+      description: `Tên miền "${hostname}" sẽ bị gỡ khỏi Bunny Pull Zone và hệ thống sẽ tự động cập nhật lại link bài viết / SEO về domain mặc định .b-cdn.net.`,
+      confirmLabel: 'Gỡ domain',
+      tone: 'danger',
+      onConfirm: async () => {
+        setDomainBusy(true);
+        try {
+          const res = await api.removeBunnyCustomDomain(domainPanelSiteId, hostname);
+          setDomainInfo(res.info);
+          setMsg(`Đã gỡ Custom Domain "${hostname}" khỏi Bunny.`);
+          onChanged();
+        } catch (err) {
+          setMsg(`Lỗi gỡ domain: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          setDomainBusy(false);
+        }
+      }
+    });
   }
 
   async function handleUpdateSsl(hostname: string, forceSsl: boolean, requestFreeCert = false) {
@@ -141,10 +166,17 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
     }
   }
 
-  async function handleDelete(websiteId: string) {
-    if (!confirm(`Xóa website "${websiteId}"?`)) return;
-    await api.deleteWebsite(websiteId);
-    onChanged();
+  function handleDelete(websiteId: string) {
+    setConfirmDlg({
+      title: `Xóa website "${websiteId}"?`,
+      description: 'Cấu hình website này sẽ bị xóa khỏi SQLite cục bộ và Cloudflare Worker D1.',
+      confirmLabel: 'Xóa website',
+      tone: 'danger',
+      onConfirm: async () => {
+        await api.deleteWebsite(websiteId);
+        onChanged();
+      }
+    });
   }
 
   async function handlePurge(websiteId: string) {
@@ -157,36 +189,38 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
     }
   }
 
-  async function handleProvisionBunny(w: WebsiteWithStats) {
-    if (
-      !confirm(
-        `Tự động tạo (hoặc kết nối) Bunny Storage Zone + Pull Zone CDN cho "${w.website_id}" bằng Bunny Account API Key?\n\nHệ thống sẽ tự lấy Storage Password & Pull Zone ID, lưu cục bộ và mã hóa đẩy thẳng lên Cloudflare Worker D1!`
-      )
-    ) {
-      return;
-    }
-    setProvisioningId(w.website_id);
-    setMsg(`Đang gọi Bunny API khởi tạo Storage Zone + Pull Zone CDN cho "${w.website_id}"...`);
-    try {
-      const res = await api.provisionBunny(w.website_id, {
-        zoneName: w.bunny_storage_zone || w.website_id,
-        region: w.bunny_region || 'sg'
-      });
-      const p = res.provision;
-      const syncNote = p.workerSync.synced
-        ? 'Đã mã hóa Password & đồng bộ D1!'
-        : p.workerSync.warning
-          ? `Lưu local OK (Worker D1: ${p.workerSync.warning})`
-          : 'Đã lưu Password cục bộ!';
-      setMsg(
-        `✅ Bunny sẵn sàng cho "${w.website_id}": Storage="${p.storageZone}" (${p.createdStorage ? 'tạo mới' : 'đã có'}) · PullZone ID=${p.pullZoneId} (${p.createdPullZone ? 'tạo mới' : 'đã có'}) · CDN: ${p.cdnUrl} · ${syncNote}`
-      );
-      onChanged();
-    } catch (err) {
-      setMsg(`Lỗi tạo Bunny tự động: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setProvisioningId('');
-    }
+  function handleProvisionBunny(w: WebsiteWithStats) {
+    setConfirmDlg({
+      title: `Khởi tạo / Đồng bộ Bunny Auto cho "${w.website_id}"?`,
+      description:
+        'Hệ thống sẽ tự tạo (hoặc kết nối) Bunny Storage Zone + Pull Zone CDN bằng Bunny Account API Key, lưu Storage Password cục bộ và mã hóa AES-256-GCM đẩy thẳng lên Cloudflare Worker D1.',
+      confirmLabel: 'Thực hiện ngay',
+      tone: 'primary',
+      onConfirm: async () => {
+        setProvisioningId(w.website_id);
+        setMsg(`Đang gọi Bunny API khởi tạo Storage Zone + Pull Zone CDN cho "${w.website_id}"...`);
+        try {
+          const res = await api.provisionBunny(w.website_id, {
+            zoneName: w.bunny_storage_zone || w.website_id,
+            region: w.bunny_region || 'sg'
+          });
+          const p = res.provision;
+          const syncNote = p.workerSync.synced
+            ? 'Đã mã hóa Password & đồng bộ D1!'
+            : p.workerSync.warning
+              ? `Lưu local OK (Worker D1: ${p.workerSync.warning})`
+              : 'Đã lưu Password cục bộ!';
+          setMsg(
+            `Bunny sẵn sàng cho "${w.website_id}": Storage="${p.storageZone}" (${p.createdStorage ? 'tạo mới' : 'đã có'}) · PullZone ID=${p.pullZoneId} (${p.createdPullZone ? 'tạo mới' : 'đã có'}) · CDN: ${p.cdnUrl} · ${syncNote}`
+          );
+          onChanged();
+        } catch (err) {
+          setMsg(`Lỗi tạo Bunny tự động: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          setProvisioningId('');
+        }
+      }
+    });
   }
 
   async function handleSyncAllBunny() {
@@ -227,7 +261,7 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
           </button>
           <button
             onClick={() => setEditing({ ...EMPTY_SITE })}
-            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+            className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
           >
             <Plus className="h-4 w-4" /> Thêm Website
           </button>
@@ -615,13 +649,14 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
                   <div className="flex items-center gap-2">
                     <span className="font-mono font-bold text-indigo-700">{w.website_id}</span>
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                         w.origin_type === 'wp_convert'
                           ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-200'
                           : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
                       }`}
                     >
-                      {w.origin_type === 'wp_convert' ? '⚡ Convert WP' : '🌐 Tự tạo CMS'}
+                      {w.origin_type === 'wp_convert' ? <Zap className="h-3 w-3" /> : <Globe className="h-3 w-3" />}
+                      {w.origin_type === 'wp_convert' ? 'Convert WP' : 'Tự tạo CMS'}
                     </span>
                   </div>
                   <div className="mt-0.5 font-semibold text-slate-900">{w.website_name}</div>
@@ -647,33 +682,33 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
                           <span className="font-semibold text-slate-500">{w.domain || '(Chưa khởi tạo Bunny)'}</span>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                         {w.bunny_live_mode === 'custom' ? (
                           <>
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700 ring-1 ring-emerald-200">
-                              ✓ Đã gắn Custom Domain
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                              <CheckCircle2 className="h-3 w-3" /> Đã gắn Custom Domain
                             </span>
                             {w.bunny_ssl_enabled ? (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">
-                                <Lock className="h-2.5 w-2.5" /> SSL ✓{w.bunny_force_ssl ? ' · HTTPS' : ''}
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">
+                                <Lock className="h-2.5 w-2.5" /> SSL{w.bunny_force_ssl ? ' · HTTPS' : ''}
                               </span>
                             ) : (
-                              <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-800">
-                                ⚠ Chưa có SSL
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">
+                                <AlertTriangle className="h-3 w-3" /> Chưa có SSL
                               </span>
                             )}
                           </>
                         ) : w.bunny_live_mode === 'default' ? (
                           <>
-                            <span className="rounded-full bg-slate-100 px-2 py-0.5 font-bold text-slate-700 ring-1 ring-slate-200">
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 ring-1 ring-slate-200">
                               Chưa có Custom Domain
                             </span>
-                            <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-700">
-                              <Lock className="h-2.5 w-2.5" /> Đang dùng mặc định Bunny
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-700">
+                              <Lock className="h-2.5 w-2.5" /> Mặc định Bunny
                             </span>
                           </>
                         ) : (
-                          <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700">
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">
                             Chưa khởi tạo Bunny
                           </span>
                         )}
@@ -709,19 +744,19 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
                     {w.has_local_static ? (
                       <span
                         title={`Thư mục Static trên máy này: ${w.static_folder_path}`}
-                        className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200"
+                        className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200"
                       >
-                        💻 Local + ☁ Bunny
+                        <Laptop className="h-3 w-3" /> Local + Bunny
                       </span>
                     ) : w.bunny_storage_zone ? (
                       <span
                         title="Máy này chưa có thư mục Static Local — tự động ưu tiên hiển thị ảnh/CSS và xuất bản trực tiếp qua Bunny CDN."
-                        className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-indigo-200"
+                        className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 ring-1 ring-indigo-200"
                       >
-                        ☁ Ưu tiên Bunny CDN
+                        <Cloud className="h-3 w-3" /> Ưu tiên Bunny CDN
                       </span>
                     ) : (
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
                         Chưa có Bunny / Static
                       </span>
                     )}
@@ -790,7 +825,8 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
                   </button>
                   <button
                     onClick={() => handleDelete(w.website_id)}
-                    className="rounded bg-red-50 px-2 py-1 text-red-600 hover:bg-red-100"
+                    aria-label={`Xóa website ${w.website_id}`}
+                    className="rounded-lg bg-rose-50 px-2 py-1 text-rose-600 hover:bg-rose-100"
                     title="Xóa website"
                   >
                     <Trash2 className="inline h-3.5 w-3.5" />
@@ -801,6 +837,7 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
           </tbody>
         </table>
       </div>
+      <ConfirmDialog dialog={confirmDlg} onClose={() => setConfirmDlg(null)} />
     </div>
   );
 }

@@ -1,9 +1,11 @@
 import { useEffect, useState, type ClipboardEvent } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
   ClipboardPaste,
+  Clock,
   Eye,
   FileJson,
   Image as ImageIcon,
@@ -540,34 +542,38 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
             </div>
             <h2 className="mt-1 line-clamp-1 text-sm font-semibold">{form.title || form.source_url || 'Dán bài viết vào khung bên dưới...'}</h2>
           </div>
-          <button onClick={onClose} className="rounded p-1 hover:bg-slate-700">
+          <button onClick={onClose} aria-label="Đóng cửa sổ biên tập" className="rounded-lg p-1.5 hover:bg-slate-700">
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Data Completeness & Live Sync Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-white px-5 py-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-white px-5 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className={`rounded-full px-2 py-0.5 font-semibold ${form.title.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
-              {form.title.trim() ? '✓ Tiêu đề' : '✕ Thiếu tiêu đề'}
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${form.title.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+              {form.title.trim() ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
+              {form.title.trim() ? 'Tiêu đề' : 'Thiếu tiêu đề'}
             </span>
-            <span className={`rounded-full px-2 py-0.5 font-semibold ${form.slug.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
-              {form.slug.trim() ? `✓ /${form.slug.trim().slice(0, 28)}` : '⚠ Thiếu Slug'}
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${form.slug.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+              {form.slug.trim() ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
+              {form.slug.trim() ? `/${form.slug.trim().slice(0, 28)}` : 'Thiếu Slug'}
             </span>
-            <span className={`rounded-full px-2 py-0.5 font-semibold ${blocks.length > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${blocks.length > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
               {blocks.length} blocks · {candidates.length} ảnh
             </span>
-            <span className={`rounded-full px-2 py-0.5 font-semibold ${form.featured_image_path || form.original_image_url ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
-              {form.featured_image_path || form.original_image_url ? '✓ Ảnh đại diện' : '⚠ Chưa có ảnh đại diện'}
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${form.featured_image_path || form.original_image_url ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+              {form.featured_image_path || form.original_image_url ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
+              {form.featured_image_path || form.original_image_url ? 'Ảnh đại diện' : 'Chưa có ảnh đại diện'}
             </span>
-            <span className={`rounded-full px-2 py-0.5 font-semibold ${form.seo_title.trim() && form.meta_description.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
-              {form.seo_title.trim() && form.meta_description.trim() ? '✓ SEO đủ' : '⚠ Thiếu SEO'}
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${form.seo_title.trim() && form.meta_description.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+              {form.seo_title.trim() && form.meta_description.trim() ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
+              {form.seo_title.trim() && form.meta_description.trim() ? 'SEO đủ' : 'Thiếu SEO'}
             </span>
           </div>
           <button
             type="button"
             onClick={handleSyncDerivedFromContent}
-            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
           >
             <RefreshCw className="h-3 w-3" /> Đồng bộ SEO &amp; JSON từ nội dung
           </button>
@@ -665,8 +671,8 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
             <button
               disabled={Boolean(busy)}
               onClick={() => void saveChanges(false)}
-              className={`flex items-center gap-1 rounded px-4 py-1.5 font-bold text-white disabled:opacity-50 ${
-                isUnsavedNew || hasUnsaved ? 'bg-blue-600 hover:bg-blue-700 shadow-sm' : 'bg-slate-900 hover:bg-slate-800'
+              className={`flex items-center gap-1.5 rounded-lg px-4 py-1.5 font-bold text-white transition disabled:opacity-50 ${
+                isUnsavedNew || hasUnsaved ? 'bg-indigo-600 hover:bg-indigo-700 shadow-xs' : 'bg-slate-900 hover:bg-slate-800'
               }`}
             >
               <Save className="h-3.5 w-3.5" /> Lưu
@@ -812,12 +818,14 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                 </div>
                 <div>
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-indigo-700">⏰ Hẹn giờ tự động đăng</label>
+                    <label className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700">
+                      <Clock className="h-3.5 w-3.5" /> Hẹn giờ tự động đăng
+                    </label>
                     {form.scheduled_at && (
                       <button
                         type="button"
                         onClick={() => updateForm({ scheduled_at: '' })}
-                        className="text-[10px] font-semibold text-rose-600 hover:underline"
+                        className="text-[11px] font-semibold text-rose-600 hover:underline"
                       >
                         Hủy hẹn giờ
                       </button>

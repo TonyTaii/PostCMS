@@ -3,15 +3,15 @@ import {
   AlertCircle,
   ArrowRightLeft,
   CheckCircle2,
+  Clock,
+  Crown,
   ExternalLink,
   FileText,
   FolderKanban,
   Globe,
-  Hammer,
   LayoutDashboard,
   LayoutTemplate,
   ListChecks,
-  Loader2,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -25,7 +25,6 @@ import {
   Sparkles,
   Sun,
   Trash2,
-  X,
   Zap
 } from 'lucide-react';
 import type { ArticleRecord, PublishBatchRecord, PublishLogRecord, PublishQueueRecord } from '../../server/types.js';
@@ -38,6 +37,7 @@ import { SettingsView } from './components/SettingsView.js';
 import { SmartAlert } from './components/SmartAlert.js';
 import { StaticPressView } from './components/StaticPressView.js';
 import { TemplateStudioView } from './components/TemplateStudioView.js';
+import { ConfirmDialog, type ConfirmDialogState } from './components/ui/index.js';
 import { WebsitesView } from './components/WebsitesView.js';
 
 type NavView = 'dashboard' | 'project' | 'websites' | 'staticpress' | 'templates' | 'migration' | 'batches' | 'logs' | 'settings';
@@ -65,6 +65,7 @@ export function App() {
   const lastRemoteVersionRef = useRef<number>(0);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const onboardingCheckedRef = useRef(false);
+  const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
   const [workspaceRole, setWorkspaceRole] = useState<'admin' | 'editor'>('admin');
   const isAdmin = workspaceRole === 'admin';
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
@@ -278,7 +279,7 @@ export function App() {
     notify(fail > 0 ? 'error' : 'success', `${label} hoàn tất: ${ok} thành công, ${fail} lỗi.`);
   }
 
-  async function handlePublishBatch() {
+  function handlePublishBatch() {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) {
       notify('info', 'Hãy tích chọn các bài đã Duyệt (Approved) hoặc Đã đăng (Published) cần xuất bản/cập nhật.');
@@ -288,32 +289,38 @@ export function App() {
     const modeNote = currentSite?.has_local_static
       ? 'App sẽ tự động cập nhật đồng thời Thư mục Static Local + đẩy Bunny Live + Xóa Cache CDN.'
       : 'Máy này chạy chế độ Bunny Cloud: App sẽ render theo Template Studio + đẩy thẳng lên Bunny Live + Xóa Cache CDN.';
-    if (!confirm(`Xuất bản / Cập nhật ${ids.length} bài viết đã chọn lên Web Live "${activeSiteId}"?\n\n${modeNote}`)) {
-      return;
-    }
-    setBusyState({
-      text: `Đang xuất bản ${ids.length} bài lên Web Live (${activeSiteId}) & cập nhật Trang chủ/Sitemap/CDN...`,
-      progress: 55
+
+    setConfirmDlg({
+      title: `Xuất bản ${ids.length} bài viết lên Web Live?`,
+      description: `Website đích: ${activeSiteId}\n\n${modeNote}`,
+      confirmLabel: 'Xuất bản ngay',
+      tone: 'success',
+      onConfirm: async () => {
+        setBusyState({
+          text: `Đang xuất bản ${ids.length} bài lên Web Live (${activeSiteId}) & cập nhật Trang chủ/Sitemap/CDN...`,
+          progress: 55
+        });
+        try {
+          const res = await api.publishBatch(activeSiteId, ids);
+          await loadArticles(activeSiteId);
+          await loadWebsites();
+          const warnings = res.run.finalizeWarnings || [];
+          const hasIssue = res.run.failed > 0 || warnings.length > 0;
+          const parts = [
+            `Xuất bản xong (${res.created.batchId}): ${res.run.succeeded} thành công, ${res.run.failed} lỗi`
+          ];
+          if (res.run.localSyncedWebsites?.length) parts.push('Local Static: đã đồng bộ');
+          if (res.run.cdnPurgedWebsites?.length) parts.push('CDN Cache: đã xóa');
+          if (res.created.skipped.length) parts.push(`Bỏ qua: ${res.created.skipped.length}`);
+          if (warnings.length) parts.push(`Cảnh báo Live Web: ${warnings.join(' | ')}`);
+          notify(hasIssue ? 'error' : 'success', parts.join(' · '));
+        } catch (err) {
+          notify('error', err instanceof Error ? err.message : String(err));
+        } finally {
+          setBusyState(null);
+        }
+      }
     });
-    try {
-      const res = await api.publishBatch(activeSiteId, ids);
-      await loadArticles(activeSiteId);
-      await loadWebsites();
-      const warnings = res.run.finalizeWarnings || [];
-      const hasIssue = res.run.failed > 0 || warnings.length > 0;
-      const parts = [
-        `Xuất bản xong (${res.created.batchId}): ${res.run.succeeded} thành công, ${res.run.failed} lỗi`
-      ];
-      if (res.run.localSyncedWebsites?.length) parts.push('Local Static: đã đồng bộ');
-      if (res.run.cdnPurgedWebsites?.length) parts.push('CDN Cache: đã xóa');
-      if (res.created.skipped.length) parts.push(`Bỏ qua: ${res.created.skipped.length}`);
-      if (warnings.length) parts.push(`⚠️ Cảnh báo Live Web: ${warnings.join(' | ')}`);
-      notify(hasIssue ? 'error' : 'success', parts.join(' · '));
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyState(null);
-    }
   }
 
   function handleCreateManualArticle() {
@@ -376,20 +383,6 @@ export function App() {
       last_job_id: ''
     };
     setEditingArticle(unsavedDraft);
-  }
-
-  async function handleRebuild() {
-    if (!activeSiteId) return;
-    if (!confirm(`Rebuild toàn bộ index, category, sitemap.xml và robots.txt cho "${activeSiteId}"?`)) return;
-    setBusyState({ text: `Đang Rebuild website ${activeSiteId}...`, progress: 65 });
-    try {
-      const res = await api.rebuildWebsite(activeSiteId);
-      notify('success', `Rebuild thành công! ${res.rebuild.published_articles_count} bài, ${res.rebuild.uploaded_files.length} file đã cập nhật.`);
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyState(null);
-    }
   }
 
   async function handlePurgeCache() {
@@ -486,6 +479,7 @@ export function App() {
           {sidebarCollapsed ? (
             <button
               onClick={toggleSidebar}
+              aria-label="Mở rộng thanh điều hướng"
               title="Mở rộng thanh bên — PostCMS Studio"
               className="flex h-10 w-10 items-center justify-center rounded-xl transition hover:scale-105"
             >
@@ -495,7 +489,8 @@ export function App() {
             <>
               <button
                 onClick={() => setView('dashboard')}
-                className="flex items-center text-left focus:outline-none"
+                aria-label="Về trang Tổng quan PostCMS Studio"
+                className="flex items-center text-left"
                 title="PostCMS Studio — Tổng quan"
               >
                 <img
@@ -506,6 +501,7 @@ export function App() {
               </button>
               <button
                 onClick={toggleSidebar}
+                aria-label="Thu gọn thanh điều hướng"
                 title="Thu gọn thanh bên"
                 className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               >
@@ -515,16 +511,17 @@ export function App() {
           )}
         </div>
 
-        <nav className={`flex-1 space-y-1 overflow-y-auto py-4 text-[13px] font-medium ${sidebarCollapsed ? 'px-2' : 'px-3'}`}>
+        <nav aria-label="Điều hướng chính" className={`flex-1 space-y-1 overflow-y-auto py-4 text-[13px] font-medium ${sidebarCollapsed ? 'px-2' : 'px-3'}`}>
           {!sidebarCollapsed && (
-            <div className="mb-2 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-900/70">
+            <div className="mb-2 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900/70">
               <span className="font-semibold text-slate-500 dark:text-slate-400">Vai trò</span>
               <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
                   isAdmin ? 'bg-indigo-100 text-indigo-800' : 'bg-amber-100 text-amber-800'
                 }`}
               >
-                {isAdmin ? '👑 Admin' : '✍️ Editor'}
+                {isAdmin ? <Crown className="h-3 w-3" /> : <PenLine className="h-3 w-3" />}
+                {isAdmin ? 'Admin' : 'Editor'}
               </span>
             </div>
           )}
@@ -594,6 +591,7 @@ export function App() {
           <button
             type="button"
             onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Chuyển sang Giao diện Sáng' : 'Chuyển sang Giao diện Tối'}
             title={theme === 'dark' ? 'Chuyển sang Giao diện Sáng (Light Mode)' : 'Chuyển sang Giao diện Tối (Dark Mode)'}
             className={`flex w-full items-center rounded-lg border border-slate-200 bg-slate-50 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700/80 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800 ${
               sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
@@ -625,6 +623,7 @@ export function App() {
           {sidebarCollapsed ? (
             <button
               onClick={toggleSidebar}
+              aria-label="Mở rộng thanh điều hướng"
               title="Mở rộng thanh bên"
               className="flex w-full items-center justify-center rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
@@ -935,10 +934,11 @@ export function App() {
                     <select
                       value={bulkRewriteMode}
                       onChange={(e) => setBulkRewriteMode(e.target.value as 'rewrite' | 'keep_source')}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+                      aria-label="Chế độ Rewrite"
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
                     >
-                      <option value="rewrite">✍️ Có Rewrite (viết lại)</option>
-                      <option value="keep_source">📄 Giữ nguồn (không rewrite)</option>
+                      <option value="rewrite">Có Rewrite (viết lại)</option>
+                      <option value="keep_source">Giữ nguồn (không rewrite)</option>
                     </select>
                     <select
                       value={bulkTone}
@@ -1114,7 +1114,7 @@ export function App() {
                       disabled={Boolean(busyState)}
                       onClick={handlePublishBatch}
                       title="Chỉ đẩy các bài đã tích chọn (+ ảnh /media/ + cập nhật Grid trang chủ, Trang Tin tức & sitemap.xml) lên Bunny và tự Purge Cache"
-                      className="ml-auto flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-1.5 font-bold text-white shadow-sm shadow-rose-500/20 transition hover:from-rose-700 hover:to-pink-700 disabled:opacity-50"
+                      className="ml-auto flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
                     >
                       <Rocket className="h-3.5 w-3.5" /> Xuất bản / Cập nhật Web Live
                     </button>
@@ -1123,9 +1123,9 @@ export function App() {
               </div>
 
               {/* Production Articles Table */}
-              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white shadow-xs">
+                <table className="w-full min-w-[860px] text-left text-xs">
+                  <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 text-[11px] font-bold uppercase tracking-wider text-slate-500 backdrop-blur-xs">
                     <tr>
                       <th className="w-10 px-4 py-3">
                         <input
@@ -1195,9 +1195,10 @@ export function App() {
                                   {a.scheduled_at && a.publish_status !== 'PUBLISHED' && (
                                     <span
                                       title={`Tự động xuất bản lúc ${new Date(a.scheduled_at).toLocaleString('vi-VN')}`}
-                                      className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-indigo-200"
+                                      className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 ring-1 ring-indigo-200"
                                     >
-                                      ⏰ {new Date(a.scheduled_at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                                      <Clock className="h-3 w-3" />
+                                      {new Date(a.scheduled_at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
                                     </span>
                                   )}
                                 </div>
@@ -1286,12 +1287,20 @@ export function App() {
                                 Biên tập
                               </button>
                               <button
-                                onClick={async () => {
-                                  if (!confirm(`Xóa bài ${a.article_id}?`)) return;
-                                  await api.deleteArticle(activeSiteId, a.article_id);
-                                  await loadArticles(activeSiteId);
-                                  await loadWebsites();
+                                onClick={() => {
+                                  setConfirmDlg({
+                                    title: `Xóa bài viết ${a.article_id}?`,
+                                    description: `Bạn có chắc muốn xóa bài "${a.title || a.article_id}" khỏi dự án ${activeSiteId}? Thao tác này sẽ đồng bộ xóa lên Cloud D1.`,
+                                    confirmLabel: 'Xóa bài viết',
+                                    tone: 'danger',
+                                    onConfirm: async () => {
+                                      await api.deleteArticle(activeSiteId, a.article_id);
+                                      await loadArticles(activeSiteId);
+                                      await loadWebsites();
+                                    }
+                                  });
                                 }}
+                                aria-label={`Xóa bài ${a.article_id}`}
                                 title="Xóa bài"
                                 className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                               >
@@ -1517,6 +1526,8 @@ export function App() {
         onGoToWebsites={() => setView('websites')}
         onGoToStaticPress={() => setView('staticpress')}
       />
+
+      <ConfirmDialog dialog={confirmDlg} onClose={() => setConfirmDlg(null)} />
 
       {editingArticle && (
         <ArticleModal

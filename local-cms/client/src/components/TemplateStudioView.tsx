@@ -38,6 +38,7 @@ import type {
 } from '../../../server/services/templateCrawler.js';
 import { api, type LiveBunnyTemplateInfo, type WebsiteWithStats } from '../api.js';
 import { SmartAlert } from './SmartAlert.js';
+import { ConfirmDialog, type ConfirmDialogState } from './ui/index.js';
 
 interface Props {
   websites: WebsiteWithStats[];
@@ -199,6 +200,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
     templateLabel: string;
     publishedCount: number;
   } | null>(null);
+  const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
 
   const loadLibrary = useCallback(async () => {
     const res = await api.listSavedTemplates();
@@ -397,15 +399,22 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
     }
   }
 
-  async function handleDeleteSaved(id: string, name: string) {
-    if (!confirm(`Xóa Template "${name}" khỏi Thư viện?`)) return;
-    try {
-      await api.deleteSavedTemplate(id);
-      await loadLibrary();
-      setMsg(`Đã xóa Template "${name}" khỏi Thư viện.`);
-    } catch (err) {
-      setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
-    }
+  function handleDeleteSaved(id: string, name: string) {
+    setConfirmDlg({
+      title: `Xóa Template "${name}" khỏi Thư viện?`,
+      description: 'Mẫu này sẽ bị xóa khỏi Thư viện dùng chung và đồng bộ xóa lên Cloud D1.',
+      confirmLabel: 'Xóa khỏi Thư viện',
+      tone: 'danger',
+      onConfirm: async () => {
+        try {
+          await api.deleteSavedTemplate(id);
+          await loadLibrary();
+          setMsg(`Đã xóa Template "${name}" khỏi Thư viện.`);
+        } catch (err) {
+          setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    });
   }
 
   async function handleExtract(source: 'local' | 'bunny', useAi: boolean) {
@@ -574,32 +583,34 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
     }
   }
 
-  async function handlePublishToBunny() {
+  function handlePublishToBunny() {
     if (!tpl) return;
-    if (
-      !confirm(
-        `Cập nhật TOÀN BỘ bài viết đã duyệt/đã xuất bản + Trang chủ Grid + Trang Tin tức + Sitemap của "${websiteId}" lên Bunny Storage Live?`
-      )
-    ) {
-      return;
-    }
-    setBusy(`Đang render & đẩy toàn bộ "${websiteId}" lên Bunny Live + Purge Cache...`);
-    setMsg('');
-    try {
-      await api.saveTemplate(websiteId, tpl);
-      const res = await api.publishTemplateToBunny(websiteId);
-      await loadTemplate(websiteId, false);
-      onWebsitesChanged?.();
-      setMsg(
-        `Đã đẩy Bunny Live THÀNH CÔNG! (${res.result.articleCount} bài, ${res.result.uploadedCount} file` +
-          (res.result.cdnPurged ? ' · Đã Purge Cache CDN' : '') +
-          ')'
-      );
-    } catch (err) {
-      setMsg(`Lỗi đẩy lên Bunny Live: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setBusy('');
-    }
+    setConfirmDlg({
+      title: `Xuất bản Template Live cho "${websiteId}"?`,
+      description:
+        'Hệ thống sẽ render và cập nhật TOÀN BỘ bài viết đã duyệt/đã xuất bản + Trang chủ Grid + Trang Tin tức + Sitemap lên Bunny Storage Live và xóa Cache CDN.',
+      confirmLabel: 'Xuất bản Live ngay',
+      tone: 'success',
+      onConfirm: async () => {
+        setBusy(`Đang render & đẩy toàn bộ "${websiteId}" lên Bunny Live + Purge Cache...`);
+        setMsg('');
+        try {
+          await api.saveTemplate(websiteId, tpl);
+          const res = await api.publishTemplateToBunny(websiteId);
+          await loadTemplate(websiteId, false);
+          onWebsitesChanged?.();
+          setMsg(
+            `Đã đẩy Bunny Live THÀNH CÔNG! (${res.result.articleCount} bài, ${res.result.uploadedCount} file` +
+              (res.result.cdnPurged ? ' · Đã Purge Cache CDN' : '') +
+              ')'
+          );
+        } catch (err) {
+          setMsg(`Lỗi đẩy lên Bunny Live: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          setBusy('');
+        }
+      }
+    });
   }
 
   async function handleBuildLocal() {
@@ -688,18 +699,21 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
               {liveBunnyTemplate ? (
                 <span
                   title={`Lần đồng bộ Bunny gần nhất: ${new Date(liveBunnyTemplate.syncedAt).toLocaleString('vi-VN')} (${liveBunnyTemplate.articleCount} bài)`}
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200"
                 >
-                  🟢 Live Bunny: {liveBunnyTemplate.activeTemplateName}
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                  Live Bunny: {liveBunnyTemplate.activeTemplateName}
                 </span>
               ) : (
-                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                  ⚪ Chưa đẩy Template lên Bunny
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                  <span className="h-1.5 w-1.5 rounded-full bg-slate-400" aria-hidden="true" />
+                  Chưa đẩy Template lên Bunny
                 </span>
               )}
               {crawlDraftTpl && (
-                <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-[11px] font-bold text-purple-800">
-                  🟣 Có mẫu AI Crawl chưa duyệt
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-2.5 py-0.5 text-[11px] font-bold text-purple-800">
+                  <span className="h-1.5 w-1.5 rounded-full bg-purple-500" aria-hidden="true" />
+                  Có mẫu AI Crawl chưa duyệt
                 </span>
               )}
               {stage === 'need_extract' && (
@@ -753,7 +767,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
             disabled={Boolean(busy) || stage !== 'ready'}
             onClick={handlePublishToBunny}
             title={stage !== 'ready' ? 'Hãy hoàn thành Bước 1 & Bước 2 trước khi đẩy lên Bunny' : 'Đẩy toàn bộ bài viết + Template + Trang Tin tức lên Bunny Live'}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:from-rose-700 hover:to-pink-700 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-40"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}
             Xuất bản Template Live
@@ -1429,9 +1443,9 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                       <button
                         disabled={Boolean(busy)}
                         onClick={() => void handleApplyPreset()}
-                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50"
                       >
-                        🎨 Áp dụng Preset &amp; Hoàn thiện <ArrowRight className="h-3.5 w-3.5" />
+                        <Sparkles className="h-3.5 w-3.5" /> Áp dụng Preset &amp; Hoàn thiện <ArrowRight className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -2245,6 +2259,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
           </div>
         </div>
       )}
+      <ConfirmDialog dialog={confirmDlg} onClose={() => setConfirmDlg(null)} />
       </div>
     </div>
   );

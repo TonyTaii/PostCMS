@@ -348,6 +348,7 @@ export function SmartAlert({ message, severity, onDismiss, onAction, compact = f
           <button
             type="button"
             onClick={onDismiss}
+            aria-label="Đóng thông báo"
             className="rounded p-0.5 opacity-60 transition hover:opacity-100"
             title="Đóng thông báo"
           >
