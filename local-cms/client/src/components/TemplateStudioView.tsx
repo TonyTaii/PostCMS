@@ -161,6 +161,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
   const [presetScope, setPresetScope] = useState<'both' | 'post_only' | 'grid_only' | 'archive_only' | 'missing_only'>(
     'missing_only'
   );
+  const [primaryMode, setPrimaryMode] = useState<'workflow' | 'crawler' | 'library'>('workflow');
   const [studioTab, setStudioTab] = useState<StudioTab>('workflow');
   const [previewTarget, setPreviewTarget] = useState<'post' | 'home' | 'archive'>('post');
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('desktop');
@@ -623,16 +624,26 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
     }
   }
 
-  const activeSourceValue =
-    sourceTab === 'post'
-      ? tpl.post_template_html
+  const sourceTargetTpl = primaryMode === 'crawler' ? crawlDraftTpl : tpl;
+  const activeSourceValue = !sourceTargetTpl
+    ? ''
+    : sourceTab === 'post'
+      ? sourceTargetTpl.post_template_html
       : sourceTab === 'card'
-        ? tpl.card_template_html
+        ? sourceTargetTpl.card_template_html
         : sourceTab === 'archive'
-          ? tpl.archive_template_html
-          : tpl.home_template_html;
+          ? sourceTargetTpl.archive_template_html
+          : sourceTargetTpl.home_template_html;
 
   function updateActiveSource(val: string) {
+    if (primaryMode === 'crawler') {
+      if (!crawlDraftTpl) return;
+      if (sourceTab === 'post') setCrawlDraftTpl({ ...crawlDraftTpl, post_template_html: val });
+      else if (sourceTab === 'card') setCrawlDraftTpl({ ...crawlDraftTpl, card_template_html: val });
+      else if (sourceTab === 'archive') setCrawlDraftTpl({ ...crawlDraftTpl, archive_template_html: val });
+      else setCrawlDraftTpl({ ...crawlDraftTpl, home_template_html: val });
+      return;
+    }
     if (!tpl) return;
     if (sourceTab === 'post') setTpl({ ...tpl, post_template_html: val });
     else if (sourceTab === 'card') setTpl({ ...tpl, card_template_html: val });
@@ -865,20 +876,24 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
       )}
       {!busy && msg && <SmartAlert message={msg} onDismiss={() => setMsg('')} compact />}
 
-      {/* 2 PRIMARY CREATION MODE TABS (Big Cards — Clearly Separate Guided 3-Step vs AI Crawl) */}
+      {/* 2 PRIMARY CREATION MODE TABS (Big Cards — Each Mode Has Its Own Isolated Preview & Source HTML) */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <button
           type="button"
-          onClick={() => setStudioTab('workflow')}
+          onClick={() => {
+            setPrimaryMode('workflow');
+            setPreviewMode('live');
+            setStudioTab('workflow');
+          }}
           className={`group flex items-start gap-3.5 rounded-2xl border-2 p-4 text-left transition ${
-            studioTab === 'workflow'
+            primaryMode === 'workflow'
               ? 'border-slate-900 bg-white shadow-md ring-2 ring-slate-900/10 dark:border-indigo-400 dark:ring-indigo-500/20'
               : 'border-slate-200 bg-white/80 hover:border-slate-300 hover:bg-white'
           }`}
         >
           <div
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition ${
-              studioTab === 'workflow'
+              primaryMode === 'workflow'
                 ? 'bg-slate-900 text-white shadow-xs dark:bg-indigo-600'
                 : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
             }`}
@@ -903,23 +918,27 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
               )}
             </div>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              Giữ nguyên <strong>Header, Footer, Font &amp; CSS</strong> từ Static Local hoặc Bunny Storage rồi ghép Preset cho phần bài viết / tin tức còn thiếu.
+              Giữ nguyên <strong>Header, Footer, Font &amp; CSS</strong> từ Static Local / Bunny Storage. Có <strong>Xem thử Live</strong> &amp; <strong>Source HTML</strong> riêng.
             </p>
           </div>
         </button>
 
         <button
           type="button"
-          onClick={() => setStudioTab('crawler')}
+          onClick={() => {
+            setPrimaryMode('crawler');
+            setPreviewMode('crawler');
+            setStudioTab('crawler');
+          }}
           className={`group flex items-start gap-3.5 rounded-2xl border-2 p-4 text-left transition ${
-            studioTab === 'crawler'
+            primaryMode === 'crawler'
               ? 'border-indigo-600 bg-indigo-50/40 shadow-md ring-2 ring-indigo-500/15'
               : 'border-slate-200 bg-white/80 hover:border-indigo-300 hover:bg-indigo-50/20'
           }`}
         >
           <div
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition ${
-              studioTab === 'crawler'
+              primaryMode === 'crawler'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-100'
             }`}
@@ -935,12 +954,12 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                 </span>
               ) : (
                 <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold text-indigo-800">
-                  ✨ Xem thử an toàn
+                  ✨ Tách biệt hoàn toàn
                 </span>
               )}
             </div>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              Dán link website tham khảo (Static / WordPress / React / Next.js) để AI tổng hợp <strong>bản nháp độc lập</strong> — không làm thay đổi trang đang Live cho đến khi bạn xác nhận.
+              Dán link website tham khảo để AI dựng mẫu nháp. Có <strong>Xem thử Live</strong> &amp; <strong>Source HTML</strong> riêng — chỉ áp dụng khi bạn bấm duyệt xác nhận.
             </p>
           </div>
         </button>
@@ -948,41 +967,92 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
 
       {/* Main Workspace */}
       <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
-        {/* Secondary Utility Bar (Preview / Source / Library + Source Status) */}
+        {/* Per-Mode Sub-Tab Bar (Isolated Preview & Source HTML for the active big tab!) */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-slate-50/80 px-4 py-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Công cụ:</span>
+            <span
+              className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                primaryMode === 'crawler'
+                  ? 'bg-indigo-100 text-indigo-800'
+                  : primaryMode === 'library'
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-slate-200 text-slate-800'
+              }`}
+            >
+              {primaryMode === 'crawler' ? 'AI Crawl Web mẫu' : primaryMode === 'library' ? 'Thư viện' : 'Quy trình 3 Bước'}
+            </span>
+
             <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
-              <button
-                onClick={() => {
-                  setPreviewMode('live');
-                  setStudioTab('preview');
-                  setPreviewNonce((n) => n + 1);
-                }}
-                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                  studioTab === 'preview' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {stage !== 'ready' ? <Lock className="h-3 w-3 text-amber-500" /> : <Eye className="h-3.5 w-3.5" />}
-                Xem thử Live
-              </button>
-              <button
-                onClick={() => setStudioTab('source')}
-                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                  studioTab === 'source' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Code2 className="h-3.5 w-3.5" /> Source HTML
-              </button>
-              <button
-                onClick={() => setStudioTab('library')}
-                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
-                  studioTab === 'library' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Library className="h-3.5 w-3.5" /> Thư viện &amp; Gán Site ({library.length})
-              </button>
+              {primaryMode === 'workflow' && (
+                <button
+                  onClick={() => setStudioTab('workflow')}
+                  className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                    studioTab === 'workflow' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Compass className="h-3.5 w-3.5" /> Các bước (1-2-3)
+                </button>
+              )}
+              {primaryMode === 'crawler' && (
+                <button
+                  onClick={() => setStudioTab('crawler')}
+                  className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                    studioTab === 'crawler' ? 'bg-indigo-600 text-white shadow-xs' : 'text-indigo-700 hover:bg-indigo-50'
+                  }`}
+                >
+                  <Globe className="h-3.5 w-3.5" /> Cấu hình &amp; Crawl URL
+                </button>
+              )}
+
+              {primaryMode !== 'library' && (
+                <>
+                  <button
+                    onClick={() => {
+                      setPreviewMode(primaryMode === 'crawler' ? 'crawler' : 'live');
+                      setStudioTab('preview');
+                      setPreviewNonce((n) => n + 1);
+                    }}
+                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                      studioTab === 'preview'
+                        ? primaryMode === 'crawler'
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    {primaryMode === 'crawler' ? 'Xem thử Live (Bản AI Crawl)' : 'Xem thử Live (Mẫu 3 Bước)'}
+                  </button>
+                  <button
+                    onClick={() => setStudioTab('source')}
+                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                      studioTab === 'source'
+                        ? primaryMode === 'crawler'
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Code2 className="h-3.5 w-3.5" />
+                    {primaryMode === 'crawler' ? 'Source HTML (Bản AI Crawl)' : 'Source HTML (Mẫu 3 Bước)'}
+                  </button>
+                </>
+              )}
             </div>
+
+            <button
+              onClick={() => {
+                setPrimaryMode('library');
+                setStudioTab('library');
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                primaryMode === 'library'
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Library className="h-3.5 w-3.5" /> Thư viện &amp; Gán Site ({library.length})
+            </button>
           </div>
 
           <div className="flex items-center gap-2 text-[11px] text-slate-500">
@@ -1400,10 +1470,26 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
           </div>
         )}
 
-        {/* TAB 2: LIVE PREVIEW (Defaults to currently Live/Saved template — never accidentally shows unapproved AI Crawl!) */}
+        {/* TAB 2: LIVE PREVIEW (Strictly scoped to active primaryMode: Workflow vs AI Crawl!) */}
         {studioTab === 'preview' && (
           <div>
-            {stage !== 'ready' && !forceRawPreview && previewMode === 'live' ? (
+            {primaryMode === 'crawler' && !crawlDraftTpl ? (
+              <div className="mx-auto max-w-xl px-6 py-14">
+                <SmartAlert
+                  severity="error"
+                  message="Lỗi: Chưa có mẫu AI Crawl nào để Xem thử Live! Hãy nhập URL website mẫu ở tab Cấu hình & Crawl URL và bấm 'Bắt đầu AI Crawl' trước."
+                />
+                <div className="mt-4 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setStudioTab('crawler')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700"
+                  >
+                    <Globe className="h-4 w-4" /> Quay lại Cấu hình &amp; Crawl URL
+                  </button>
+                </div>
+              </div>
+            ) : primaryMode === 'workflow' && stage !== 'ready' && !forceRawPreview ? (
               <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
                   <AlertTriangle className="h-6 w-6" />
@@ -1437,53 +1523,58 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
             ) : (
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-slate-50 px-4 py-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-bold text-slate-500">Đang xem:</span>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewMode('live')}
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
-                        previewMode === 'live'
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      🟢 Template đang Live / Đã lưu ({liveBunnyTemplate?.activeTemplateName || activeTplName})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewMode('draft')}
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
-                        previewMode === 'draft'
-                          ? 'bg-amber-600 text-white'
-                          : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      🟡 Bản nháp đang sửa (chưa lưu)
-                    </button>
-                    {crawlDraftTpl && (
+                  {primaryMode === 'crawler' ? (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-3 py-0.5 text-[11px] font-bold text-purple-900">
+                        🟣 Đang xem thử Bản nháp AI Crawl (chưa duyệt — trang Live không bị ảnh hưởng)
+                      </span>
+                      {crawlDraftTpl && (
+                        <button
+                          type="button"
+                          disabled={Boolean(busy)}
+                          onClick={() => void handleApplyCrawlDraft()}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Xác nhận duyệt &amp; áp dụng mẫu AI Crawl này
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-slate-500">Đang xem (Mẫu 3 Bước):</span>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMode('live')}
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                            previewMode === 'live'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          🟢 Template đang Live / Đã lưu ({liveBunnyTemplate?.activeTemplateName || activeTplName})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMode('draft')}
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                            previewMode === 'draft'
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          🟡 Bản nháp 3 Bước đang sửa (chưa lưu)
+                        </button>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => setPreviewMode('crawler')}
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
-                          previewMode === 'crawler'
-                            ? 'bg-purple-600 text-white'
-                            : 'bg-purple-50 text-purple-800 ring-1 ring-purple-200 hover:bg-purple-100'
-                        }`}
+                        disabled={Boolean(busy)}
+                        onClick={() => void handleSaveForWebsite()}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
                       >
-                        🟣 Mẫu AI Crawl (chưa duyệt)
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Xác nhận duyệt &amp; áp dụng Mẫu 3 Bước
                       </button>
-                    )}
-                  </div>
-                  {previewMode === 'crawler' && crawlDraftTpl && (
-                    <button
-                      type="button"
-                      disabled={Boolean(busy)}
-                      onClick={() => void handleApplyCrawlDraft()}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Xác nhận áp dụng mẫu AI Crawl này
-                    </button>
+                    </>
                   )}
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-white px-4 py-2 text-xs">
@@ -1572,10 +1663,43 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
           </div>
         )}
 
-        {/* TAB 3: SOURCE EDITOR */}
+        {/* TAB 3: SOURCE EDITOR (Strictly scoped to active primaryMode: Workflow vs AI Crawl!) */}
         {studioTab === 'source' && (
           <div>
-            <div className="flex flex-wrap items-center gap-1.5 border-b bg-white px-4 py-2 text-xs font-semibold">
+            {primaryMode === 'crawler' && !crawlDraftTpl ? (
+              <div className="mx-auto max-w-xl px-6 py-14">
+                <SmartAlert
+                  severity="error"
+                  message="Lỗi: Chưa có Source HTML của AI Crawl! Hãy nhập URL website mẫu và chạy 'Bắt đầu AI Crawl' trước khi xem hoặc chỉnh sửa Source HTML của mục này."
+                />
+                <div className="mt-4 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setStudioTab('crawler')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700"
+                  >
+                    <Globe className="h-4 w-4" /> Quay lại Cấu hình &amp; Crawl URL
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {primaryMode === 'crawler' && crawlDraftTpl && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-200 bg-purple-50/70 px-4 py-2 text-xs">
+                    <span className="font-semibold text-purple-900">
+                      🟣 Đang sửa Source HTML của <strong>Bản nháp AI Crawl</strong> (chưa áp dụng — không ảnh hưởng Template đang Live).
+                    </span>
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => void handleApplyCrawlDraft()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Xác nhận duyệt &amp; áp dụng mẫu AI Crawl này
+                    </button>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5 border-b bg-white px-4 py-2 text-xs font-semibold">
               {(
                 [
                   ['post', 'post.template.html'],
@@ -1624,6 +1748,8 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                 />
               </div>
             </div>
+              </>
+            )}
           </div>
         )}
 
