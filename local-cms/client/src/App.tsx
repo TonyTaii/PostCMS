@@ -887,6 +887,31 @@ export function App() {
               </button>
             </div>
           )}
+
+          {/* App Version Footer Pill (clicks to In-App Updater in Settings) */}
+          <button
+            type="button"
+            onClick={() => setView('settings')}
+            title={
+              appUpdate?.updateAvailable
+                ? `Phiên bản v${appUpdate.currentVersion} — Có bản cập nhật mới! Bấm để cập nhật.`
+                : `PostCMS Studio v${appUpdate?.currentVersion || '1.2.1'}${appUpdate?.currentCommit ? ` (#${appUpdate.currentCommit})` : ''}`
+            }
+            className={`flex w-full items-center pt-1 font-mono text-[10px] font-bold text-[#8A6450] transition hover:text-orange-700 dark:hover:text-orange-300 ${
+              sidebarCollapsed ? 'justify-center' : 'justify-between'
+            }`}
+          >
+            <span>v{appUpdate?.currentVersion || '1.2.1'}</span>
+            {!sidebarCollapsed && (
+              <span className={appUpdate?.updateAvailable ? 'font-extrabold text-orange-600' : 'opacity-75'}>
+                {appUpdate?.updateAvailable
+                  ? 'Có bản mới ↑'
+                  : appUpdate?.currentCommit
+                    ? `#${appUpdate.currentCommit}`
+                    : 'Studio'}
+              </span>
+            )}
+          </button>
         </div>
       </aside>
 

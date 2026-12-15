@@ -742,7 +742,13 @@ export function SettingsView() {
           <div className="flex items-center gap-3.5">
             <img src="/brand/favicon.svg" alt="PostCMS Studio" className="h-11 w-11 rounded-xl shadow-xs" />
             <div>
-              <h2 className="text-sm font-bold text-slate-900">PostCMS Studio</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900">PostCMS Studio</h2>
+                <span className="rounded-full bg-orange-100 px-2 py-0.5 font-mono text-[10px] font-extrabold text-orange-800">
+                  v{updateInfo?.currentVersion || '1.2.1'}
+                  {updateInfo?.currentCommit ? ` · #${updateInfo.currentCommit}` : ''}
+                </span>
+              </div>
               <p className="text-xs text-slate-500">
                 Phát triển bởi <strong className="text-slate-800">TonyTaii</strong> · AI Newsroom, StaticPress &amp; Bunny CDN Platform
               </p>
