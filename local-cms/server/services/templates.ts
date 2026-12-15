@@ -2276,7 +2276,7 @@ async function downloadImageToLocal(
   let lastErr: Error | null = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 18_000);
+    const timer = setTimeout(() => controller.abort(), 10_000);
     try {
       const resp = await fetch(rawUrl, {
         redirect: 'follow',
@@ -2289,23 +2289,28 @@ async function downloadImageToLocal(
         }
       });
       if (!resp.ok) {
-        const err = new Error(`HTTP ${resp.status}`);
-        // Retry on 429 or 5xx (including Cloudflare 522/524 origin timeouts)
+        const err = new Error(`HTTP ${resp.status}`) as Error & { noRetry?: boolean };
+        // Only retry on 429 or 5xx — never waste time retrying permanent 404/403/410 dead links!
         if ((resp.status === 429 || resp.status >= 500) && attempt < 2) {
           lastErr = err;
           await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
           continue;
         }
+        err.noRetry = true;
         throw err;
       }
       const contentType = resp.headers.get('content-type') || '';
       if (contentType && !contentType.toLowerCase().startsWith('image/') && !contentType.toLowerCase().includes('octet-stream')) {
-        throw new Error(`Không phải file ảnh (${contentType})`);
+        const err = new Error(`Không phải file ảnh (${contentType})`) as Error & { noRetry?: boolean };
+        err.noRetry = true;
+        throw err;
       }
       const arrBuf = await resp.arrayBuffer();
       const buf = Buffer.from(arrBuf);
       if (buf.length < 100) {
-        throw new Error(`File ảnh quá nhỏ (${buf.length} bytes)`);
+        const err = new Error(`File ảnh quá nhỏ (${buf.length} bytes)`) as Error & { noRetry?: boolean };
+        err.noRetry = true;
+        throw err;
       }
       const ext = mimeToExt(contentType, rawUrl);
       const filename = `${baseName}${ext}`;
@@ -2313,6 +2318,9 @@ async function downloadImageToLocal(
       return { filename, bytes: buf.length };
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err));
+      if ((err as { noRetry?: boolean })?.noRetry) {
+        throw lastErr;
+      }
       if (attempt < 2) {
         await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
         continue;
@@ -2351,13 +2359,32 @@ export async function localizeArticleImagesToStaticFolder(
   const blocks = safeParse<Array<Record<string, unknown>>>(article.blocks_json, []);
   const slugBase = slugify(article.slug || article.title || article.article_id).slice(0, 50) || article.article_id.toLowerCase();
 
-  const ensureLocalized = async (rawSrc: string, nameHint: string): Promise<string> => {
-    const src = (rawSrc || '').trim();
+  const ensureLocalized = async (rawSrc: string, nameHint: string, fallbackRemoteUrl = ''): Promise<string> => {
+    let src = (rawSrc || '').trim();
     if (!src) return '';
-    // Already localized root-relative path — verify it exists on disk
+    // Already localized root-relative path — verify it actually exists on disk!
     if (src.startsWith(`/${mediaBase}/`) || src.startsWith('/wp-content/') || src.startsWith('/assets/')) {
       const diskPath = path.join(outDir, src.replace(/^\/+/, ''));
       if (fs.existsSync(diskPath)) return src;
+      // Also check static_folder_path if outDir is media-cache (or vice versa) and copy over if found
+      const tplForCopy = getWebsiteTemplate(site.website_id);
+      const altRoots = [tplForCopy.static_folder_path?.trim(), getArticleMediaCacheRoot(site.website_id)].filter(
+        (r): r is string => Boolean(r && r !== outDir)
+      );
+      for (const altRoot of altRoots) {
+        const altPath = path.join(altRoot, src.replace(/^\/+/, ''));
+        if (fs.existsSync(altPath)) {
+          fs.mkdirSync(path.dirname(diskPath), { recursive: true });
+          fs.copyFileSync(altPath, diskPath);
+          return src;
+        }
+      }
+      // File is missing locally (e.g. synced from another device via D1) -> recover from fallbackRemoteUrl!
+      if (fallbackRemoteUrl && /^https?:\/\//i.test(fallbackRemoteUrl)) {
+        src = fallbackRemoteUrl.trim();
+      } else {
+        return src;
+      }
     }
     // If URL is https://<any-domain>/wp-content/... (e.g. migrated from WP) and that exact file ALREADY exists on disk in outDir,
     // rewrite straight to root-relative `/wp-content/...` (zero network fetch, zero hotlink dead links!)
@@ -2394,6 +2421,11 @@ export async function localizeArticleImagesToStaticFolder(
     }
   };
 
+  // Candidate remote URLs for recovering missing /media/... files synced from another machine
+  const candidateRemotes = safeParse<Array<{ url?: string }>>(article.candidate_images_json, [])
+    .map((c) => String(c.url || '').trim())
+    .filter((u) => /^https?:\/\//i.test(u));
+
   // 1. Localize inline block images first
   let blocksChanged = false;
   let imgIdx = 0;
@@ -2402,7 +2434,11 @@ export async function localizeArticleImagesToStaticFolder(
     if (String(b.type || '') === 'image' && typeof b.src === 'string' && b.src.trim()) {
       imgIdx++;
       const altHint = typeof b.alt === 'string' && b.alt.trim() ? b.alt : `${slugBase}-${imgIdx}`;
-      const localSrc = await ensureLocalized(b.src, `${altHint}-${imgIdx}`);
+      const fallbackUrl =
+        (imgIdx === 1 && /^https?:\/\//i.test(article.original_image_url || '') ? article.original_image_url.trim() : '') ||
+        candidateRemotes[imgIdx - 1] ||
+        '';
+      const localSrc = await ensureLocalized(b.src, `${altHint}-${imgIdx}`, fallbackUrl);
       if (localSrc !== b.src) blocksChanged = true;
       updatedBlocks.push({ ...b, src: localSrc });
     } else {
@@ -2410,20 +2446,20 @@ export async function localizeArticleImagesToStaticFolder(
     }
   }
 
-  // 2. Localize featured image (prefer first real block image if original_image_url is a tiny sidebar thumb)
+  // 2. Localize featured image (if /media/... is missing on disk, recover automatically from original_image_url!)
   let featuredCandidate = (article.featured_image_path || '').trim();
+  const origRemote = (article.original_image_url || '').trim();
   if (!featuredCandidate) {
-    const orig = (article.original_image_url || '').trim();
     const firstBlockImg = updatedBlocks.find((b) => String(b.type || '') === 'image' && typeof b.src === 'string' && b.src);
-    if (firstBlockImg && (!orig || isLikelyNoiseThumb(orig))) {
+    if (firstBlockImg && (!origRemote || isLikelyNoiseThumb(origRemote))) {
       featuredCandidate = String(firstBlockImg.src);
     } else {
-      featuredCandidate = orig;
+      featuredCandidate = origRemote;
     }
   }
 
   const featNameHint = (article.image_filename || '').replace(/\.[a-z0-9]+$/i, '') || `${slugBase}-featured`;
-  const localFeatured = featuredCandidate ? await ensureLocalized(featuredCandidate, featNameHint) : '';
+  const localFeatured = featuredCandidate ? await ensureLocalized(featuredCandidate, featNameHint, origRemote) : '';
 
   // 3. Persist synchronized local paths back to SQLite so CMS JSON & Bunny stay 100% consistent
   const updates: Partial<ArticleRecord> = {};
