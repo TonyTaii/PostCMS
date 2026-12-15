@@ -226,6 +226,31 @@ describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', ()
       assert.ok(rendered.includes('src="/wp-content/uploads/park-logo.png"'), 'Relative image path must be root-relative');
       assert.ok(rendered.includes('.park-footer-css'), 'Stylesheet/style tags after <footer> must be preserved');
     }
+
+    // Regression: Cross-site saved template assignment must also preserve target website's Header/Footer/CSS!
+    const savedTpl = await apiJson<{ template: { id: string } }>('/api/saved-templates', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Other Brand Snapshot',
+        source_website_id: 'other-brand-site',
+        post_template_html:
+          '<!DOCTYPE html><html><head><title>Other</title></head><body><header>OTHER BRAND HEADER</header><main class="custom-body">{{POST_TITLE}}{{POST_CONTENT}}</main><footer>OTHER BRAND FOOTER</footer></body></html>',
+        card_template_html: '<article class="other-card">{{CARD_TITLE}}</article>',
+        home_template_html: '<!DOCTYPE html><html><body><header>OTHER BRAND HEADER</header>{{NEWS_GRID_CARDS}}<footer>OTHER BRAND FOOTER</footer></body></html>'
+      })
+    });
+    assert.equal(savedTpl.status, 200);
+    const assigned = await apiJson<{ template: { post_template_html: string; archive_template_html: string; card_template_html: string } }>(
+      '/api/websites/qa-site-1/assign-template',
+      {
+        method: 'POST',
+        body: JSON.stringify({ templateId: savedTpl.data.template.id })
+      }
+    );
+    assert.equal(assigned.status, 200);
+    assert.ok(!assigned.data.template.post_template_html.includes('OTHER BRAND HEADER'), 'Cross-site assign must NOT overwrite target header');
+    assert.ok(assigned.data.template.post_template_html.includes('PARK HEADER') && assigned.data.template.post_template_html.includes('custom-body'), 'Cross-site assign must wrap transplanted body in target header/footer');
+    assert.ok(assigned.data.template.card_template_html.includes('other-card'), 'Cross-site assign must apply saved card layout');
   });
 
   test('TC-06: Settings save & mask secrets (never expose plaintext API key)', async () => {

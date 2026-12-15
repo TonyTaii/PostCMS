@@ -617,16 +617,59 @@ export function assignSavedTemplateToWebsite(websiteId: string, templateId: stri
   if (!saved) throw new Error(`Không tìm thấy template "${templateId}" trong Thư viện.`);
 
   const current = getWebsiteTemplate(websiteId);
+  let nextPostHtml = saved.post_template_html;
+  let nextCardHtml = saved.card_template_html;
+  let nextHomeHtml = saved.home_template_html;
+  let nextArchiveHtml = saved.archive_template_html || current.archive_template_html;
+
+  // Cross-site protection: if assigning a saved template from Website A onto Website B,
+  // automatically preserve Website B's own Header, Footer, CSS & Font shell (only transplant card + post body layout!)
+  const isCrossSite = Boolean(
+    saved.source_website_id && saved.source_website_id !== websiteId && templateId !== 'TPL-NEWS01'
+  );
+  if (isCrossSite) {
+    const folder = (current.static_folder_path || '').trim();
+    const homeFile = folder ? path.join(folder, 'index.html') : '';
+    const targetHomeSource =
+      (homeFile && fs.existsSync(homeFile) ? fs.readFileSync(homeFile, 'utf8') : '') ||
+      current.home_template_html ||
+      '';
+    const targetShell = extractSiteShell(targetHomeSource);
+    if (targetShell.hasShell) {
+      // Extract only the <main> (or <article>) body from the saved post template
+      const mainSpan =
+        findBalancedSpan(saved.post_template_html || '', /<main\b[^>]*>/i) ||
+        findBalancedSpan(saved.post_template_html || '', /<article\b[^>]*>/i);
+      const transplantedMain =
+        mainSpan && saved.post_template_html.slice(mainSpan.start, mainSpan.end).includes('{{POST_CONTENT}}')
+          ? saved.post_template_html.slice(mainSpan.start, mainSpan.end)
+          : LAYOUT_PRESETS.modern_magazine.postMainHtml;
+
+      nextPostHtml = `<!DOCTYPE html>
+<html lang="vi">
+${targetShell.headWithSeoSlot}
+${targetShell.bodyOpenTag}
+${targetShell.headerHtml}
+${transplantedMain}
+${targetShell.footerHtml}
+${targetShell.trailingScripts}
+</body>
+</html>`;
+      nextHomeHtml = current.home_template_html || targetHomeSource;
+      nextArchiveHtml = buildArchiveFromSubpageShell(targetHomeSource);
+    }
+  }
+
   const updated = saveWebsiteTemplate({
     ...current,
     website_id: websiteId,
     template_mode: templateId === 'TPL-NEWS01' ? 'NEWS01' : 'custom_wp',
     active_template_id: saved.id,
-    post_template_html: saved.post_template_html,
-    card_template_html: saved.card_template_html,
-    home_template_html: saved.home_template_html,
+    post_template_html: nextPostHtml,
+    card_template_html: nextCardHtml,
+    home_template_html: nextHomeHtml,
     archive_path: saved.archive_path ?? current.archive_path,
-    archive_template_html: saved.archive_template_html || current.archive_template_html,
+    archive_template_html: nextArchiveHtml,
     archive_per_page: saved.archive_per_page || current.archive_per_page,
     home_grid_limit: saved.home_grid_limit,
     related_limit: saved.related_limit

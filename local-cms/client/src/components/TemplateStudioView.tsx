@@ -1397,7 +1397,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-bold text-slate-900">
-                    Bước 2: Chọn Preset Template có sẵn để thêm phần còn thiếu (Giữ nguyên Header, Footer, CSS &amp; Font Bước 1)
+                    Bước 2: Chọn Kiểu bố cục (Layout Preset) cho Bài viết &amp; Card — Giữ 100% Header, Footer, CSS &amp; Font Bước 1
                   </h2>
                   <p className="text-xs text-slate-500">
                     {!workflow.shell.ready
@@ -1867,8 +1867,10 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
           <div className="space-y-6 p-5">
             <div>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900">1. Gán Template theo từng Website</h2>
-                <span className="text-[11px] text-slate-500">1 Template trong Thư viện có thể gán dùng chung cho nhiều Website</span>
+                <h2 className="text-sm font-bold text-slate-900">1. Gán Bản sao lưu / Mẫu đã lưu (Saved Snapshots) theo Website</h2>
+                <span className="text-[11px] text-slate-500">
+                  Khi gán mẫu từ website khác, hệ thống tự động giữ nguyên Header/Footer/CSS gốc của website đích (chỉ lấy bố cục bài viết &amp; card)
+                </span>
               </div>
               <div className="mt-2.5 overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left text-xs">
