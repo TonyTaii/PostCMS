@@ -186,6 +186,7 @@ export function App() {
   }
 
   useEffect(() => {
+    if (view === 'dashboard') void loadLogs();
     if (view === 'project' && activeSiteId) void loadArticles(activeSiteId);
     if (view === 'batches') void loadBatches();
     if (view === 'logs') void loadLogs();
@@ -464,15 +465,15 @@ export function App() {
     .filter(Boolean).length;
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900 transition-colors duration-200 dark:bg-[#0B1120] dark:text-slate-100">
-      {/* Sidebar */}
+    <div className="flex h-screen overflow-hidden bg-[#FFF7ED] text-[#2D1B12] transition-colors duration-200 dark:bg-[#1A1412] dark:text-[#FFF5EB]">
+      {/* Claymorphism Sidebar */}
       <aside
-        className={`flex shrink-0 flex-col border-r border-slate-200 bg-white text-slate-700 transition-all duration-200 dark:border-slate-800/80 dark:bg-[#0B1120] dark:text-slate-300 ${
-          sidebarCollapsed ? 'w-[72px]' : 'w-64'
+        className={`clay-sidebar flex shrink-0 flex-col text-[#5C3D2E] transition-all duration-200 dark:text-[#E7D5C7] ${
+          sidebarCollapsed ? 'w-[78px]' : 'w-68'
         }`}
       >
         <div
-          className={`flex items-center border-b border-slate-200 py-3.5 dark:border-slate-800/80 ${
+          className={`flex items-center border-b-2 border-orange-200/80 py-3.5 dark:border-[#3F3029] ${
             sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
           }`}
         >
@@ -481,16 +482,16 @@ export function App() {
               onClick={toggleSidebar}
               aria-label="Mở rộng thanh điều hướng"
               title="Mở rộng thanh bên — PostCMS Studio"
-              className="flex h-10 w-10 items-center justify-center rounded-xl transition hover:scale-105"
+              className="flex h-11 w-11 items-center justify-center rounded-2xl border-2 border-orange-200 bg-white shadow-sm transition hover:scale-105"
             >
-              <img src="/brand/favicon.svg" alt="PostCMS" className="h-9 w-9 rounded-xl shadow-sm" />
+              <img src="/brand/favicon.svg" alt="PostCMS" className="h-8 w-8 rounded-xl" />
             </button>
           ) : (
             <>
               <button
                 onClick={() => setView('dashboard')}
                 aria-label="Về trang Tổng quan PostCMS Studio"
-                className="flex items-center text-left"
+                className="flex items-center text-left transition hover:scale-[1.02]"
                 title="PostCMS Studio — Tổng quan"
               >
                 <img
@@ -503,7 +504,7 @@ export function App() {
                 onClick={toggleSidebar}
                 aria-label="Thu gọn thanh điều hướng"
                 title="Thu gọn thanh bên"
-                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                className="rounded-xl border-2 border-orange-200/80 bg-white/80 p-1.5 text-orange-700 transition hover:bg-orange-100 dark:border-[#44342D] dark:bg-[#271F1C] dark:text-orange-300"
               >
                 <PanelLeftClose className="h-4 w-4" />
               </button>
@@ -511,13 +512,15 @@ export function App() {
           )}
         </div>
 
-        <nav aria-label="Điều hướng chính" className={`flex-1 space-y-1 overflow-y-auto py-4 text-[13px] font-medium ${sidebarCollapsed ? 'px-2' : 'px-3'}`}>
+        <nav aria-label="Điều hướng chính" className={`flex-1 space-y-1.5 overflow-y-auto py-4 text-[13px] font-bold ${sidebarCollapsed ? 'px-2' : 'px-3.5'}`}>
           {!sidebarCollapsed && (
-            <div className="mb-2 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900/70">
-              <span className="font-semibold text-slate-500 dark:text-slate-400">Vai trò</span>
+            <div className="mb-3 flex items-center justify-between rounded-2xl border-2 border-orange-200 bg-white/90 px-3 py-2 text-xs shadow-xs dark:border-[#44342D] dark:bg-[#271F1C]">
+              <span className="font-bold text-[#8A6450]">Vai trò</span>
               <span
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                  isAdmin ? 'bg-indigo-100 text-indigo-800' : 'bg-amber-100 text-amber-800'
+                className={`clay-pill inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-extrabold ${
+                  isAdmin
+                    ? 'border-orange-300 bg-orange-100 text-orange-800'
+                    : 'border-amber-300 bg-amber-100 text-amber-800'
                 }`}
               >
                 {isAdmin ? <Crown className="h-3 w-3" /> : <PenLine className="h-3 w-3" />}
@@ -541,11 +544,11 @@ export function App() {
           <NavBtn collapsed={sidebarCollapsed} active={view === 'settings'} onClick={() => setView('settings')} icon={<Settings className="h-4 w-4 shrink-0" />} label="Cài đặt & Keys" />
 
           {!sidebarCollapsed && (
-            <div className="flex items-center justify-between px-3 pt-6 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            <div className="flex items-center justify-between px-3 pt-5 pb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#8A6450]">
               <span>Dự án Websites ({websites.length})</span>
             </div>
           )}
-          <div className={`space-y-0.5 ${sidebarCollapsed ? 'pt-4' : ''}`}>
+          <div className={`space-y-1.5 ${sidebarCollapsed ? 'pt-4' : ''}`}>
             {websites.map((w) => {
               const isActive = view === 'project' && activeSiteId === w.website_id;
               return (
@@ -553,28 +556,28 @@ export function App() {
                   key={w.website_id}
                   onClick={() => openProject(w.website_id)}
                   title={`${w.website_name || w.website_id} (${w.stats.total} bài)`}
-                  className={`group flex w-full items-center rounded-lg py-2 text-left transition ${
+                  className={`group flex w-full items-center rounded-2xl py-2.5 text-left transition ${
                     sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
                   } ${
                     isActive
-                      ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white'
+                      ? 'clay-nav-active'
+                      : 'border-2 border-transparent text-[#5C3D2E] hover:border-orange-200 hover:bg-white/90 hover:text-[#2D1B12] dark:text-[#E7D5C7] dark:hover:bg-[#312622]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 truncate">
                     <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${
+                      className={`h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white/80 ${
                         w.storage_type === 'bunny' ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-sky-500 dark:bg-sky-400'
                       }`}
                     />
-                    {!sidebarCollapsed && <span className="truncate text-xs font-medium">{w.website_name || w.website_id}</span>}
+                    {!sidebarCollapsed && <span className="truncate text-xs font-bold">{w.website_name || w.website_id}</span>}
                   </span>
                   {!sidebarCollapsed && (
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
                         isActive
-                          ? 'bg-white/20 text-white'
-                          : 'bg-slate-100 text-slate-500 group-hover:text-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:group-hover:text-slate-200'
+                          ? 'bg-white/25 text-white'
+                          : 'bg-orange-100 text-orange-800 dark:bg-[#3A2D28] dark:text-orange-200'
                       }`}
                     >
                       {w.stats.total}
@@ -587,32 +590,32 @@ export function App() {
         </nav>
 
         {/* Theme Switch + D1 Sync Footer */}
-        <div className={`space-y-2 border-t border-slate-200 py-3 text-[11px] text-slate-500 dark:border-slate-800/80 dark:text-slate-400 ${sidebarCollapsed ? 'px-2' : 'px-4'}`}>
+        <div className={`space-y-2.5 border-t-2 border-orange-200/80 py-3.5 text-[11px] text-[#8A6450] dark:border-[#3F3029] ${sidebarCollapsed ? 'px-2' : 'px-4'}`}>
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={theme === 'dark' ? 'Chuyển sang Giao diện Sáng' : 'Chuyển sang Giao diện Tối'}
             title={theme === 'dark' ? 'Chuyển sang Giao diện Sáng (Light Mode)' : 'Chuyển sang Giao diện Tối (Dark Mode)'}
-            className={`flex w-full items-center rounded-lg border border-slate-200 bg-slate-50 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700/80 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800 ${
+            className={`clay-btn clay-btn-soft w-full py-2 text-xs ${
               sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
             }`}
           >
             <span className="flex items-center gap-2">
               {theme === 'dark' ? (
-                <Sun className="h-3.5 w-3.5 text-amber-400" />
+                <Sun className="h-4 w-4 text-amber-400" />
               ) : (
-                <Moon className="h-3.5 w-3.5 text-indigo-600" />
+                <Moon className="h-4 w-4 text-orange-500" />
               )}
               {!sidebarCollapsed && <span>{theme === 'dark' ? 'Giao diện Tối' : 'Giao diện Sáng'}</span>}
             </span>
             {!sidebarCollapsed && (
               <span
-                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                  theme === 'dark' ? 'bg-indigo-600' : 'bg-slate-300'
+                className={`relative inline-flex h-5 w-8 items-center rounded-full border-2 border-orange-200 transition-colors ${
+                  theme === 'dark' ? 'bg-orange-500 border-orange-400' : 'bg-orange-100'
                 }`}
               >
                 <span
-                  className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform ${
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
                     theme === 'dark' ? 'translate-x-3.5' : 'translate-x-0.5'
                   }`}
                 />
@@ -685,12 +688,14 @@ export function App() {
 
       {/* Main Content */}
       <main className="pcms-canvas-bg flex flex-1 flex-col overflow-hidden">
-        {/* Commercial Frosted Top Header Bar */}
-        <header className="pcms-topbar sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 px-6 dark:border-slate-800/80">
+        {/* Claymorphism Frosted Top Header Bar */}
+        <header className="pcms-topbar sticky top-0 z-20 flex h-15 shrink-0 items-center justify-between gap-3 px-6">
           <div className="flex min-w-0 items-center gap-2 text-xs">
-            <span className="font-semibold text-slate-400">PostCMS Studio</span>
-            <span className="text-slate-300 dark:text-slate-600">/</span>
-            <span className="truncate font-bold text-slate-900 dark:text-white">
+            <span className="rounded-full bg-orange-100 px-2.5 py-0.5 font-extrabold text-orange-800 dark:bg-orange-500/20 dark:text-orange-200">
+              PostCMS Studio
+            </span>
+            <span className="text-orange-300 dark:text-orange-700">/</span>
+            <span className="font-display truncate text-sm font-extrabold text-[#2D1B12] dark:text-[#FFF5EB]">
               {view === 'dashboard'
                 ? 'Tổng quan Newsroom'
                 : view === 'project'
@@ -710,13 +715,13 @@ export function App() {
                               : 'Cài đặt & Keys'}
             </span>
             {view === 'project' && activeSite && (
-              <span className="hidden rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 sm:inline-block">
+              <span className="clay-pill hidden border-orange-200 bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-orange-700 sm:inline-block">
                 {activeSite.website_id}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => void handleManualD1Sync()}
@@ -726,7 +731,7 @@ export function App() {
                   ? `Cloudflare D1 Realtime Sync (${d1Sync.clientId}). Bấm để đồng bộ ngay.`
                   : 'Chưa nối Cloudflare D1'
               }
-              className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:border-indigo-300 disabled:opacity-70 sm:inline-flex"
+              className="clay-pill hidden items-center gap-1.5 border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-[11px] font-extrabold text-emerald-800 transition hover:-translate-y-0.5 disabled:opacity-70 sm:inline-flex"
             >
               <span
                 className={`h-2 w-2 rounded-full ${
@@ -749,11 +754,13 @@ export function App() {
             </button>
 
             <span
-              className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold md:inline-flex ${
-                isAdmin ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/80' : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80'
+              className={`clay-pill hidden items-center gap-1 px-3 py-1.5 text-[11px] font-extrabold md:inline-flex ${
+                isAdmin
+                  ? 'border-orange-300 bg-orange-50 text-orange-800'
+                  : 'border-amber-300 bg-amber-50 text-amber-800'
               }`}
             >
-              {isAdmin ? <Crown className="h-3 w-3" /> : <PenLine className="h-3 w-3" />}
+              {isAdmin ? <Crown className="h-3.5 w-3.5" /> : <PenLine className="h-3.5 w-3.5" />}
               {isAdmin ? 'Admin' : 'Editor'}
             </span>
 
@@ -762,9 +769,9 @@ export function App() {
               onClick={toggleTheme}
               aria-label={theme === 'dark' ? 'Chuyển sang Giao diện Sáng' : 'Chuyển sang Giao diện Tối'}
               title={theme === 'dark' ? 'Giao diện Sáng (Light Mode)' : 'Giao diện Tối (Dark Mode)'}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-2xs transition hover:border-indigo-300 hover:text-indigo-600"
+              className="clay-btn clay-btn-soft h-9 w-9 rounded-2xl p-0"
             >
-              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-indigo-600" />}
+              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-orange-500" />}
             </button>
           </div>
         </header>
@@ -789,140 +796,414 @@ export function App() {
         )}
 
         <div className="flex-1 overflow-y-auto">
-          {/* DASHBOARD */}
-          {view === 'dashboard' && (
-            <div className="mx-auto max-w-[1360px] space-y-6 p-6">
-              {/* Commercial Hero Header Card */}
-              <div className="pcms-hero-card relative overflow-hidden rounded-2xl border border-indigo-200/70 p-6">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="space-y-1.5">
-                    <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600/10 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
-                      <Sparkles className="h-3 w-3" /> PostCMS Studio · AI Newsroom &amp; StaticPress
+          {/* CLAYMORPHISM FULL-WIDTH BENTO DASHBOARD */}
+          {view === 'dashboard' && (() => {
+            const publishRate = totalKpis.total > 0 ? Math.round((totalKpis.published / totalKpis.total) * 100) : 0;
+            const draftCount = Math.max(0, totalKpis.total - totalKpis.published - totalKpis.approved - totalKpis.errors);
+            const donutRadius = 46;
+            const donutCirc = 2 * Math.PI * donutRadius;
+            const pubLen = totalKpis.total > 0 ? (totalKpis.published / totalKpis.total) * donutCirc : 0;
+            const appLen = totalKpis.total > 0 ? (totalKpis.approved / totalKpis.total) * donutCirc : 0;
+            const errLen = totalKpis.total > 0 ? (totalKpis.errors / totalKpis.total) * donutCirc : 0;
+
+            return (
+              <div className="mx-auto w-full max-w-[1680px] space-y-6 p-6 lg:p-8">
+                {/* Playful Warm Clay Hero Banner */}
+                <div className="clay-hero-card relative overflow-hidden p-6 lg:p-8">
+                  <div className="pointer-events-none absolute -top-10 -right-10 h-44 w-44 rounded-full bg-orange-300/35 blur-2xl" aria-hidden="true" />
+                  <div className="pointer-events-none absolute -bottom-12 right-44 h-36 w-36 rounded-full bg-amber-300/35 blur-2xl" aria-hidden="true" />
+                  <div className="relative flex flex-wrap items-center justify-between gap-6">
+                    <div className="space-y-2">
+                      <div className="clay-pill inline-flex items-center gap-1.5 border-orange-300 bg-white/90 px-3.5 py-1 text-[11px] font-extrabold text-orange-700">
+                        <Sparkles className="h-3.5 w-3.5 text-orange-500" /> PostCMS Studio · AI Newsroom &amp; StaticPress
+                      </div>
+                      <h1 className="font-display text-3xl font-extrabold tracking-tight text-[#2D1B12] lg:text-4xl">
+                        Tổng quan hệ thống xuất bản
+                      </h1>
+                      <p className="max-w-2xl text-sm font-medium leading-relaxed text-[#5C3D2E]">
+                        Quản lý đồng bộ <strong className="font-extrabold text-orange-700">{totalKpis.sites}</strong> dự án website, biên tập AI chuẩn SEO, đồng bộ thời gian thực qua Cloudflare D1 và xuất bản tốc độ cao lên Bunny CDN.
+                      </p>
                     </div>
-                    <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
-                      Tổng quan hệ thống xuất bản
-                    </h1>
-                    <p className="max-w-2xl text-xs leading-relaxed text-slate-600">
-                      Quản lý đồng bộ <strong>{totalKpis.sites}</strong> dự án website, biên tập AI chuẩn SEO, đồng bộ thời gian thực qua Cloudflare D1 và xuất bản tốc độ cao lên Bunny CDN.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {isAdmin && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      {isAdmin && (
+                        <button
+                          onClick={() => setView('templates')}
+                          className="clay-btn clay-btn-sky px-4 py-2.5 text-xs"
+                        >
+                          <LayoutTemplate className="h-4 w-4" /> Template Studio
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          onClick={() => setView('staticpress')}
+                          className="clay-btn clay-btn-soft px-4 py-2.5 text-xs"
+                        >
+                          <Zap className="h-4 w-4 text-orange-500" /> Convert WP → Static
+                        </button>
+                      )}
                       <button
-                        onClick={() => setView('staticpress')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-indigo-300 hover:text-indigo-700"
+                        onClick={() => setView('websites')}
+                        className="clay-btn clay-btn-primary px-5 py-2.5 text-xs"
                       >
-                        <Zap className="h-3.5 w-3.5 text-indigo-600" /> Convert WP → Static
+                        <Plus className="h-4 w-4" /> Quản lý Websites
                       </button>
-                    )}
-                    <button
-                      onClick={() => setView('websites')}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
-                    >
-                      <Plus className="h-4 w-4" /> Quản lý Websites
-                    </button>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* KPI Strip */}
-              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-                <KpiCard
-                  label="Website Dự án"
-                  value={totalKpis.sites}
-                  accent="text-slate-900"
-                  sub="Đang hoạt động"
-                  icon={<Globe className="h-4.5 w-4.5 text-indigo-600" />}
-                  iconBg="bg-indigo-50"
-                />
-                <KpiCard
-                  label="Tổng bài viết"
-                  value={totalKpis.total}
-                  accent="text-indigo-600"
-                  sub={`${totalKpis.approved} bài chờ xuất bản`}
-                  icon={<FileText className="h-4.5 w-4.5 text-sky-600" />}
-                  iconBg="bg-sky-50"
-                />
-                <KpiCard
-                  label="Đã xuất bản Live"
-                  value={totalKpis.published}
-                  accent="text-emerald-600"
-                  sub="Live trên Bunny CDN / GitHub"
-                  icon={<CheckCircle2 className="h-4.5 w-4.5 text-emerald-600" />}
-                  iconBg="bg-emerald-50"
-                />
-                <KpiCard
-                  label="Bài lỗi / Cần sửa"
-                  value={totalKpis.errors}
-                  accent={totalKpis.errors > 0 ? 'text-rose-600' : 'text-slate-400'}
-                  sub="Kiểm tra Validation"
-                  icon={<AlertCircle className={`h-4.5 w-4.5 ${totalKpis.errors > 0 ? 'text-rose-600' : 'text-slate-400'}`} />}
-                  iconBg={totalKpis.errors > 0 ? 'bg-rose-50' : 'bg-slate-100'}
-                />
-              </div>
+                {/* Pastel 3D Clay KPI Strip */}
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+                  <KpiCard
+                    label="Website Dự án"
+                    value={totalKpis.sites}
+                    accent="text-orange-700"
+                    sub="Đang hoạt động ổn định"
+                    variant="peach"
+                    icon={<Globe className="h-6 w-6 text-orange-600" />}
+                    onClick={() => setView('websites')}
+                  />
+                  <KpiCard
+                    label="Tổng bài viết"
+                    value={totalKpis.total}
+                    accent="text-sky-700"
+                    sub={`${totalKpis.approved} bài chờ xuất bản`}
+                    variant="sky"
+                    icon={<FileText className="h-6 w-6 text-sky-600" />}
+                  />
+                  <KpiCard
+                    label="Đã xuất bản Live"
+                    value={totalKpis.published}
+                    accent="text-emerald-700"
+                    sub={`${publishRate}% tổng kho nội dung`}
+                    variant="mint"
+                    icon={<CheckCircle2 className="h-6 w-6 text-emerald-600" />}
+                  />
+                  <KpiCard
+                    label="Bài lỗi / Cần sửa"
+                    value={totalKpis.errors}
+                    accent={totalKpis.errors > 0 ? 'text-rose-700' : 'text-slate-500'}
+                    sub={totalKpis.errors > 0 ? 'Cần kiểm tra Validation' : 'Tất cả bài viết sạch lỗi'}
+                    variant="rose"
+                    icon={<AlertCircle className={`h-6 w-6 ${totalKpis.errors > 0 ? 'text-rose-600' : 'text-slate-400'}`} />}
+                  />
+                </div>
 
-              {/* Project Cards */}
-              <div>
-                <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">Chọn dự án để làm việc</h2>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                  {websites.map((w) => {
-                    const pct = w.stats.total > 0 ? Math.round((w.stats.published / w.stats.total) * 100) : 0;
-                    return (
-                      <div
-                        key={w.website_id}
-                        onClick={() => openProject(w.website_id)}
-                        className="group cursor-pointer rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs transition hover:-translate-y-0.5 hover:border-indigo-400 hover:shadow-md"
+                {/* 12-Column Full-Width Clay Bento Workspace */}
+                <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+                  {/* Left 8 cols: Website Project Clay Cards + Recent Publish Activity */}
+                  <div className="space-y-6 xl:col-span-8">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h2 className="font-display text-lg font-extrabold text-[#2D1B12]">Dự án Websites của bạn</h2>
+                        <p className="text-xs font-semibold text-[#8A6450]">Chọn dự án để mở trình quản lý bài viết hoặc thao tác nhanh</p>
+                      </div>
+                      <button
+                        onClick={() => setView('websites')}
+                        className="clay-btn clay-btn-soft px-3.5 py-1.5 text-xs"
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                            {w.website_id}
-                          </span>
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                              w.storage_type === 'bunny'
-                                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                                : 'bg-sky-50 text-sky-700 ring-1 ring-sky-200'
-                            }`}
+                        Xem tất cả ({websites.length})
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                      {websites.map((w) => {
+                        const pct = w.stats.total > 0 ? Math.round((w.stats.published / w.stats.total) * 100) : 0;
+                        const liveUrl = w.bunny_live_url || w.domain;
+                        return (
+                          <div
+                            key={w.website_id}
+                            onClick={() => openProject(w.website_id)}
+                            className="clay-card clay-card-interactive group cursor-pointer p-5"
                           >
-                            {w.framework} · {w.storage_type}
-                          </span>
-                        </div>
-                        <h3 className="mt-3 text-base font-bold text-slate-900 group-hover:text-indigo-600">
-                          {w.website_name}
-                        </h3>
-                        <p className="mt-0.5 truncate text-xs text-slate-500">{w.domain || 'Chưa cấu hình domain'}</p>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="clay-pill border-orange-200 bg-orange-50 px-3 py-0.5 font-mono text-[11px] font-extrabold text-orange-800">
+                                {w.website_id}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {w.storage_type === 'bunny' && w.bunny_live_mode === 'custom' && (
+                                  <span className="clay-pill border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                                    {w.bunny_ssl_enabled ? 'SSL Live' : 'Custom Domain'}
+                                  </span>
+                                )}
+                                <span
+                                  className={`clay-pill px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                                    w.storage_type === 'bunny'
+                                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                      : 'border-sky-300 bg-sky-50 text-sky-700'
+                                  }`}
+                                >
+                                  {w.framework} · {w.storage_type}
+                                </span>
+                              </div>
+                            </div>
 
-                        <div className="mt-4">
-                          <div className="mb-1 flex justify-between text-[11px] text-slate-500">
-                            <span>Tiến độ xuất bản</span>
-                            <span className="font-semibold text-slate-700">{pct}%</span>
+                            <div className="mt-3.5">
+                              <h3 className="font-display text-xl font-extrabold text-[#2D1B12] transition group-hover:text-orange-600">
+                                {w.website_name}
+                              </h3>
+                              <p className="mt-0.5 truncate text-xs font-semibold text-[#8A6450]">
+                                {liveUrl || 'Chưa cấu hình domain'}
+                              </p>
+                            </div>
+
+                            <div className="mt-4">
+                              <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-[#5C3D2E]">
+                                <span>Tiến độ xuất bản</span>
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                                  {pct}%
+                                </span>
+                              </div>
+                              <div className="h-3 w-full overflow-hidden rounded-full border-2 border-orange-200/80 bg-orange-50 p-0.5">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-500 transition-all duration-500"
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="mt-4 grid grid-cols-3 gap-2.5 text-center">
+                              <div className="rounded-2xl border-2 border-orange-200/80 bg-orange-50/70 py-2">
+                                <div className="font-display text-lg font-extrabold text-[#2D1B12]">{w.stats.total}</div>
+                                <div className="text-[11px] font-bold text-[#8A6450]">Tổng bài</div>
+                              </div>
+                              <div className="rounded-2xl border-2 border-emerald-200 bg-emerald-50/70 py-2">
+                                <div className="font-display text-lg font-extrabold text-emerald-700">{w.stats.published}</div>
+                                <div className="text-[11px] font-bold text-emerald-700/80">Published</div>
+                              </div>
+                              <div className="rounded-2xl border-2 border-rose-200 bg-rose-50/70 py-2">
+                                <div className="font-display text-lg font-extrabold text-rose-600">{w.stats.errors}</div>
+                                <div className="text-[11px] font-bold text-rose-600/80">Lỗi</div>
+                              </div>
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap items-center gap-2 border-t-2 border-orange-100 pt-3.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openProject(w.website_id);
+                                }}
+                                className="clay-btn clay-btn-primary flex-1 px-3 py-2 text-xs"
+                              >
+                                <FileText className="h-3.5 w-3.5" /> Mở bài viết
+                              </button>
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveSiteId(w.website_id);
+                                    setView('templates');
+                                  }}
+                                  className="clay-btn clay-btn-soft px-3 py-2 text-xs"
+                                >
+                                  <LayoutTemplate className="h-3.5 w-3.5 text-orange-600" /> Template
+                                </button>
+                              )}
+                              {liveUrl && (
+                                <a
+                                  href={liveUrl.startsWith('http') ? liveUrl : `https://${liveUrl}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Mở website đang Live"
+                                  aria-label={`Mở website ${w.website_name}`}
+                                  className="clay-btn clay-btn-soft px-3 py-2 text-xs"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5 text-sky-600" />
+                                </a>
+                              )}
+                            </div>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                            <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+                        );
+                      })}
+                    </div>
+
+                    {/* Recent Publish Activity Clay Card */}
+                    <div className="clay-card p-5">
+                      <div className="mb-3.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-9 w-9 items-center justify-center rounded-2xl border-2 border-violet-200 bg-violet-50 text-violet-600">
+                            <Clock className="h-4.5 w-4.5" />
+                          </div>
+                          <div>
+                            <h3 className="font-display text-base font-extrabold text-[#2D1B12]">Hoạt động xuất bản gần đây</h3>
+                            <p className="text-[11px] font-semibold text-[#8A6450]">Theo dõi lịch sử đẩy bài lên Bunny CDN / GitHub</p>
                           </div>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => setView('logs')}
+                          className="clay-btn clay-btn-soft px-3 py-1.5 text-xs"
+                        >
+                          Xem nhật ký
+                        </button>
+                      </div>
+                      {logs.length === 0 ? (
+                        <div className="rounded-2xl border-2 border-dashed border-orange-200 bg-orange-50/50 px-4 py-6 text-center text-xs font-semibold text-[#8A6450]">
+                          Chưa có lịch sử xuất bản nào gần đây. Khi bạn bấm Xuất bản bài viết, nhật ký sẽ hiển thị ngay tại đây.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {logs.slice(0, 5).map((log, i) => (
+                            <div
+                              key={log.id ?? `${log.article_id}-${i}`}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-orange-100 bg-orange-50/40 px-3.5 py-2.5 text-xs"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="rounded-lg bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-orange-700 border border-orange-200">
+                                    {log.website_id}
+                                  </span>
+                                  <span className="truncate font-bold text-[#2D1B12]">{log.article_id}</span>
+                                </div>
+                                {(log.error_details || log.article_url) && (
+                                  <p className="mt-0.5 truncate text-[11px] text-[#8A6450]">
+                                    {log.error_details || log.article_url}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <StatusPill text={log.deployment_result || 'COMPLETED'} />
+                                <span className="font-mono text-[10px] font-semibold text-[#8A6450]">
+                                  {log.timestamp ? new Date(log.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : ''}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
 
-                        <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-center">
-                          <div>
-                            <div className="text-base font-bold text-slate-900">{w.stats.total}</div>
-                            <div className="text-[11px] text-slate-500">Tổng bài</div>
-                          </div>
-                          <div>
-                            <div className="text-base font-bold text-emerald-600">{w.stats.published}</div>
-                            <div className="text-[11px] text-slate-500">Published</div>
-                          </div>
-                          <div>
-                            <div className="text-base font-bold text-rose-600">{w.stats.errors}</div>
-                            <div className="text-[11px] text-slate-500">Lỗi</div>
+                  {/* Right 4 cols: Content Distribution Donut + System Health & Quick Actions */}
+                  <div className="space-y-6 xl:col-span-4">
+                    {/* Clay Donut Chart Card */}
+                    <div className="clay-card p-5">
+                      <h3 className="font-display text-base font-extrabold text-[#2D1B12]">Phân bổ trạng thái nội dung</h3>
+                      <p className="text-[11px] font-semibold text-[#8A6450]">Tỷ lệ hoàn thiện trên toàn bộ {totalKpis.total} bài viết</p>
+
+                      <div className="my-5 flex items-center justify-center">
+                        <div className="relative flex h-40 w-40 items-center justify-center">
+                          <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
+                            <circle cx="60" cy="60" r={donutRadius} fill="none" stroke="#FFEDD5" strokeWidth="14" />
+                            {pubLen > 0 && (
+                              <circle
+                                cx="60"
+                                cy="60"
+                                r={donutRadius}
+                                fill="none"
+                                stroke="#10B981"
+                                strokeWidth="14"
+                                strokeLinecap="round"
+                                strokeDasharray={`${pubLen} ${donutCirc}`}
+                                strokeDashoffset={0}
+                              />
+                            )}
+                            {appLen > 0 && (
+                              <circle
+                                cx="60"
+                                cy="60"
+                                r={donutRadius}
+                                fill="none"
+                                stroke="#38BDF8"
+                                strokeWidth="14"
+                                strokeDasharray={`${appLen} ${donutCirc}`}
+                                strokeDashoffset={-pubLen}
+                              />
+                            )}
+                            {errLen > 0 && (
+                              <circle
+                                cx="60"
+                                cy="60"
+                                r={donutRadius}
+                                fill="none"
+                                stroke="#F43F5E"
+                                strokeWidth="14"
+                                strokeDasharray={`${errLen} ${donutCirc}`}
+                                strokeDashoffset={-(pubLen + appLen)}
+                              />
+                            )}
+                          </svg>
+                          <div className="absolute text-center">
+                            <div className="font-display text-3xl font-extrabold text-[#2D1B12]">{publishRate}%</div>
+                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Đã Live</div>
                           </div>
                         </div>
                       </div>
-                    );
-                  })}
+
+                      <div className="grid grid-cols-2 gap-2.5 text-xs">
+                        <div className="flex items-center justify-between rounded-2xl border-2 border-emerald-200 bg-emerald-50/70 px-3 py-2">
+                          <span className="font-bold text-emerald-800">Published</span>
+                          <span className="font-display text-sm font-extrabold text-emerald-700">{totalKpis.published}</span>
+                        </div>
+                        <div className="flex items-center justify-between rounded-2xl border-2 border-sky-200 bg-sky-50/70 px-3 py-2">
+                          <span className="font-bold text-sky-800">Chờ đăng</span>
+                          <span className="font-display text-sm font-extrabold text-sky-700">{totalKpis.approved}</span>
+                        </div>
+                        <div className="flex items-center justify-between rounded-2xl border-2 border-orange-200 bg-orange-50/70 px-3 py-2">
+                          <span className="font-bold text-orange-800">Bản nháp</span>
+                          <span className="font-display text-sm font-extrabold text-orange-700">{draftCount}</span>
+                        </div>
+                        <div className="flex items-center justify-between rounded-2xl border-2 border-rose-200 bg-rose-50/70 px-3 py-2">
+                          <span className="font-bold text-rose-800">Cần sửa</span>
+                          <span className="font-display text-sm font-extrabold text-rose-700">{totalKpis.errors}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* System Health & Quick Actions Clay Card */}
+                    <div className="clay-card-lilac p-5">
+                      <h3 className="font-display text-base font-extrabold text-[#2D1B12]">Trạng thái &amp; Lối tắt nhanh</h3>
+                      <p className="text-[11px] font-semibold text-[#5C3D2E]">Đồng bộ đám mây Cloudflare D1 &amp; Bunny CDN</p>
+
+                      <div className="mt-4 space-y-2.5">
+                        <div className="flex items-center justify-between rounded-2xl border-2 border-white/80 bg-white/80 px-3.5 py-2.5 text-xs">
+                          <span className="font-bold text-[#2D1B12]">Cloudflare D1 Sync</span>
+                          <span className={`font-extrabold ${d1Sync?.configured ? 'text-emerald-700' : 'text-amber-700'}`}>
+                            {d1Sync?.configured ? 'Đã kết nối' : 'Local Only'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between rounded-2xl border-2 border-white/80 bg-white/80 px-3.5 py-2.5 text-xs">
+                          <span className="font-bold text-[#2D1B12]">Thay đổi chờ đẩy</span>
+                          <span className="font-display text-sm font-extrabold text-violet-700">
+                            {d1Sync?.pendingPushCount ?? 0}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 grid grid-cols-1 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleManualD1Sync()}
+                          disabled={!d1Sync?.configured || d1Sync?.syncing}
+                          className="clay-btn clay-btn-mint w-full py-2.5 text-xs disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${d1Sync?.syncing ? 'animate-spin' : ''}`} /> Đồng bộ Cloud D1 ngay
+                        </button>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setView('batches')}
+                            className="clay-btn clay-btn-soft py-2 text-xs"
+                          >
+                            <ListChecks className="h-3.5 w-3.5 text-orange-600" /> Queue
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setView('settings')}
+                            className="clay-btn clay-btn-soft py-2 text-xs"
+                          >
+                            <Settings className="h-3.5 w-3.5 text-violet-600" /> Cài đặt
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* PROJECT ARTICLES WORKSPACE */}
           {view === 'project' && activeSite && (
@@ -1686,23 +1967,35 @@ function KpiCard({
   accent,
   sub,
   icon,
-  iconBg = 'bg-slate-100'
+  variant = 'peach',
+  onClick
 }: {
   label: string;
   value: number;
   accent: string;
   sub: string;
   icon?: React.ReactNode;
-  iconBg?: string;
+  variant?: 'peach' | 'sky' | 'mint' | 'rose' | 'lilac';
+  onClick?: () => void;
 }) {
+  const variantClass = `clay-card-${variant}`;
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs transition duration-150 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md">
+    <div
+      onClick={onClick}
+      className={`${variantClass} p-5 ${onClick ? 'cursor-pointer' : ''}`}
+    >
       <div className="flex items-center justify-between gap-2">
-        <div className="text-xs font-semibold text-slate-500">{label}</div>
-        {icon && <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${iconBg}`}>{icon}</div>}
+        <div className="text-xs font-extrabold uppercase tracking-wide text-[#5C3D2E]">{label}</div>
+        {icon && (
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border-2 border-white/90 bg-white/90 shadow-sm dark:border-white/10 dark:bg-white/10">
+            {icon}
+          </div>
+        )}
       </div>
-      <div className={`mt-2.5 text-3xl font-extrabold tracking-tight tabular-nums ${accent}`}>{value}</div>
-      <div className="mt-1 text-xs text-slate-400">{sub}</div>
+      <div className={`font-display mt-3 text-4xl font-extrabold tracking-tight tabular-nums ${accent}`}>{value}</div>
+      <div className="mt-1.5 inline-block rounded-full bg-white/75 px-2.5 py-0.5 text-[11px] font-bold text-[#5C3D2E] dark:bg-black/20">
+        {sub}
+      </div>
     </div>
   );
 }
@@ -1734,12 +2027,12 @@ function NavBtn({
     <button
       onClick={onClick}
       title={collapsed ? label : undefined}
-      className={`flex w-full items-center rounded-lg py-2 transition ${
-        collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+      className={`flex w-full items-center rounded-2xl py-2.5 transition ${
+        collapsed ? 'justify-center px-2' : 'gap-2.5 px-3.5'
       } ${
         active
-          ? 'bg-indigo-50 font-semibold text-indigo-700 shadow-xs dark:bg-slate-800/90 dark:text-white'
-          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/50 dark:hover:text-slate-200'
+          ? 'clay-nav-active font-extrabold'
+          : 'border-2 border-transparent font-bold text-[#5C3D2E] hover:border-orange-200 hover:bg-white/90 hover:text-[#2D1B12] dark:text-[#E7D5C7] dark:hover:bg-[#312622] dark:hover:text-white'
       }`}
     >
       {icon}

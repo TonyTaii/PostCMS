@@ -247,48 +247,48 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
   const localStaticCount = websites.filter((w) => Boolean(w.has_local_static)).length;
 
   return (
-    <div className="mx-auto max-w-[1360px] space-y-5 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="mx-auto w-full max-w-[1680px] space-y-6 p-6 lg:p-8">
+      <div className="clay-hero-card flex flex-wrap items-center justify-between gap-4 p-6">
         <div>
-          <h1 className="text-xl font-extrabold text-slate-900">Danh sách Websites</h1>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <h1 className="font-display text-2xl font-extrabold text-[#2D1B12]">Danh sách Websites</h1>
+          <p className="mt-0.5 text-xs font-semibold text-[#5C3D2E]">
             Nhấp vào bất kỳ website nào để mở thẳng trình quản lý bài viết · Hỗ trợ đồng bộ trạng thái Domain &amp; SSL trực tiếp từ Bunny.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             disabled={syncingAllBunny}
             onClick={() => void handleSyncAllBunny()}
-            className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50"
+            className="clay-btn clay-btn-soft px-4 py-2 text-xs disabled:opacity-50"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncingAllBunny ? 'animate-spin' : ''}`} /> Đồng bộ Bunny (Domain &amp; SSL)
+            <RefreshCw className={`h-3.5 w-3.5 text-orange-600 ${syncingAllBunny ? 'animate-spin' : ''}`} /> Đồng bộ Bunny (Domain &amp; SSL)
           </button>
           <button
             onClick={() => setEditing({ ...EMPTY_SITE })}
-            className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+            className="clay-btn clay-btn-primary px-4 py-2 text-xs"
           >
             <Plus className="h-4 w-4" /> Thêm Website
           </button>
         </div>
       </div>
 
-      {/* Websites Summary Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200/90 bg-white px-4 py-3 shadow-2xs">
-          <div className="text-[11px] font-semibold text-slate-500">Tổng số Websites</div>
-          <div className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900">{websites.length}</div>
+      {/* Websites Pastel Clay Summary Strip */}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="clay-card-peach px-5 py-4">
+          <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#5C3D2E]">Tổng số Websites</div>
+          <div className="font-display mt-1 text-3xl font-extrabold tabular-nums text-orange-700">{websites.length}</div>
         </div>
-        <div className="rounded-xl border border-slate-200/90 bg-white px-4 py-3 shadow-2xs">
-          <div className="text-[11px] font-semibold text-slate-500">Đang nối Bunny CDN</div>
-          <div className="mt-1 text-2xl font-extrabold tabular-nums text-indigo-600">{bunnyLiveCount}</div>
+        <div className="clay-card-lilac px-5 py-4">
+          <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#5C3D2E]">Đang nối Bunny CDN</div>
+          <div className="font-display mt-1 text-3xl font-extrabold tabular-nums text-violet-700">{bunnyLiveCount}</div>
         </div>
-        <div className="rounded-xl border border-slate-200/90 bg-white px-4 py-3 shadow-2xs">
-          <div className="text-[11px] font-semibold text-slate-500">Đã gắn Custom Domain</div>
-          <div className="mt-1 text-2xl font-extrabold tabular-nums text-emerald-600">{customDomainCount}</div>
+        <div className="clay-card-mint px-5 py-4">
+          <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#5C3D2E]">Đã gắn Custom Domain</div>
+          <div className="font-display mt-1 text-3xl font-extrabold tabular-nums text-emerald-700">{customDomainCount}</div>
         </div>
-        <div className="rounded-xl border border-slate-200/90 bg-white px-4 py-3 shadow-2xs">
-          <div className="text-[11px] font-semibold text-slate-500">Có Static Local trên máy</div>
-          <div className="mt-1 text-2xl font-extrabold tabular-nums text-sky-600">{localStaticCount}</div>
+        <div className="clay-card-sky px-5 py-4">
+          <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#5C3D2E]">Có Static Local trên máy</div>
+          <div className="font-display mt-1 text-3xl font-extrabold tabular-nums text-sky-700">{localStaticCount}</div>
         </div>
       </div>
 

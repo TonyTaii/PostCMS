@@ -40,22 +40,22 @@ export function ConfirmDialog({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700"
+        className="clay-card w-full max-w-md p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-3.5">
           <div
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-              isDanger ? 'bg-rose-50 text-rose-600' : 'bg-indigo-50 text-indigo-600'
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border-2 ${
+              isDanger ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-orange-200 bg-orange-50 text-orange-600'
             }`}
           >
             {isDanger ? <AlertTriangle className="h-5 w-5" /> : <HelpCircle className="h-5 w-5" />}
           </div>
           <div className="min-w-0 flex-1">
-            <h3 id="pcms-confirm-title" className="text-sm font-bold text-slate-900">
+            <h3 id="pcms-confirm-title" className="font-display text-base font-extrabold text-[#2D1B12]">
               {dialog.title}
             </h3>
-            <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-slate-600">
+            <p className="mt-1.5 whitespace-pre-line text-xs font-medium leading-relaxed text-[#5C3D2E]">
               {dialog.description}
             </p>
           </div>

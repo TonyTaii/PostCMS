@@ -2,67 +2,110 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ==========================================================================
-   PostCMS Studio — Commercial Design System Tokens (UI/UX Pro Max)
-   Semantic surface elevation, brand colors, radii, shadows & accessibility
+   PostCMS Studio — Warm Playful Claymorphism Design System (UI/UX Pro Max)
+   Inspired by UUPM Claymorphism: soft 3D inflated clay cards, thick pastel
+   borders (3px), double inner+outer shadows, warm cream canvas, bouncy hover.
    ========================================================================== */
 :root {
-  --surface-canvas: #f8fafc;
+  --surface-canvas: #fff7ed;
   --surface-card: #ffffff;
-  --surface-elevated: #ffffff;
-  --surface-subtle: #f1f5f9;
-  --surface-hover: #f8fafc;
+  --surface-elevated: #fffbf5;
+  --surface-subtle: #ffedd5;
+  --surface-hover: #fff1e0;
 
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-primary: #2d1b12;
+  --text-secondary: #5c3d2e;
+  --text-muted: #8a6450;
 
-  --border-subtle: #e2e8f0;
-  --border-strong: #cbd5e1;
+  --border-subtle: #fed7aa;
+  --border-strong: #fdba74;
 
-  --brand-primary: #4f46e5;
-  --brand-primary-hover: #4338ca;
-  --brand-soft: #eef2ff;
-  --ring-focus: rgba(79, 70, 229, 0.45);
+  --brand-primary: #f97316;
+  --brand-primary-hover: #ea580c;
+  --brand-soft: #ffedd5;
+  --accent-sky: #3b82f6;
+  --accent-mint: #10b981;
+  --accent-lilac: #8b5cf6;
+  --ring-focus: rgba(249, 115, 22, 0.35);
 
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
-  --shadow-elevated: 0 10px 25px -5px rgba(15, 23, 42, 0.1), 0 4px 10px -4px rgba(15, 23, 42, 0.06);
+  --clay-radius: 24px;
+  --clay-radius-sm: 16px;
+  --clay-ease: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  --clay-shadow:
+    0 12px 26px -8px rgba(194, 65, 12, 0.14),
+    0 4px 10px -2px rgba(194, 65, 12, 0.08),
+    inset -4px -5px 10px rgba(251, 146, 60, 0.14),
+    inset 4px 4px 10px rgba(255, 255, 255, 0.96);
+
+  --clay-shadow-hover:
+    0 18px 34px -8px rgba(194, 65, 12, 0.2),
+    0 6px 14px -2px rgba(194, 65, 12, 0.11),
+    inset -4px -5px 12px rgba(251, 146, 60, 0.18),
+    inset 4px 4px 12px rgba(255, 255, 255, 1);
+
+  --clay-shadow-sm:
+    0 6px 14px -4px rgba(194, 65, 12, 0.11),
+    inset -2px -3px 6px rgba(251, 146, 60, 0.12),
+    inset 2px 2px 6px rgba(255, 255, 255, 0.92);
+
+  --clay-input-inset:
+    inset 2px 3px 6px rgba(154, 52, 18, 0.08),
+    inset -2px -2px 5px rgba(255, 255, 255, 0.9);
 }
 
 html.dark {
   color-scheme: dark;
-  --surface-canvas: #090e1a;
-  --surface-card: #111827;
-  --surface-elevated: #172033;
-  --surface-subtle: #0f172a;
-  --surface-hover: #1e293b;
+  --surface-canvas: #1a1412;
+  --surface-card: #271f1c;
+  --surface-elevated: #312622;
+  --surface-subtle: #211916;
+  --surface-hover: #3a2d28;
 
-  --text-primary: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --text-muted: #94a3b8;
+  --text-primary: #fff5eb;
+  --text-secondary: #e7d5c7;
+  --text-muted: #b59a88;
 
-  --border-subtle: #1f2937;
-  --border-strong: #334155;
+  --border-subtle: #44342d;
+  --border-strong: #5c463c;
 
-  --brand-primary: #6366f1;
-  --brand-primary-hover: #818cf8;
-  --brand-soft: rgba(99, 102, 241, 0.16);
-  --ring-focus: rgba(129, 140, 248, 0.55);
+  --brand-primary: #fb923c;
+  --brand-primary-hover: #f97316;
+  --brand-soft: rgba(251, 146, 60, 0.18);
+  --ring-focus: rgba(251, 146, 60, 0.45);
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.03);
-  --shadow-elevated: 0 18px 36px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --clay-shadow:
+    0 12px 26px -6px rgba(0, 0, 0, 0.55),
+    0 4px 10px -2px rgba(0, 0, 0, 0.35),
+    inset -4px -5px 10px rgba(0, 0, 0, 0.35),
+    inset 3px 3px 8px rgba(255, 224, 194, 0.08);
+
+  --clay-shadow-hover:
+    0 18px 34px -6px rgba(0, 0, 0, 0.65),
+    0 6px 14px -2px rgba(0, 0, 0, 0.4),
+    inset -4px -5px 12px rgba(0, 0, 0, 0.4),
+    inset 3px 3px 10px rgba(255, 224, 194, 0.12);
+
+  --clay-shadow-sm:
+    0 6px 14px -4px rgba(0, 0, 0, 0.45),
+    inset -2px -3px 6px rgba(0, 0, 0, 0.3),
+    inset 2px 2px 5px rgba(255, 224, 194, 0.07);
+
+  --clay-input-inset:
+    inset 2px 3px 6px rgba(0, 0, 0, 0.4),
+    inset -2px -2px 5px rgba(255, 224, 194, 0.05);
 }
 
 @layer base {
   body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    font-family: 'Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     background-color: var(--surface-canvas);
     color: var(--text-primary);
   }
 
   h1, h2, h3, .font-display {
-    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    letter-spacing: -0.02em;
+    font-family: 'Baloo 2', 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.015em;
   }
 
   code, pre, .font-mono {
@@ -77,51 +120,303 @@ html.dark {
     cursor: pointer;
   }
 
-  /* Global WCAG-compliant visible keyboard focus ring across all interactive elements */
+  /* Global WCAG-compliant visible keyboard focus ring */
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible,
   [tabindex]:focus-visible {
-    outline: 2px solid var(--brand-primary) !important;
+    outline: 3px solid var(--brand-primary) !important;
     outline-offset: 2px !important;
-    box-shadow: 0 0 0 4px var(--ring-focus);
+    box-shadow: 0 0 0 5px var(--ring-focus);
   }
 }
 
-/* Commercial Ambient Canvas, Frosted Topbar & Hero Surface (UI/UX Pro Max) */
+/* ==========================================================================
+   Playful Warm Claymorphism Ambient Canvas, Sidebar & Topbar
+   ========================================================================== */
 .pcms-canvas-bg {
   background-color: var(--surface-canvas);
   background-image:
-    radial-gradient(at 92% 4%, rgba(99, 102, 241, 0.09) 0px, transparent 42%),
-    radial-gradient(at 8% 96%, rgba(168, 85, 247, 0.06) 0px, transparent 42%);
+    radial-gradient(circle at 8% 10%, rgba(253, 186, 116, 0.28) 0%, transparent 38%),
+    radial-gradient(circle at 92% 8%, rgba(253, 188, 180, 0.3) 0%, transparent 40%),
+    radial-gradient(circle at 86% 88%, rgba(167, 243, 208, 0.28) 0%, transparent 40%),
+    radial-gradient(circle at 14% 92%, rgba(221, 214, 254, 0.28) 0%, transparent 38%);
 }
 html.dark .pcms-canvas-bg {
   background-color: var(--surface-canvas);
   background-image:
-    radial-gradient(at 92% 4%, rgba(99, 102, 241, 0.16) 0px, transparent 45%),
-    radial-gradient(at 8% 96%, rgba(168, 85, 247, 0.09) 0px, transparent 45%);
+    radial-gradient(circle at 8% 10%, rgba(249, 115, 22, 0.14) 0%, transparent 40%),
+    radial-gradient(circle at 92% 12%, rgba(244, 114, 182, 0.1) 0%, transparent 42%),
+    radial-gradient(circle at 85% 88%, rgba(16, 185, 129, 0.1) 0%, transparent 42%);
+}
+
+.clay-sidebar {
+  background: linear-gradient(180deg, #fffdf9 0%, #fff4e6 100%);
+  border-right: 3px solid #fed7aa;
+  box-shadow: 6px 0 24px -8px rgba(194, 65, 12, 0.12);
+}
+html.dark .clay-sidebar {
+  background: linear-gradient(180deg, #241c19 0%, #1d1614 100%);
+  border-right: 3px solid #3f3029;
+  box-shadow: 6px 0 24px -8px rgba(0, 0, 0, 0.5);
 }
 
 .pcms-topbar {
-  background-color: rgba(255, 255, 255, 0.84);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background-color: rgba(255, 251, 245, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 3px solid #fed7aa;
 }
 html.dark .pcms-topbar {
-  background-color: rgba(15, 23, 42, 0.82);
+  background-color: rgba(36, 28, 25, 0.86);
+  border-bottom: 3px solid #3f3029;
 }
 
-.pcms-hero-card {
-  background: linear-gradient(135deg, #ffffff 0%, #f5f7ff 58%, #eef2ff 100%);
-  box-shadow: var(--shadow-card);
+/* ==========================================================================
+   Core Claymorphism Surface Primitives (.clay-card & Pastel Variants)
+   ========================================================================== */
+.clay-card {
+  background: #ffffff;
+  border: 3px solid #fed7aa;
+  border-radius: var(--clay-radius);
+  box-shadow: var(--clay-shadow);
+  transition: transform 240ms var(--clay-ease), box-shadow 240ms ease, border-color 200ms ease;
 }
-html.dark .pcms-hero-card {
-  background: linear-gradient(135deg, #111827 0%, #141d34 58%, #1c1f40 100%);
+.clay-card-interactive:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--clay-shadow-hover);
+  border-color: #fb923c;
+}
+html.dark .clay-card {
+  background: var(--surface-card);
+  border-color: #44342d;
 }
 
-/* Respect OS reduced-motion preference (UI/UX Pro Max Priority #7) */
+.clay-hero-card {
+  background: linear-gradient(135deg, #fff5e6 0%, #ffedd5 52%, #fef3c7 100%);
+  border: 3px solid #fdba74;
+  border-radius: 28px;
+  box-shadow:
+    0 16px 34px -10px rgba(234, 88, 12, 0.2),
+    0 6px 14px -4px rgba(234, 88, 12, 0.1),
+    inset -5px -6px 14px rgba(251, 146, 60, 0.22),
+    inset 5px 5px 14px rgba(255, 255, 255, 0.92);
+}
+html.dark .clay-hero-card {
+  background: linear-gradient(135deg, #2f221c 0%, #3a261d 55%, #34281b 100%);
+  border-color: #6b4532;
+  box-shadow: var(--clay-shadow);
+}
+
+/* Pastel Clay KPI / Bento Cards */
+.clay-card-peach {
+  background: linear-gradient(145deg, #fff7ed 0%, #ffedd5 100%);
+  border: 3px solid #fdba74;
+  border-radius: var(--clay-radius);
+  box-shadow:
+    0 12px 24px -8px rgba(234, 88, 12, 0.18),
+    inset -4px -5px 10px rgba(249, 115, 22, 0.16),
+    inset 4px 4px 10px rgba(255, 255, 255, 0.92);
+  transition: transform 240ms var(--clay-ease), box-shadow 240ms ease;
+}
+.clay-card-sky {
+  background: linear-gradient(145deg, #f0f9ff 0%, #e0f2fe 100%);
+  border: 3px solid #7dd3fc;
+  border-radius: var(--clay-radius);
+  box-shadow:
+    0 12px 24px -8px rgba(2, 132, 199, 0.16),
+    inset -4px -5px 10px rgba(56, 189, 248, 0.18),
+    inset 4px 4px 10px rgba(255, 255, 255, 0.92);
+  transition: transform 240ms var(--clay-ease), box-shadow 240ms ease;
+}
+.clay-card-mint {
+  background: linear-gradient(145deg, #ecfdf5 0%, #d1fae5 100%);
+  border: 3px solid #6ee7b7;
+  border-radius: var(--clay-radius);
+  box-shadow:
+    0 12px 24px -8px rgba(5, 150, 105, 0.16),
+    inset -4px -5px 10px rgba(16, 185, 129, 0.16),
+    inset 4px 4px 10px rgba(255, 255, 255, 0.92);
+  transition: transform 240ms var(--clay-ease), box-shadow 240ms ease;
+}
+.clay-card-rose {
+  background: linear-gradient(145deg, #fff1f2 0%, #ffe4e6 100%);
+  border: 3px solid #fda4af;
+  border-radius: var(--clay-radius);
+  box-shadow:
+    0 12px 24px -8px rgba(225, 29, 72, 0.15),
+    inset -4px -5px 10px rgba(244, 63, 94, 0.14),
+    inset 4px 4px 10px rgba(255, 255, 255, 0.92);
+  transition: transform 240ms var(--clay-ease), box-shadow 240ms ease;
+}
+.clay-card-lilac {
+  background: linear-gradient(145deg, #f5f3ff 0%, #ede9fe 100%);
+  border: 3px solid #c4b5fd;
+  border-radius: var(--clay-radius);
+  box-shadow:
+    0 12px 24px -8px rgba(124, 58, 237, 0.15),
+    inset -4px -5px 10px rgba(139, 92, 246, 0.15),
+    inset 4px 4px 10px rgba(255, 255, 255, 0.92);
+  transition: transform 240ms var(--clay-ease), box-shadow 240ms ease;
+}
+
+.clay-card-peach:hover,
+.clay-card-sky:hover,
+.clay-card-mint:hover,
+.clay-card-rose:hover,
+.clay-card-lilac:hover {
+  transform: translateY(-4px);
+}
+
+html.dark .clay-card-peach {
+  background: linear-gradient(145deg, #33221a 0%, #2a1d17 100%);
+  border-color: rgba(251, 146, 60, 0.45);
+  box-shadow: var(--clay-shadow);
+}
+html.dark .clay-card-sky {
+  background: linear-gradient(145deg, #1b2a36 0%, #17232d 100%);
+  border-color: rgba(56, 189, 248, 0.42);
+  box-shadow: var(--clay-shadow);
+}
+html.dark .clay-card-mint {
+  background: linear-gradient(145deg, #172e26 0%, #14251f 100%);
+  border-color: rgba(52, 211, 153, 0.42);
+  box-shadow: var(--clay-shadow);
+}
+html.dark .clay-card-rose {
+  background: linear-gradient(145deg, #341d23 0%, #2a171c 100%);
+  border-color: rgba(251, 113, 133, 0.42);
+  box-shadow: var(--clay-shadow);
+}
+html.dark .clay-card-lilac {
+  background: linear-gradient(145deg, #272038 0%, #201a2e 100%);
+  border-color: rgba(167, 139, 250, 0.42);
+  box-shadow: var(--clay-shadow);
+}
+
+/* ==========================================================================
+   Tactile 3D Clay Buttons (.clay-btn-*)
+   ========================================================================== */
+.clay-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 16px;
+  font-weight: 800;
+  transition: transform 200ms var(--clay-ease), box-shadow 200ms ease, filter 180ms ease;
+}
+.clay-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+.clay-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+}
+
+.clay-btn-primary {
+  background: linear-gradient(180deg, #fb923c 0%, #f97316 100%);
+  color: #ffffff;
+  border: 2.5px solid #ea580c;
+  box-shadow:
+    0 8px 18px -4px rgba(234, 88, 12, 0.42),
+    inset 0 3px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -4px 0 rgba(154, 52, 18, 0.25);
+}
+.clay-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.04);
+  box-shadow:
+    0 12px 22px -4px rgba(234, 88, 12, 0.48),
+    inset 0 3px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -4px 0 rgba(154, 52, 18, 0.28);
+}
+
+.clay-btn-sky {
+  background: linear-gradient(180deg, #60a5fa 0%, #3b82f6 100%);
+  color: #ffffff;
+  border: 2.5px solid #2563eb;
+  box-shadow:
+    0 8px 18px -4px rgba(37, 99, 235, 0.36),
+    inset 0 3px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -4px 0 rgba(30, 64, 175, 0.25);
+}
+
+.clay-btn-mint {
+  background: linear-gradient(180deg, #34d399 0%, #10b981 100%);
+  color: #ffffff;
+  border: 2.5px solid #059669;
+  box-shadow:
+    0 8px 18px -4px rgba(5, 150, 105, 0.34),
+    inset 0 3px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -4px 0 rgba(6, 95, 70, 0.25);
+}
+
+.clay-btn-soft {
+  background: linear-gradient(180deg, #ffffff 0%, #fff7ed 100%);
+  color: #7c2d12;
+  border: 2.5px solid #fdba74;
+  box-shadow:
+    0 6px 14px -4px rgba(194, 65, 12, 0.14),
+    inset 0 2px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -3px 0 rgba(251, 146, 60, 0.2);
+}
+html.dark .clay-btn-soft {
+  background: linear-gradient(180deg, #342823 0%, #2a201c 100%);
+  color: #ffedd5;
+  border-color: #5c463c;
+  box-shadow: var(--clay-shadow-sm);
+}
+
+/* Tactile 3D Clay Nav Pill (Active Sidebar Item) */
+.clay-nav-active {
+  background: linear-gradient(180deg, #fb923c 0%, #f97316 100%);
+  color: #ffffff !important;
+  border: 2px solid #ea580c;
+  box-shadow:
+    0 8px 16px -4px rgba(234, 88, 12, 0.38),
+    inset 0 2px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -3px 0 rgba(154, 52, 18, 0.24);
+}
+
+.clay-pill {
+  border-radius: 9999px;
+  border-width: 2px;
+  box-shadow:
+    0 4px 10px -3px rgba(194, 65, 12, 0.1),
+    inset 0 2px 0 rgba(255, 255, 255, 0.75);
+}
+
+/* ==========================================================================
+   Global Warm Claymorphism Automatic Lift across all PostCMS Views
+   (Turns standard white cards, tables, modals & inputs into soft 3D clay!)
+   ========================================================================== */
+:root:not(.dark) main .rounded-2xl.border.bg-white,
+:root:not(.dark) main .rounded-2xl.bg-white {
+  border-width: 2.5px;
+  border-color: #fed7aa;
+  border-radius: 22px;
+  box-shadow: var(--clay-shadow-sm);
+}
+
+:root:not(.dark) main .rounded-xl.border.bg-white {
+  border-width: 2px;
+  border-color: #fde1c3;
+  border-radius: 16px;
+  box-shadow:
+    0 5px 12px -4px rgba(194, 65, 12, 0.08),
+    inset 0 2px 0 rgba(255, 255, 255, 0.9);
+}
+
+:root:not(.dark) main input:not([type='checkbox']):not([type='radio']),
+:root:not(.dark) main textarea,
+:root:not(.dark) main select {
+  border-color: #fdba74;
+  border-radius: 14px;
+  box-shadow: var(--clay-input-inset);
+}
+
+/* Respect OS reduced-motion preference */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -131,31 +426,30 @@ html.dark .pcms-hero-card {
   }
 }
 
-/* Refined Scrollbars */
+/* Refined Warm Scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #fdba74;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #f97316;
 }
 html.dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: #5c463c;
 }
 html.dark ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: #fb923c;
 }
 
 /* ==========================================================================
-   Semantic Dark Mode Surface & Contrast Layer (maps existing utility classes
-   to our tokenized OLED-friendly Slate elevation system)
+   Cozy Cocoa Dark Mode Surface & Contrast Layer
    ========================================================================== */
 html.dark .bg-white,
 html.dark .bg-white\/90,
@@ -177,26 +471,30 @@ html.dark .bg-slate-200\/70 {
   background-color: var(--surface-elevated) !important;
 }
 
-/* Semantic Tinted Surfaces */
+html.dark .bg-orange-50,
+html.dark .bg-orange-100 {
+  background-color: rgba(249, 115, 22, 0.18) !important;
+}
+
 html.dark .bg-indigo-50,
 html.dark .bg-indigo-50\/40,
 html.dark .bg-indigo-50\/50,
 html.dark .bg-indigo-50\/70,
 html.dark .bg-indigo-50\/80 {
-  background-color: rgba(79, 70, 229, 0.16) !important;
+  background-color: rgba(139, 92, 246, 0.18) !important;
 }
 html.dark .bg-indigo-100 {
-  background-color: rgba(99, 102, 241, 0.24) !important;
+  background-color: rgba(139, 92, 246, 0.24) !important;
 }
 
 html.dark .bg-blue-50,
 html.dark .bg-blue-50\/60 {
-  background-color: rgba(37, 99, 235, 0.16) !important;
+  background-color: rgba(59, 130, 246, 0.18) !important;
 }
 
 html.dark .bg-sky-50,
 html.dark .bg-sky-100 {
-  background-color: rgba(14, 165, 233, 0.16) !important;
+  background-color: rgba(14, 165, 233, 0.18) !important;
 }
 
 html.dark .bg-emerald-50,
@@ -204,41 +502,51 @@ html.dark .bg-emerald-50\/40,
 html.dark .bg-emerald-50\/50,
 html.dark .bg-emerald-50\/70,
 html.dark .bg-emerald-100 {
-  background-color: rgba(16, 185, 129, 0.16) !important;
+  background-color: rgba(16, 185, 129, 0.18) !important;
 }
 
 html.dark .bg-amber-50,
 html.dark .bg-amber-50\/60,
 html.dark .bg-amber-50\/70,
 html.dark .bg-amber-100 {
-  background-color: rgba(245, 158, 11, 0.16) !important;
+  background-color: rgba(245, 158, 11, 0.18) !important;
 }
 
 html.dark .bg-rose-50,
 html.dark .bg-red-50 {
-  background-color: rgba(244, 63, 94, 0.16) !important;
+  background-color: rgba(244, 63, 94, 0.18) !important;
 }
 
 html.dark .bg-purple-50,
 html.dark .bg-purple-50\/70,
 html.dark .bg-purple-100,
 html.dark .bg-violet-50 {
-  background-color: rgba(139, 92, 246, 0.18) !important;
+  background-color: rgba(139, 92, 246, 0.2) !important;
 }
 
-/* High-Contrast Dark Text Palette (WCAG AA >= 4.5:1) */
-html.dark .text-slate-900 {
+/* High-Contrast Warm Dark Text Palette */
+html.dark .text-slate-900,
+html.dark .text-\[\#2D1B12\] {
   color: var(--text-primary) !important;
 }
 html.dark .text-slate-800 {
-  color: #e2e8f0 !important;
+  color: #f5e6da !important;
 }
-html.dark .text-slate-700 {
+html.dark .text-slate-700,
+html.dark .text-\[\#5C3D2E\] {
   color: var(--text-secondary) !important;
 }
 html.dark .text-slate-600,
-html.dark .text-slate-500 {
+html.dark .text-slate-500,
+html.dark .text-\[\#8A6450\] {
   color: var(--text-muted) !important;
+}
+
+html.dark .text-orange-950,
+html.dark .text-orange-900,
+html.dark .text-orange-800,
+html.dark .text-orange-700 {
+  color: #fdba74 !important;
 }
 
 html.dark .text-indigo-950,
@@ -246,7 +554,7 @@ html.dark .text-indigo-900,
 html.dark .text-indigo-800,
 html.dark .text-indigo-700,
 html.dark .text-indigo-600 {
-  color: #a5b4fc !important;
+  color: #c4b5fd !important;
 }
 
 html.dark .text-blue-900,
@@ -300,14 +608,16 @@ html.dark .border-slate-100,
 html.dark .border-slate-200,
 html.dark .border-slate-200\/80,
 html.dark .border-slate-200\/90,
-html.dark .border-slate-300 {
+html.dark .border-slate-300,
+html.dark .border-orange-200,
+html.dark .border-orange-300 {
   border-color: var(--border-subtle) !important;
 }
 
 html.dark .border-indigo-200,
 html.dark .border-indigo-200\/80,
 html.dark .border-indigo-300 {
-  border-color: rgba(99, 102, 241, 0.35) !important;
+  border-color: rgba(139, 92, 246, 0.35) !important;
 }
 html.dark .border-emerald-200,
 html.dark .border-emerald-300 {
@@ -331,7 +641,8 @@ html.dark .border-rose-200 {
 }
 
 html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
-html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-orange-100 > :not([hidden]) ~ :not([hidden]) {
   border-color: var(--border-subtle) !important;
 }
 
@@ -343,7 +654,7 @@ html.dark .ring-sky-200,
 html.dark .ring-violet-200,
 html.dark .ring-purple-200,
 html.dark .ring-rose-200 {
-  --tw-ring-color: rgba(148, 163, 184, 0.25) !important;
+  --tw-ring-color: rgba(251, 146, 60, 0.25) !important;
 }
 
 /* Form Controls */
@@ -356,7 +667,7 @@ html.dark select {
 }
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-  color: #64748b !important;
+  color: #8a6d5d !important;
 }
 
 /* Hover States */
@@ -364,14 +675,16 @@ html.dark .hover\:bg-slate-50:hover,
 html.dark .hover\:bg-slate-50\/60:hover,
 html.dark .hover\:bg-slate-50\/80:hover,
 html.dark .hover\:bg-slate-100:hover,
-html.dark .hover\:bg-slate-200:hover {
+html.dark .hover\:bg-slate-200:hover,
+html.dark .hover\:bg-orange-50:hover,
+html.dark .hover\:bg-orange-100\/70:hover {
   background-color: var(--surface-hover) !important;
 }
 html.dark .hover\:bg-indigo-50:hover,
 html.dark .hover\:bg-indigo-50\/20:hover,
 html.dark .hover\:bg-indigo-50\/40:hover,
 html.dark .hover\:bg-indigo-100:hover {
-  background-color: rgba(99, 102, 241, 0.22) !important;
+  background-color: rgba(139, 92, 246, 0.22) !important;
 }
 html.dark .hover\:bg-emerald-100:hover {
   background-color: rgba(16, 185, 129, 0.24) !important;

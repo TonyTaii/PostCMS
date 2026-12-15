@@ -12,24 +12,21 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary:
-    'bg-indigo-600 text-white shadow-xs hover:bg-indigo-700 active:bg-indigo-800 dark:bg-indigo-600 dark:hover:bg-indigo-500',
-  secondary:
-    'border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800',
+  primary: 'clay-btn clay-btn-primary',
+  secondary: 'clay-btn clay-btn-soft',
   ghost:
-    'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white',
-  success:
-    'bg-emerald-600 text-white shadow-xs hover:bg-emerald-700 active:bg-emerald-800',
+    'text-[#5C3D2E] hover:bg-orange-100/70 hover:text-[#2D1B12] dark:text-[#E7D5C7] dark:hover:bg-[#3A2D28] dark:hover:text-white',
+  success: 'clay-btn clay-btn-mint',
   warning:
-    'border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100',
+    'clay-btn border-2 border-amber-300 bg-amber-100 text-amber-900 hover:bg-amber-200/80',
   danger:
-    'bg-rose-600 text-white shadow-xs hover:bg-rose-700 active:bg-rose-800'
+    'clay-btn border-2 border-rose-600 bg-gradient-to-b from-rose-400 to-rose-600 text-white shadow-sm'
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'h-7 px-2.5 text-xs gap-1.5 rounded-lg',
-  md: 'h-9 px-3.5 text-xs gap-1.5 rounded-lg',
-  lg: 'h-10 px-4 text-sm gap-2 rounded-lg'
+  sm: 'h-8 px-3 text-xs gap-1.5 rounded-xl',
+  md: 'h-9 px-4 text-xs gap-1.5 rounded-2xl',
+  lg: 'h-11 px-5 text-sm gap-2 rounded-2xl'
 };
 
 export function Button({
