@@ -103,7 +103,7 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
     };
     setForm(nextFinal);
     setHasUnsaved(true);
-    setMsg('✅ Đã đồng bộ chính xác Slug, Excerpt, SEO Title, Meta Description, Ảnh đại diện & JSON từ nội dung hiện tại!');
+    setMsg('Đã đồng bộ chính xác Slug, Excerpt, SEO Title, Meta Description, Ảnh đại diện & JSON từ nội dung hiện tại!');
   }
 
   function buildLiveUniversalJsonPreview(target: ArticleRecord) {
@@ -431,8 +431,8 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
       setHasUnsaved(true);
       setMsg(
         mode === 'keep_source'
-          ? '✨ AI đã giữ nguyên 100% nội dung bài viết và cập nhật chuẩn xác Tiêu đề, Slug, Excerpt, Chuyên mục, Tags & SEO! Bấm "Lưu" để hoàn tất.'
-          : '✨ AI đã Rewrite nội dung & cập nhật toàn bộ SEO vào khung bên dưới (CHƯA lưu DB). Kiểm tra xong hãy bấm "Lưu"!'
+          ? 'AI đã giữ nguyên 100% nội dung bài viết và cập nhật chuẩn xác Tiêu đề, Slug, Excerpt, Chuyên mục, Tags & SEO! Bấm "Lưu" để hoàn tất.'
+          : 'AI đã Rewrite nội dung & cập nhật toàn bộ SEO vào khung bên dưới (CHƯA lưu DB). Kiểm tra xong hãy bấm "Lưu"!'
       );
     } catch (err) {
       setMsg(`Lỗi: ${err instanceof Error ? err.message : String(err)}`);
@@ -927,7 +927,7 @@ export function ArticleModal({ article, onClose, onUpdated }: Props) {
                   data-placeholder={
                     blocks.length === 0
                       ? 'Click vào đây và bấm Ctrl + V để dán trọn bài viết (gồm cả tiêu đề, nội dung chữ và hình ảnh), hoặc bấm nút "+ Đoạn văn" / "+ Thêm ảnh" ở trên...'
-                      : '📋 Click vào đây & bấm Ctrl + V nếu muốn dán đè trọn bài viết mới từ Clipboard...'
+                      : 'Click vào đây & bấm Ctrl + V nếu muốn dán đè trọn bài viết mới từ Clipboard...'
                   }
                   className="cursor-text rounded-lg border border-indigo-200 bg-white/90 px-3 py-2 text-xs text-slate-500 empty:before:content-[attr(data-placeholder)] focus:border-indigo-500 focus:outline-none"
                 />

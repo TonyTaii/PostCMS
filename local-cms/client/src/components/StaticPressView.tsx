@@ -384,7 +384,7 @@ export function StaticPressView({
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                 >
                   <option value="">-- Không gắn website đích --</option>
-                  <option value="__NEW__">➕ Website mới (tự động tạo trong CMS)</option>
+                  <option value="__NEW__">+ Website mới (tự động tạo trong CMS)</option>
                   {websites.map((w) => (
                     <option key={w.website_id} value={w.website_id}>
                       {w.website_name || w.website_id} ({w.website_id})
@@ -576,7 +576,7 @@ export function StaticPressView({
               <button
                 onClick={() => void handleStartExport()}
                 disabled={isRunning || !engineReady}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold shadow-xs hover:bg-indigo-700 disabled:opacity-50"
               >
                 {isRunning && activeJob?.type === 'export' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -627,7 +627,7 @@ export function StaticPressView({
                     href={previewInfo.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 text-white font-semibold hover:bg-blue-700"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700"
                   >
                     <ExternalLink className="w-3 h-3" /> Mở tab mới
                   </a>
@@ -699,7 +699,7 @@ export function StaticPressView({
                 onClick={() => void handleStartBunnyDownload()}
                 disabled={isRunning || !engineReady || !websiteId || websiteId === '__NEW__'}
                 title="Kéo toàn bộ thư mục Static từ Bunny Storage về máy Local này (Windows/macOS) để xem thử, sửa Template hoặc viết bài — tự động bỏ qua file đã trùng SHA-256"
-                className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 disabled:opacity-50"
+                className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold shadow-xs hover:bg-indigo-700 disabled:opacity-50"
               >
                 {isRunning && activeJob?.type === 'bunny_download' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -840,7 +840,10 @@ export function StaticPressView({
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    {j.type === 'export' ? '⚡' : '☁'} {j.websiteId || 'site'} · {j.status}
+                    <span className="inline-flex items-center gap-1">
+                    {j.type === 'export' ? <Zap className="h-3 w-3" /> : <CloudUpload className="h-3 w-3" />}
+                    {j.websiteId || 'site'} · {j.status}
+                  </span>
                   </button>
                 ))}
               </div>

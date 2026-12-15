@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, Crown, PenLine, Plus, RefreshCw, Save, Star, Trash2, UploadCloud, Users } from 'lucide-react';
+import { Activity, Crown, Mail, PenLine, Plus, RefreshCw, Save, Star, Trash2, UploadCloud, Users } from 'lucide-react';
 import type { PublicSettings } from '../../../server/types.js';
 import { api } from '../api.js';
 import { SmartAlert } from './SmartAlert.js';
@@ -84,7 +84,7 @@ export function SettingsView() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-6">
+    <div className="mx-auto max-w-4xl space-y-6 p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
@@ -238,14 +238,14 @@ export function SettingsView() {
                   try {
                     setStatus('Đang tải toàn bộ cập nhật mới nhất từ Cloud D1...');
                     const res = await api.syncD1Now(true);
-                    setStatus(`✅ Đồng bộ Cloud D1 xong: đẩy ${res.pushed}, nhận ${res.applied} bản ghi.`);
+                    setStatus(`Đồng bộ Cloud D1 xong: đẩy ${res.pushed}, nhận ${res.applied} bản ghi.`);
                   } catch (e) {
-                    setStatus(`❌ Lỗi đồng bộ Cloud D1: ${e instanceof Error ? e.message : String(e)}`);
+                    setStatus(`Lỗi đồng bộ Cloud D1: ${e instanceof Error ? e.message : String(e)}`);
                   }
                 }}
-                className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
               >
-                🔄 Đồng bộ Cloud D1 (Tải mới nhất)
+                <RefreshCw className="h-3.5 w-3.5" /> Đồng bộ Cloud D1 (Tải mới nhất)
               </button>
               <button
                 type="button"
@@ -285,8 +285,8 @@ export function SettingsView() {
                   onChange={(e) => setInviteRole(e.target.value as 'admin' | 'editor')}
                   className="rounded border bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700"
                 >
-                  <option value="editor">✍️ Quyền Biên tập viên (Editor)</option>
-                  <option value="admin">👑 Quyền Quản trị (Admin)</option>
+                  <option value="editor">Quyền Biên tập viên (Editor)</option>
+                  <option value="admin">Quyền Quản trị (Admin)</option>
                 </select>
               </div>
               <div className="flex flex-wrap gap-3 text-[11px] text-slate-600">
@@ -323,7 +323,7 @@ export function SettingsView() {
                       setInviteTokenOut(res.token);
                       await navigator.clipboard?.writeText(res.token).catch(() => {});
                       setStatus(
-                        `✅ Đã tạo & sao chép Mã mời Workspace (${res.role === 'editor' ? 'Biên tập viên' : 'Quản trị viên'})! Gửi mã này cho máy mới để tham gia trong 10 giây.`
+                        `Đã tạo & sao chép Mã mời Workspace (${res.role === 'editor' ? 'Biên tập viên' : 'Quản trị viên'})! Gửi mã này cho máy mới để tham gia trong 10 giây.`
                       );
                     } catch (e) {
                       setStatus(`Lỗi: ${e instanceof Error ? e.message : String(e)}`);
@@ -363,7 +363,7 @@ export function SettingsView() {
                       setInviteTokenIn('');
                       await load();
                       setStatus(
-                        `✅ Đã tham gia Workspace! Nhận ${res.applied} bản ghi từ D1 (ưu tiên hiển thị dữ liệu từ Bunny CDN).`
+                        `Đã tham gia Workspace! Nhận ${res.applied} bản ghi từ D1 (ưu tiên hiển thị dữ liệu từ Bunny CDN).`
                       );
                     } catch (e) {
                       setStatus(`Lỗi: ${e instanceof Error ? e.message : String(e)}`);
@@ -523,9 +523,9 @@ export function SettingsView() {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <a
               href="mailto:nttai.v@gmail.com"
-              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
             >
-              ✉ nttai.v@gmail.com
+              <Mail className="h-3.5 w-3.5" /> nttai.v@gmail.com
             </a>
             <a
               href="https://github.com/TonyTaii"

@@ -308,7 +308,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
       await loadTemplate(websiteId, false);
       onWebsitesChanged?.();
       setMsg(
-        `🚀 Đã đồng bộ toàn bộ bài viết đang live sang Template "${label}" trên Bunny! (${res.result.articleCount} bài, ${res.result.uploadedCount} file` +
+        `Đã đồng bộ toàn bộ bài viết đang live sang Template "${label}" trên Bunny! (${res.result.articleCount} bài, ${res.result.uploadedCount} file` +
           (res.result.cdnPurged ? ' · Đã Purge Cache CDN' : '') +
           ')'
       );
@@ -449,11 +449,11 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
 
       if (res.workflow?.stage === 'ready') {
         setStudioTab('preview');
-        setMsg('✅ Trang gốc đã có đủ các thành phần! Đã tách thành công Template riêng của website & sẵn sàng Xem thử.');
+        setMsg('Trang gốc đã có đủ các thành phần! Đã tách thành công Template riêng của website & sẵn sàng Xem thử.');
       } else {
         setStudioTab('workflow');
         setMsg(
-          '✅ Bước 1 hoàn tất: Đã lấy xong Header, Footer, CSS & Font Family! Hãy sang Bước 2 chọn Preset để ghép phần còn thiếu.'
+          'Bước 1 hoàn tất: Đã lấy xong Header, Footer, CSS & Font Family! Hãy sang Bước 2 chọn Preset để ghép phần còn thiếu.'
         );
       }
     } catch (err) {
@@ -481,7 +481,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
       setPreviewNonce((n) => n + 1);
       if (res.workflow?.stage === 'ready') {
         setStudioTab('preview');
-        setMsg('🎉 Hoàn tất! Đã ghép Preset vào đúng Header, Footer & CSS gốc — sẵn sàng Xem thử Live & Xuất bản.');
+        setMsg('Hoàn tất! Đã ghép Preset vào đúng Header, Footer & CSS gốc — sẵn sàng Xem thử Live & Xuất bản.');
       } else {
         setMsg('Đã áp dụng Preset cho phạm vi đã chọn!');
       }
@@ -555,7 +555,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
       await loadLibrary();
       onWebsitesChanged?.();
       setPreviewNonce((n) => n + 1);
-      setMsg(`✅ Đã xác nhận áp dụng Template "${appliedLabel}" cho website "${websiteId}"!`);
+      setMsg(`Đã xác nhận áp dụng Template "${appliedLabel}" cho website "${websiteId}"!`);
       promptSyncLiveBunnyArticles(appliedLabel);
     } catch (err) {
       setMsg(`Lỗi áp dụng mẫu AI Crawl: ${err instanceof Error ? err.message : String(err)}`);
@@ -821,13 +821,13 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                   setPreviewSource('bunny');
                   setPreviewNonce((n) => n + 1);
                 }}
-                className={`rounded-md px-2 py-0.5 font-semibold ${
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold ${
                   previewSource === 'bunny'
                     ? 'bg-indigo-600 text-white'
                     : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                ☁ Ưu tiên Bunny CDN
+                <Cloud className="h-3 w-3" /> Ưu tiên Bunny CDN
               </button>
               <button
                 type="button"
@@ -835,13 +835,13 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                   setPreviewSource('local');
                   setPreviewNonce((n) => n + 1);
                 }}
-                className={`rounded-md px-2 py-0.5 font-semibold ${
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold ${
                   previewSource === 'local'
                     ? 'bg-slate-900 text-white'
                     : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                💻 Local Static
+                <HardDrive className="h-3 w-3" /> Local Static
               </button>
               {workflow.missingParts.length > 0 && (
                 <button
@@ -963,12 +963,12 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-extrabold text-slate-900">2. AI Crawl Web mẫu (Từ URL bất kỳ)</span>
               {crawlDraftTpl ? (
-                <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-[10px] font-bold text-purple-800">
-                  🟣 Có bản nháp chưa duyệt
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-2.5 py-0.5 text-[11px] font-bold text-purple-800">
+                  <span className="h-1.5 w-1.5 rounded-full bg-purple-600" aria-hidden="true" /> Có bản nháp chưa duyệt
                 </span>
               ) : (
-                <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold text-indigo-800">
-                  ✨ Tách biệt hoàn toàn
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
+                  <Sparkles className="h-3 w-3" /> Tách biệt hoàn toàn
                 </span>
               )}
             </div>
@@ -1272,10 +1272,16 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                   onClick={() => void handleExtract(extractSource, false)}
                   className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-700 disabled:opacity-45"
                 >
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                  {busy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : extractSource === 'bunny' ? (
+                    <Cloud className="h-4 w-4" />
+                  ) : (
+                    <Sparkles className="h-4 w-4" />
+                  )}
                   {extractSource === 'bunny'
-                    ? '☁ Tách nhanh từ Bunny Storage (Bước 1)'
-                    : '⚡ Tách nhanh từ Local Static (Bước 1)'}
+                    ? 'Tách nhanh từ Bunny Storage (Bước 1)'
+                    : 'Tách nhanh từ Local Static (Bước 1)'}
                 </button>
                 <button
                   disabled={
@@ -1285,7 +1291,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                   onClick={() => void handleExtract(extractSource, true)}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-45"
                 >
-                  🤖 AI Nhận diện cấu trúc nâng cao
+                  <Sparkles className="h-3.5 w-3.5" /> AI Nhận diện cấu trúc nâng cao
                 </button>
                 {workflow.shell.ready && (
                   <button
@@ -1341,10 +1347,10 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                   </h2>
                   <p className="text-xs text-slate-500">
                     {!workflow.shell.ready
-                      ? '🔒 Đang khóa — hãy bấm Tách nhanh ở Bước 1 trước để lấy CSS & Header/Footer.'
+                      ? 'Đang khóa — hãy bấm Tách nhanh ở Bước 1 trước để lấy CSS & Header/Footer.'
                       : workflow.missingParts.length > 0
                         ? `Trang gốc đang thiếu: ${workflow.missingParts.map((m) => m.label).join(', ')}. Chọn 1 Preset bên dưới để ghép vào hoàn thiện!`
-                        : '✅ Website gốc đã có đầy đủ Template riêng! Bạn không bắt buộc chọn Preset nữa (chỉ dùng bên dưới nếu muốn đổi kiểu bố cục khác).'}
+                        : 'Website gốc đã có đầy đủ Template riêng! Bạn không bắt buộc chọn Preset nữa (chỉ dùng bên dưới nếu muốn đổi kiểu bố cục khác).'}
                   </p>
                 </div>
               </div>
@@ -1457,7 +1463,9 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
             {workflow.stage === 'ready' && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50/70 p-4">
                 <div className="text-xs">
-                  <div className="font-bold text-emerald-950">🎉 Bước 3: Template đã hoàn chỉnh 100%!</div>
+                  <div className="font-bold text-emerald-950 flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Bước 3: Template đã hoàn chỉnh 100%!
+                  </div>
                   <div className="text-emerald-800 mt-0.5">
                     Website đã có đủ Header, Footer, CSS, Font Family, Grid Trang chủ, Card, Trang Bài viết &amp; Trang Tin tức.
                   </div>
@@ -1540,7 +1548,8 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                   {primaryMode === 'crawler' ? (
                     <>
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-3 py-0.5 text-[11px] font-bold text-purple-900">
-                        🟣 Đang xem thử Bản nháp AI Crawl (chưa duyệt — trang Live không bị ảnh hưởng)
+                        <span className="h-2 w-2 rounded-full bg-purple-600" aria-hidden="true" />
+                        Đang xem thử Bản nháp AI Crawl (chưa duyệt — trang Live không bị ảnh hưởng)
                       </span>
                       {crawlDraftTpl && (
                         <button
@@ -1560,24 +1569,26 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                         <button
                           type="button"
                           onClick={() => setPreviewMode('live')}
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
                             previewMode === 'live'
                               ? 'bg-emerald-600 text-white'
                               : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
                           }`}
                         >
-                          🟢 Template đang Live / Đã lưu ({liveBunnyTemplate?.activeTemplateName || activeTplName})
+                          <span className={`h-1.5 w-1.5 rounded-full ${previewMode === 'live' ? 'bg-white' : 'bg-emerald-500'}`} aria-hidden="true" />
+                          Template đang Live / Đã lưu ({liveBunnyTemplate?.activeTemplateName || activeTplName})
                         </button>
                         <button
                           type="button"
                           onClick={() => setPreviewMode('draft')}
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
                             previewMode === 'draft'
                               ? 'bg-amber-600 text-white'
                               : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
                           }`}
                         >
-                          🟡 Bản nháp 3 Bước đang sửa (chưa lưu)
+                          <span className={`h-1.5 w-1.5 rounded-full ${previewMode === 'draft' ? 'bg-white' : 'bg-amber-500'}`} aria-hidden="true" />
+                          Bản nháp 3 Bước đang sửa (chưa lưu)
                         </button>
                       </div>
                       <button
@@ -1624,6 +1635,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                       <button
                         onClick={() => setPreviewDevice('desktop')}
                         title="Desktop (100%)"
+                        aria-label="Xem thử giao diện Desktop"
                         className={`rounded-md p-1 ${previewDevice === 'desktop' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500'}`}
                       >
                         <Monitor className="h-3.5 w-3.5" />
@@ -1631,6 +1643,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                       <button
                         onClick={() => setPreviewDevice('tablet')}
                         title="Tablet (768px)"
+                        aria-label="Xem thử giao diện Tablet"
                         className={`rounded-md p-1 ${previewDevice === 'tablet' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500'}`}
                       >
                         <Tablet className="h-3.5 w-3.5" />
@@ -1638,6 +1651,7 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                       <button
                         onClick={() => setPreviewDevice('mobile')}
                         title="Mobile (390px)"
+                        aria-label="Xem thử giao diện Mobile"
                         className={`rounded-md p-1 ${previewDevice === 'mobile' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500'}`}
                       >
                         <Smartphone className="h-3.5 w-3.5" />
@@ -1700,8 +1714,9 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
               <>
                 {primaryMode === 'crawler' && crawlDraftTpl && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-200 bg-purple-50/70 px-4 py-2 text-xs">
-                    <span className="font-semibold text-purple-900">
-                      🟣 Đang sửa Source HTML của <strong>Bản nháp AI Crawl</strong> (chưa áp dụng — không ảnh hưởng Template đang Live).
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-purple-900">
+                      <span className="h-2 w-2 rounded-full bg-purple-600" aria-hidden="true" />
+                      Đang sửa Source HTML của <strong>Bản nháp AI Crawl</strong> (chưa áp dụng — không ảnh hưởng Template đang Live).
                     </span>
                     <button
                       type="button"
@@ -1798,12 +1813,14 @@ export function TemplateStudioView({ websites, initialWebsiteId, onWebsitesChang
                           </td>
                           <td className="max-w-[240px] truncate px-3 py-2.5 font-mono text-[11px]">
                             {asgn?.static_folder_path ? (
-                              <span className="text-slate-600" title={asgn.static_folder_path}>
-                                📁 {asgn.static_folder_path}
+                              <span className="inline-flex items-center gap-1 text-slate-600" title={asgn.static_folder_path}>
+                                <FolderOpen className="h-3 w-3 shrink-0 text-slate-400" />
+                                {asgn.static_folder_path}
                               </span>
                             ) : w.storage_type === 'bunny' && w.bunny_storage_zone ? (
-                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">
-                                ☁ Bunny: {w.bunny_storage_zone}
+                              <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">
+                                <Cloud className="h-3 w-3 shrink-0" />
+                                Bunny: {w.bunny_storage_zone}
                               </span>
                             ) : (
                               <span className="text-slate-400">(Chưa có nguồn)</span>

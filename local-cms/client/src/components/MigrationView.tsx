@@ -10,7 +10,9 @@ import {
   Link as LinkIcon,
   Loader2,
   Rocket,
-  Search
+  Search,
+  ShieldCheck,
+  Sparkles
 } from 'lucide-react';
 import type {
   MigrationActionMode,
@@ -138,7 +140,7 @@ export function MigrationView({ websites, onDone }: Props) {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-8">
+    <div className="mx-auto max-w-[1360px] space-y-6 p-6">
       {/* Header */}
       <div className="flex items-start justify-between">
         <div>
@@ -356,7 +358,9 @@ export function MigrationView({ websites, onDone }: Props) {
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-emerald-900">🛡️ Chế độ A: Adopt vào Index (Không ghi đè HTML cũ)</span>
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Chế độ A: Adopt vào Index (Không ghi đè HTML cũ)
+                </span>
                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">KHUYÊN DÙNG CHO BUNNY</span>
               </div>
               <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
@@ -371,7 +375,9 @@ export function MigrationView({ websites, onDone }: Props) {
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-indigo-900">✨ Chế độ B: Chuẩn hóa &amp; Ghi đè In-place (Re-render)</span>
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-900">
+                  <Sparkles className="h-3.5 w-3.5 text-indigo-600" /> Chế độ B: Chuẩn hóa &amp; Ghi đè In-place (Re-render)
+                </span>
                 <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">CHO WP / LOCAL</span>
               </div>
               <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
