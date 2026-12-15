@@ -21,7 +21,7 @@ jobs:
             os: windows-latest
             platform: win
           - label: macOS Apple Silicon (arm64)
-            os: macos-latest
+            os: macos-14
             platform: mac
 
     steps:
