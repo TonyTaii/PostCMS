@@ -300,8 +300,19 @@ export const api = {
   listBatches: () => req<{ batches: PublishBatchRecord[]; queue: PublishQueueRecord[] }>('/api/publish/batches'),
   listLogs: () => req<{ logs: PublishLogRecord[] }>('/api/publish/logs'),
 
+  getAiUsage: () =>
+    req<{
+      usage: {
+        date: string;
+        rpdUsed: number;
+        tokensToday: number;
+        rpmCurrent: number;
+        tpmCurrent: number;
+      };
+    }>('/api/ai/usage'),
+
   scanMigration: (payload: ScanMigrationRequest) =>
-    req<{ items: ScannedMigrationItem[]; warnings: string[] }>('/api/migration/scan', {
+    req<{ items: ScannedMigrationItem[]; warnings: string[]; aiUsage?: { rpdUsed: number; tokensToday: number; rpmCurrent: number; tpmCurrent: number } }>('/api/migration/scan', {
       method: 'POST',
       body: JSON.stringify(payload)
     }),

@@ -9,11 +9,12 @@ import {
   updateArticleFields
 } from '../db.js';
 import { slugify, type WebsiteRecord } from '../types.js';
-import { assertSafeUrl } from './extractor.js';
+import { callAiJson, getAiUsageStats, type AiRateLimitOptions, type AiUsageStats } from './ai.js';
+import { assertSafeUrl, extractMainArticleFromHtml, isLikelyJunkImageUrl } from './extractor.js';
 import { buildWorkerWebsitePayload, callPublisherWorker, createBatch, processBatch } from './publisher.js';
 import { buildUniversalJson, computeContentHash } from './universal.js';
 
-export type MigrationSourceMode = 'wp_rest' | 'wp_urls' | 'local_static' | 'bunny_static';
+export type MigrationSourceMode = 'wp_rest' | 'wp_urls' | 'local_static' | 'bunny_static' | 'web_news_crawl';
 export type MigrationSeoPlugin = 'auto' | 'yoast' | 'rankmath';
 export type MigrationActionMode = 'adopt' | 'rerender';
 export type MigrationImageMode = 'keep_bunny' | 'migrate_media';
@@ -25,6 +26,14 @@ export interface ScanMigrationRequest {
   wpJsonEnabled?: 'auto' | 'yes' | 'no';
   urls?: string[];
   localFolderPath?: string;
+  newsListUrl?: string;
+  urlFilterPattern?: string;
+  maxPages?: number;
+  useAiAssist?: boolean;
+  aiRpmLimit?: number;
+  aiTpmLimit?: number;
+  aiRpdLimit?: number;
+  aiMaxCharsPerArticle?: number;
   seoPlugin?: MigrationSeoPlugin;
   routePattern?: string;
   maxItems?: number;
@@ -201,11 +210,13 @@ function computeTargetPath(routePattern: string, slug: string, category: string)
   return normalizePath(r);
 }
 
-export async function scanMigration(req: ScanMigrationRequest): Promise<{ items: ScannedMigrationItem[]; warnings: string[] }> {
+export async function scanMigration(
+  req: ScanMigrationRequest
+): Promise<{ items: ScannedMigrationItem[]; warnings: string[]; aiUsage?: AiUsageStats }> {
   const site = getWebsite(req.websiteId);
   if (!site) throw new Error(`Không tìm thấy website "${req.websiteId}".`);
   const routePattern = (req.routePattern || site.route_pattern || '/news/{slug}').trim();
-  const limit = Math.min(Math.max(req.maxItems || 50, 1), 200);
+  const limit = Math.min(Math.max(req.maxItems || 50, 1), 1000);
   const warnings: string[] = [];
 
   const existingArticles = listArticles(req.websiteId);
@@ -342,6 +353,19 @@ export async function scanMigration(req: ScanMigrationRequest): Promise<{ items:
     if (skippedNonPosts > 0) {
       warnings.push(`Đã tự động bỏ qua ${skippedNonPosts} trang danh mục / phân trang (không phải bài viết).`);
     }
+  } else if (req.sourceMode === 'web_news_crawl') {
+    const startUrl = assertSafeUrl(req.newsListUrl || '').toString();
+    rawItems = await crawlNewsListingSite(startUrl, {
+      limit,
+      maxPages: Math.min(Math.max(Number(req.maxPages) || 5, 1), 15),
+      urlFilterPattern: (req.urlFilterPattern || '').trim(),
+      useAiAssist: Boolean(req.useAiAssist),
+      aiRpmLimit: Math.min(Math.max(Number(req.aiRpmLimit) || 10, 1), 120),
+      aiTpmLimit: Math.min(Math.max(Number(req.aiTpmLimit) || 40000, 2000), 1000000),
+      aiRpdLimit: Math.min(Math.max(Number(req.aiRpdLimit) || 200, 1), 10000),
+      aiMaxCharsPerArticle: Math.min(Math.max(Number(req.aiMaxCharsPerArticle) || 12000, 2000), 30000),
+      warnings
+    });
   }
 
   // Deduplicate scanned list by slug & compare oldPath vs newPath
@@ -367,7 +391,7 @@ export async function scanMigration(req: ScanMigrationRequest): Promise<{ items:
     });
   }
 
-  return { items, warnings };
+  return { items, warnings, aiUsage: getAiUsageStats() };
 }
 
 function toRootRelativeIfSiteAsset(url: string, siteDomain: string): string {
@@ -1052,4 +1076,453 @@ function firstImageInBlocks(blocks: Array<Record<string, unknown>>): string {
 function firstParagraphText(blocks: Array<Record<string, unknown>>): string {
   const p = blocks.find((b) => b.type === 'paragraph' && typeof b.text === 'string');
   return p ? String(p.text).slice(0, 160) : '';
+}
+
+const UTILITY_SLUG_RE =
+  /(?:^|\/)(?:404|lien-he|contact|gioi-thieu|about|chinh-sach|policy|privacy|dieu-khoan|terms|quy-tac|trang-chu|home|san-pham|products|tien-ich|vi-tri|phap-ly|sap-ra-mat|dang-nhap|login|register|search|tim-kiem|cart|checkout|account|preview|llms\.txt)(?:-|\/|$)/i;
+
+const ARTICLE_PATH_HINT_RE =
+  /\/(?:posts?|tin-tuc|news|blog|bai-viet|articles?|su-kien|events?|kien-thuc|cam-nang|stories|insights|updates?|tien-do)\/[^/?#]+/i;
+
+function detectLocalePrefix(urlObj: URL): string {
+  const m = urlObj.pathname.match(/^\/([a-z]{2}(?:-[a-z]{2})?)(?:\/|$)/i);
+  if (!m) return '';
+  const candidate = m[1].toLowerCase();
+  if (['vi', 'en', 'vn', 'jp', 'ja', 'ko', 'kr', 'zh', 'cn', 'fr', 'de', 'th'].includes(candidate)) {
+    return `/${candidate}/`;
+  }
+  return '';
+}
+
+function isCandidateNewsArticleUrl(candidateUrl: string, origin: string, listingUrl: string, localePrefix: string, filterPattern: string): boolean {
+  try {
+    const u = new URL(candidateUrl, origin);
+    if (u.origin !== origin) return false;
+    const cleanTarget = `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
+    const listingObj = new URL(listingUrl);
+    const cleanListing = `${listingObj.origin}${listingObj.pathname.replace(/\/+$/, '')}`;
+    if (cleanTarget === cleanListing) return false;
+
+    const p = u.pathname;
+    if (!p || p === '/' || /\.(?:jpg|jpeg|png|webp|gif|svg|pdf|zip|css|js|xml|json|ico|woff2?|ttf|mp4|mp3)$/i.test(p)) {
+      return false;
+    }
+    if (localePrefix && !p.toLowerCase().startsWith(localePrefix)) {
+      return false;
+    }
+    if (filterPattern) {
+      return u.toString().toLowerCase().includes(filterPattern.toLowerCase());
+    }
+    if (UTILITY_SLUG_RE.test(p)) return false;
+    if (isNonPostPath(p)) return false;
+
+    // Strong positive match: /posts/slug, /tin-tuc/slug, /news/slug, etc.
+    if (ARTICLE_PATH_HINT_RE.test(p)) return true;
+
+    // Otherwise accept multi-word hyphenated slugs (at least 2 hyphens, length >= 14)
+    const segs = p.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+    const last = segs[segs.length - 1] || '';
+    if (last.length >= 14 && (last.match(/-/g) || []).length >= 2) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function extractLinksFromNewsPageHtml(
+  html: string,
+  pageUrl: string,
+  origin: string,
+  listingUrl: string,
+  localePrefix: string,
+  filterPattern: string
+): { articleUrls: string[]; nextPageUrl: string; allCandidates: Array<{ url: string; text: string }> } {
+  const articleUrls: string[] = [];
+  const seen = new Set<string>();
+  const allCandidates: Array<{ url: string; text: string }> = [];
+  const seenAll = new Set<string>();
+
+  const addCandidate = (rawHref: string, text = '') => {
+    try {
+      const u = new URL(decodeEntities(rawHref.trim()), pageUrl);
+      u.hash = '';
+      if (u.origin !== origin) return;
+      const str = u.toString();
+      if (!seenAll.has(str)) {
+        seenAll.add(str);
+        allCandidates.push({ url: str, text: text.slice(0, 140) });
+      }
+      if (isCandidateNewsArticleUrl(str, origin, listingUrl, localePrefix, filterPattern) && !seen.has(str)) {
+        seen.add(str);
+        articleUrls.push(str);
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  };
+
+  // Strip header/footer/nav so navigation menu links don't pollute article discovery
+  const bodyOnly = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<(header|footer|nav)[\s\S]*?<\/\1>/gi, ' ');
+
+  const aRe = /<a\b[^>]*\bhref=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = aRe.exec(bodyOnly)) !== null) {
+    addCandidate(m[1], stripTags(m[2]));
+  }
+
+  // JSON-LD ItemList / CollectionPage
+  const ldRe = /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  while ((m = ldRe.exec(html)) !== null) {
+    try {
+      const parsed = JSON.parse(m[1].trim());
+      const str = JSON.stringify(parsed);
+      const urlMatches = str.match(/https?:\/\/[^"\\]+/g) || [];
+      for (const u of urlMatches) addCandidate(u);
+    } catch {
+      // ignore
+    }
+  }
+
+  // Next.js __NEXT_DATA__ or __next_f RSC payload path hints
+  const rscPathRe = /["'](\/(?:[a-z]{2}\/)?(?:posts?|tin-tuc|news|blog|bai-viet|articles?)\/[a-z0-9][a-z0-9\-_]{5,})["']/gi;
+  while ((m = rscPathRe.exec(html)) !== null) {
+    addCandidate(m[1]);
+  }
+
+  // Pagination link detection
+  let nextPageUrl = '';
+  const relNext = html.match(/<link\b[^>]+rel=["']next["'][^>]+href=["']([^"']+)["']/i)
+    || html.match(/<a\b[^>]+rel=["']next["'][^>]+href=["']([^"']+)["']/i)
+    || html.match(/<a\b[^>]+class=["'][^"']*(?:next|page-next|pagination-next)[^"']*["'][^>]+href=["']([^"']+)["']/i);
+  if (relNext?.[1]) {
+    try {
+      const nextU = new URL(decodeEntities(relNext[1].trim()), pageUrl);
+      if (nextU.origin === origin && nextU.toString() !== pageUrl) {
+        nextPageUrl = nextU.toString();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return { articleUrls, nextPageUrl, allCandidates };
+}
+
+async function fetchLocaleAwareSitemapUrls(
+  origin: string,
+  listingUrl: string,
+  localePrefix: string,
+  filterPattern: string,
+  limit: number
+): Promise<string[]> {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const sitemapCandidates = [`${origin}/sitemap_index.xml`, `${origin}/sitemap.xml`, `${origin}/post-sitemap.xml`];
+
+  const collectFromXml = async (xmlUrl: string, depth: number) => {
+    if (out.length >= limit || depth > 2) return;
+    try {
+      const resp = await fetch(xmlUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36'
+        }
+      });
+      if (!resp.ok) return;
+      const xml = await resp.text();
+      const locs = extractLocsFromSitemap(xml);
+      const childSitemaps = locs.filter((u) => /\.xml(\?|$)/i.test(u));
+      if (childSitemaps.length > 0 && depth < 2) {
+        // Prioritize post/news sitemaps first
+        const sorted = [...childSitemaps].sort((a, b) => {
+          const scoreA = /post|news|tin-tuc|article|blog/i.test(a) ? 0 : 1;
+          const scoreB = /post|news|tin-tuc|article|blog/i.test(b) ? 0 : 1;
+          return scoreA - scoreB;
+        });
+        for (const child of sorted.slice(0, 6)) {
+          if (out.length >= limit) break;
+          await collectFromXml(child, depth + 1);
+        }
+        return;
+      }
+
+      const strongMatches: string[] = [];
+      const fallbackMatches: string[] = [];
+      for (const loc of locs) {
+        if (seen.has(loc)) continue;
+        if (isCandidateNewsArticleUrl(loc, origin, listingUrl, localePrefix, filterPattern)) {
+          seen.add(loc);
+          try {
+            const p = new URL(loc).pathname;
+            if (ARTICLE_PATH_HINT_RE.test(p)) strongMatches.push(loc);
+            else fallbackMatches.push(loc);
+          } catch {
+            fallbackMatches.push(loc);
+          }
+        }
+      }
+      // If sitemap clearly has dedicated article path URLs (/posts/, /tin-tuc/, /news/, /blog/), prefer ONLY those!
+      const chosen = strongMatches.length > 0 ? strongMatches : fallbackMatches;
+      for (const loc of chosen) {
+        if (out.length >= limit) break;
+        out.push(loc);
+      }
+    } catch {
+      // ignore unreachable sitemap
+    }
+  };
+
+  for (const smUrl of sitemapCandidates) {
+    if (out.length >= limit) break;
+    await collectFromXml(smUrl, 0);
+  }
+  return out;
+}
+
+interface NewsCrawlOptions {
+  limit: number;
+  maxPages: number;
+  urlFilterPattern: string;
+  useAiAssist: boolean;
+  aiRpmLimit: number;
+  aiTpmLimit: number;
+  aiRpdLimit: number;
+  aiMaxCharsPerArticle: number;
+  warnings: string[];
+}
+
+async function crawlNewsListingSite(
+  startUrl: string,
+  opts: NewsCrawlOptions
+): Promise<Array<Omit<ScannedMigrationItem, 'newPath' | 'urlMismatch' | 'duplicateStatus' | 'existingArticleId'>>> {
+  const startObj = new URL(startUrl);
+  const origin = startObj.origin;
+  const localePrefix = detectLocalePrefix(startObj);
+  const rateLimit: AiRateLimitOptions = {
+    rpmLimit: opts.aiRpmLimit,
+    tpmLimit: opts.aiTpmLimit,
+    rpdLimit: opts.aiRpdLimit
+  };
+
+  const discoveredUrls: string[] = [];
+  const seenUrls = new Set<string>();
+  const allLooseCandidates: Array<{ url: string; text: string }> = [];
+  const visitedPages = new Set<string>();
+
+  let currentUrl = startUrl;
+  for (let page = 0; page < opts.maxPages && currentUrl && discoveredUrls.length < opts.limit; page++) {
+    if (visitedPages.has(currentUrl)) break;
+    visitedPages.add(currentUrl);
+    try {
+      const resp = await fetch(currentUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml'
+        }
+      });
+      if (!resp.ok) {
+        opts.warnings.push(`Không tải được trang danh sách ${currentUrl} (HTTP ${resp.status}).`);
+        break;
+      }
+      const html = await resp.text();
+      const { articleUrls, nextPageUrl, allCandidates } = extractLinksFromNewsPageHtml(
+        html,
+        currentUrl,
+        origin,
+        startUrl,
+        localePrefix,
+        opts.urlFilterPattern
+      );
+      for (const u of articleUrls) {
+        if (!seenUrls.has(u) && discoveredUrls.length < opts.limit) {
+          seenUrls.add(u);
+          discoveredUrls.push(u);
+        }
+      }
+      for (const c of allCandidates) {
+        if (allLooseCandidates.length < 120) allLooseCandidates.push(c);
+      }
+      currentUrl = nextPageUrl;
+    } catch (err) {
+      opts.warnings.push(`Lỗi đọc trang danh sách ${currentUrl}: ${err instanceof Error ? err.message : String(err)}`);
+      break;
+    }
+  }
+
+  // Tier 2: Locale-aware sitemap discovery (essential for Next.js / React / Vue SPA news pages)
+  if (discoveredUrls.length < 3) {
+    const sitemapUrls = await fetchLocaleAwareSitemapUrls(
+      origin,
+      startUrl,
+      localePrefix,
+      opts.urlFilterPattern,
+      opts.limit
+    );
+    if (sitemapUrls.length > 0) {
+      opts.warnings.push(
+        `Trang tin tức render bằng JS/SPA (tìm thấy ${discoveredUrls.length} link trực tiếp) → đã tự động đối chiếu sitemap.xml${localePrefix ? ` (lọc ngôn ngữ ${localePrefix})` : ''} và phát hiện ${sitemapUrls.length} bài viết (0 token AI).`
+      );
+      for (const u of sitemapUrls) {
+        if (!seenUrls.has(u) && discoveredUrls.length < opts.limit) {
+          seenUrls.add(u);
+          discoveredUrls.push(u);
+        }
+      }
+    }
+  }
+
+  // Tier 3: Optional AI Link Classifier (1 compact call if still < 3 links and AI assist enabled)
+  if (discoveredUrls.length < 3 && opts.useAiAssist && allLooseCandidates.length > 0) {
+    try {
+      const compactList = allLooseCandidates.slice(0, 80);
+      const aiRes = await callAiJson<{ articleUrls?: string[] }>(
+        'You identify news/blog article detail URLs from a website link list. Exclude navigation, homepage, contact, policy, category, or product pages. Return ONLY JSON: {"articleUrls": ["https://..."]}.',
+        `Listing Page: ${startUrl}\nCandidate Links:\n${JSON.stringify(compactList)}`,
+        rateLimit
+      );
+      for (const u of aiRes.articleUrls || []) {
+        try {
+          const safe = assertSafeUrl(u).toString();
+          if (!seenUrls.has(safe) && discoveredUrls.length < opts.limit) {
+            seenUrls.add(safe);
+            discoveredUrls.push(safe);
+          }
+        } catch {
+          // ignore unsafe
+        }
+      }
+    } catch (err) {
+      opts.warnings.push(`AI lọc link dừng an toàn: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  if (discoveredUrls.length === 0) {
+    opts.warnings.push(
+      'Không tìm thấy đường dẫn bài viết nào từ trang tin tức này. Hãy thử nhập thêm "Từ khóa/Prefix URL" (VD: /vi/posts/) hoặc bật "Hỗ trợ AI".'
+    );
+    return [];
+  }
+
+  // Fetch & extract articles with polite concurrency (3 parallel workers)
+  const results: Array<Omit<ScannedMigrationItem, 'newPath' | 'urlMismatch' | 'duplicateStatus' | 'existingArticleId'>> = [];
+  let aiQuotaStopped = false;
+  const concurrency = 3;
+
+  for (let i = 0; i < discoveredUrls.length; i += concurrency) {
+    const chunk = discoveredUrls.slice(i, i + concurrency);
+    const chunkResults = await Promise.all(
+      chunk.map(async (articleUrl) => {
+        try {
+          const safeUrl = assertSafeUrl(articleUrl).toString();
+          const resp = await fetch(safeUrl, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
+              Accept: 'text/html,application/xhtml+xml'
+            }
+          });
+          if (!resp.ok) {
+            opts.warnings.push(`Bỏ qua ${safeUrl}: HTTP ${resp.status}`);
+            return null;
+          }
+          const html = await resp.text();
+          const extracted = extractMainArticleFromHtml(html, safeUrl);
+          let title = extracted.title;
+          let excerpt = extracted.excerpt;
+          let category = extracted.category || 'Tin tức';
+          let blocks = extracted.blocks;
+          let featuredImageUrl = extracted.featuredImageUrl && !isLikelyJunkImageUrl(extracted.featuredImageUrl)
+            ? extracted.featuredImageUrl
+            : '';
+
+          // Optional AI cleanup ONLY when user opted in AND heuristic extraction is weak/sparse
+          const needsAiCleanup = opts.useAiAssist && !aiQuotaStopped && (blocks.length < 2 || extracted.text.length < 220);
+          if (needsAiCleanup) {
+            try {
+              const snippet = extracted.text.slice(0, opts.aiMaxCharsPerArticle);
+              const candidateImgs = extracted.images
+                .filter((im) => im.url && !isLikelyJunkImageUrl(im.url))
+                .slice(0, 10);
+              const aiClean = await callAiJson<{
+                title?: string;
+                excerpt?: string;
+                category?: string;
+                featuredImageUrl?: string;
+                blocks?: Array<Record<string, unknown>>;
+              }>(
+                'You extract the main news article cleanly from raw webpage text. Exclude headers, footers, menus, and logos. Return ONLY JSON: {"title":"","excerpt":"","category":"","featuredImageUrl":"","blocks":[{"type":"paragraph","text":""}]}',
+                `URL: ${safeUrl}\nTitle Hint: ${title}\nVerified Images: ${JSON.stringify(candidateImgs)}\n\nRAW TEXT:\n${snippet}`,
+                rateLimit
+              );
+              if (aiClean.title?.trim()) title = aiClean.title.trim();
+              if (aiClean.excerpt?.trim()) excerpt = aiClean.excerpt.trim();
+              if (aiClean.category?.trim()) category = aiClean.category.trim();
+              if (aiClean.featuredImageUrl && !isLikelyJunkImageUrl(aiClean.featuredImageUrl)) {
+                featuredImageUrl = aiClean.featuredImageUrl;
+              }
+              if (Array.isArray(aiClean.blocks) && aiClean.blocks.length > 0) {
+                blocks = aiClean.blocks;
+              }
+            } catch (aiErr) {
+              const msg = aiErr instanceof Error ? aiErr.message : String(aiErr);
+              if (/RPD|429|quota|limit/i.test(msg)) {
+                aiQuotaStopped = true;
+                opts.warnings.push(`Đã tạm dừng AI hỗ trợ để bảo vệ hạn mức: ${msg}`);
+              } else {
+                opts.warnings.push(`AI bóc tách ${safeUrl} lỗi (dùng kết quả DOM): ${msg}`);
+              }
+            }
+          }
+
+          if (!title && blocks.length === 0) return null;
+          const parsedU = new URL(safeUrl);
+          const oldPath = normalizePath(parsedU.pathname);
+          const pathSegs = parsedU.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+          const slugFromPath = pathSegs[pathSegs.length - 1] || '';
+          const slug = slugify(slugFromPath || title);
+          const imageCount = blocks.filter((b) => b.type === 'image').length;
+
+          return {
+            slug,
+            sourceUrl: safeUrl,
+            title: title || slug,
+            excerpt: excerpt || firstParagraphText(blocks),
+            category,
+            tags: extracted.tags.join(', '),
+            author: extracted.author || 'Ban Biên Tập',
+            publishedAt: extracted.publishedAt || new Date().toISOString(),
+            modifiedAt: extracted.publishedAt || new Date().toISOString(),
+            seoTitle: title || slug,
+            metaDescription: excerpt || firstParagraphText(blocks),
+            focusKeyphrase: '',
+            canonical: safeUrl,
+            ogTitle: title || slug,
+            ogDescription: excerpt || firstParagraphText(blocks),
+            schemaType: 'NewsArticle',
+            featuredImageUrl,
+            featuredImageAlt: title || slug,
+            blocks,
+            imageCount,
+            oldPath,
+            seoPluginDetected: opts.useAiAssist ? 'Web Crawler + AI' : 'Web Crawler (0 token)'
+          };
+        } catch (err) {
+          opts.warnings.push(`Bỏ qua ${articleUrl}: ${err instanceof Error ? err.message : String(err)}`);
+          return null;
+        }
+      })
+    );
+
+    for (const item of chunkResults) {
+      if (item) results.push(item);
+    }
+    if (i + concurrency < discoveredUrls.length) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+
+  return results;
 }

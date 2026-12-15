@@ -23,7 +23,7 @@ import {
   updateArticleFields,
   upsertWebsite
 } from './db.js';
-import { fetchAvailableModels } from './services/ai.js';
+import { fetchAvailableModels, getAiUsageStats } from './services/ai.js';
 import {
   applyAppUpdateInApp,
   checkForAppUpdate,
@@ -477,6 +477,10 @@ app.post('/api/ai/rewrite-draft', async (c) => {
   const body = (await c.req.json()) as RewriteDraftInput;
   const draft = await rewriteDraftInMemory(body);
   return c.json({ ok: true, draft });
+});
+
+app.get('/api/ai/usage', (c) => {
+  return c.json({ ok: true, usage: getAiUsageStats() });
 });
 
 app.post('/api/websites/:websiteId/articles/manual', async (c) => {

@@ -569,4 +569,39 @@ describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', ()
       assert.equal(r.status, 200, `Brand asset ${asset} returned HTTP ${r.status}`);
     }
   });
+
+  test('TC-29: AI usage quota endpoint & smart extractor rejects logo/SVG/noise images', async () => {
+    const usage = await apiJson<{ ok: boolean; usage: { date: string; rpdUsed: number; rpmCurrent: number; tpmCurrent: number } }>('/api/ai/usage');
+    assert.equal(usage.status, 200);
+    assert.equal(usage.data.ok, true);
+    assert.equal(typeof usage.data.usage.rpdUsed, 'number');
+    assert.equal(typeof usage.data.usage.rpmCurrent, 'number');
+
+    const { extractMainArticleFromHtml } = await import('../server/services/extractor.js');
+    const sampleHtml = `<!doctype html>
+      <html><head>
+        <title>Tiến độ dự án tháng 12 | Demo Site</title>
+        <meta property="og:site_name" content="Demo Site" />
+        <meta property="og:image" content="https://cdn.example.com/brand-logo.svg" />
+      </head><body>
+        <header><img src="/img/logo.png" alt="Demo Site" /><a href="/contact">Liên hệ</a></header>
+        <main></main>
+        <div hidden id="S:0">
+          <div class="wb-post-body-content">
+            <img src="https://cdn.example.com/uuid-loading.png" alt="Loading..." />
+            <img src="https://cdn.example.com/uuid-social.png" alt="social" />
+            <img src="https://cdn.example.com/tiny-icon.png" width="48" height="48" />
+            <p>Dự án đã hoàn thành đổ bê tông tầng 5 và đang thi công kết cấu phần thân đúng tiến độ cam kết với khách hàng.</p>
+            <img src="/_next/image?url=https%3A%2F%2Fcdn.example.com%2Freal-construction-photo.jpg&w=1200&q=75" alt="Ảnh thực tế công trường tháng 12" width="1200" height="800" />
+            <p>Khu nhà mẫu dự kiến khai trương vào đầu quý tới để đón khách hàng tham quan trải nghiệm trực tiếp.</p>
+          </div>
+        </div>
+        <footer><p>Copyright 2026 Demo Site. All rights reserved.</p></footer>
+      </body></html>`;
+    const extracted = extractMainArticleFromHtml(sampleHtml, 'https://demo.example.com/vi/posts/tien-do-thang-12');
+    assert.equal(extracted.featuredImageUrl, 'https://cdn.example.com/real-construction-photo.jpg');
+    assert.ok(!extracted.images.some((im) => /logo|svg|loading|social|tiny-icon/i.test(im.url)), 'Junk images leaked into candidate list');
+    assert.ok(extracted.text.includes('hoàn thành đổ bê tông tầng 5'), 'Main content from Next.js Suspense container was missed');
+    assert.ok(!extracted.text.includes('All rights reserved'), 'Footer noise leaked into main article text');
+  });
 });

@@ -1,7 +1,7 @@
 import { getArticle, getPublicSettings, updateArticleFields } from '../db.js';
 import { DEFAULT_STRUCTURE_ONLY_PROMPT, slugify } from '../types.js';
 import { callAiJson } from './ai.js';
-import { extractSourceForArticle, type ExtractedImage } from './extractor.js';
+import { extractSourceForArticle, isLikelyJunkImageUrl, type ExtractedImage } from './extractor.js';
 
 interface AiArticleOutput {
   title?: string;
@@ -55,7 +55,12 @@ export async function generateArticle(
   const mode = opts?.rewriteMode || row.rewrite_mode || settings.defaultRewriteMode || 'rewrite';
   const tone = opts?.tone || row.rewrite_tone || settings.editorialStyle;
   const isReRewrite = Boolean(opts?.isReRewrite);
-  const candidates = safeParse<ExtractedImage[]>(row.candidate_images_json, []);
+  const rawCandidates = safeParse<ExtractedImage[]>(row.candidate_images_json, []);
+  const candidates = rawCandidates.filter((c) => c?.url && !isLikelyJunkImageUrl(c.url));
+  const verifiedFeaturedUrl =
+    row.original_image_url && !isLikelyJunkImageUrl(row.original_image_url)
+      ? row.original_image_url
+      : candidates[0]?.url || '';
 
   const systemPrompt = mode === 'keep_source' ? DEFAULT_STRUCTURE_ONLY_PROMPT : settings.editorialPrompt;
   const userPrompt = [
@@ -75,7 +80,9 @@ export async function generateArticle(
       ? 'This is a RE-REWRITE: choose a distinctly different angle, brand-new headline, and freshly restructured paragraphs.'
       : '',
     'BLOCK SCHEMA REQUIREMENT: Every paragraph, heading, and quote block MUST use the key `"text"` (NOT `"content"`), e.g. `{"type":"paragraph","text":"..."}`, `{"type":"heading","level":2,"text":"..."}`. If the source contains any YouTube video URL, preserve the exact original YouTube link using `{"type":"video","url":"https://..."}` or keeping the raw URL in a paragraph (do NOT drop or alter the YouTube URL).',
+    'IMAGE RULES: ONLY use verified main-article image URLs from the list below. NEVER pick website logos, SVG icons, avatars, or decorative banners as featured or inline images.',
     `Source URL: ${row.source_url}`,
+    verifiedFeaturedUrl ? `Verified Featured Image URL: ${verifiedFeaturedUrl}` : '',
     candidates.length > 0
       ? `Main Article Images (in order, rewrite filename/alt/caption and place them naturally in blocks):\n${JSON.stringify(candidates.slice(0, 12))}`
       : 'No extracted images.',
@@ -128,7 +135,7 @@ export async function generateArticle(
     image_filename: featMeta.filename || row.image_filename || (slug ? `${slug}.webp` : ''),
     image_alt: featMeta.alt || row.image_alt || title,
     image_caption: featMeta.caption || row.image_caption || '',
-    original_image_url: row.original_image_url || (firstCandidate ? firstCandidate.url : ''),
+    original_image_url: verifiedFeaturedUrl || (firstCandidate ? firstCandidate.url : ''),
     candidate_images_json: JSON.stringify(updatedCandidates),
     modified_date: now,
     error_message: ''

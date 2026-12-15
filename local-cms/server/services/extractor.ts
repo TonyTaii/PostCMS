@@ -231,9 +231,9 @@ function removeNoiseBlocks(html: string): string {
     .replace(/<(header|footer|nav|aside|form)[\s\S]*?<\/\1>/gi, ' ');
 
   const noiseClassRe =
-    /<(div|section|ul|aside)\b[^>]+(?:class|id)=["'][^"']*(?:related|recommend|most-read|tin-lien-quan|bai-viet-lien-quan|bai-lien-quan|sidebar|comment|respond|share|social|breadcrumb|author-box|newsletter|subscribe|ez-toc|toc_container|banner|advert|ads-|google-auto-placed|tags-list|post-navigation|nav-links)[^"']*["'][^>]*>/i;
+    /<(div|section|ul|aside)\b[^>]+(?:class|id)=["'][^"']*(?:related|recommend|most-read|tin-lien-quan|bai-viet-lien-quan|bai-lien-quan|tin-khac|other-news|sidebar|comment|respond|share|social|breadcrumb|author-box|newsletter|subscribe|ez-toc|toc_container|banner|advert|ads-|google-auto-placed|tags-list|post-navigation|nav-links|cookie|popup|modal|mega-menu|site-header|site-footer|consultation|contact-form|floating|hotline|zalo|messenger|preloader|loading-screen|skeleton)[^"']*["'][^>]*>/i;
 
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 30; i++) {
     const match = noiseClassRe.exec(out);
     if (!match) break;
     const tagMatch = match[0].match(/^<([a-z0-9]+)/i);
@@ -267,46 +267,148 @@ function removeNoiseBlocks(html: string): string {
 function scoreContentCandidate(candidateHtml: string, priorityBonus: number): number {
   const cleaned = removeNoiseBlocks(candidateHtml);
   const plain = stripTags(cleaned);
-  if (plain.length < 180) return -1;
-  const pCount = (cleaned.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || []).filter((p) => stripTags(p).length > 35).length;
+  if (plain.length < 150) return -1;
+  const pMatches = cleaned.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [];
+  const pCount = pMatches.filter((p) => stripTags(p).length > 30).length;
+  const brCount = (cleaned.match(/<br\s*\/?>/gi) || []).length;
   const hCount = (cleaned.match(/<h[2-4]\b[^>]*>/gi) || []).length;
   const linkMatches = cleaned.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) || [];
   const linkTextLen = linkMatches.reduce((sum, a) => sum + stripTags(a).length, 0);
   const linkRatio = plain.length > 0 ? linkTextLen / plain.length : 1;
-  if (linkRatio > 0.65 && pCount < 3) return -1;
-  return plain.length * 0.5 + pCount * 180 + hCount * 70 - linkRatio * 900 + priorityBonus;
+  if (linkRatio > 0.6 && pCount < 3) return -1;
+  if (/(?:all rights reserved|chính sách bảo mật|điều khoản\s*&\s*điều kiện)/i.test(plain) && pCount < 4) {
+    return -1;
+  }
+  return plain.length * 0.5 + pCount * 180 + Math.min(brCount, 12) * 20 + hCount * 70 - linkRatio * 900 + priorityBonus;
 }
 
-function resolveImgUrlFromTag(tag: string, pageUrl: string): string {
+const JUNK_IMAGE_URL_RE =
+  /(?:logo|icon|favicon|avatar|emoji|spinner|loading|loader|placeholder|spacer|blank|pixel|1x1|banner-ad|\/ads\/|doubleclick|gravatar|badge|sprite|arrow|caret|chevron|zalo|messenger|facebook-icon|youtube-icon|tiktok|instagram|hotline|qr-code|qrcode|watermark|decorate|pattern|bg-footer|bg-header)/i;
+
+const JUNK_IMAGE_ATTR_RE =
+  /(?:^|\b)(?:logo|icon|favicon|avatar|emoji|spinner|loading|loader|placeholder|social|share|decorate|form\s+decorate|badge|qr|hotline|zalo|messenger|custom|brand-mark|site-logo|header-logo|footer-logo)(?:\b|$)/i;
+
+function unwrapProxyImageUrl(rawUrl: string, pageUrl: string): string {
+  try {
+    const u = new URL(rawUrl, pageUrl);
+    if (/\/_next\/image$/i.test(u.pathname) && u.searchParams.get('url')) {
+      const inner = u.searchParams.get('url')!;
+      return new URL(inner, pageUrl).toString();
+    }
+    return u.toString();
+  } catch {
+    return '';
+  }
+}
+
+export function isLikelyJunkImageUrl(url: string): boolean {
+  if (!url) return true;
+  const lower = url.toLowerCase().trim();
+  if (lower.startsWith('data:') || lower.startsWith('blob:')) return true;
+  if (/\.(?:svg|ico|cur|woff2?|ttf|eot)(\?|$|#)/i.test(lower)) return true;
+  if (/\.gif(\?|$|#)/i.test(lower) && /(?:load|spin|blank|pixel|spacer|track|1x1)/i.test(lower)) return true;
+  if (JUNK_IMAGE_URL_RE.test(lower)) return true;
+  return false;
+}
+
+function pickBestSrcFromSrcset(srcset: string): string {
+  const parts = srcset
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let bestUrl = '';
+  let bestWidth = -1;
+  for (const part of parts) {
+    const tokens = part.split(/\s+/);
+    const u = tokens[0];
+    if (!u || u.startsWith('data:')) continue;
+    const desc = tokens[1] || '';
+    const wMatch = desc.match(/^(\d+)w$/i);
+    const xMatch = desc.match(/^(\d+(?:\.\d+)?)x$/i);
+    const score = wMatch ? Number(wMatch[1]) : xMatch ? Number(xMatch[1]) * 800 : 100;
+    if (score >= bestWidth) {
+      bestWidth = score;
+      bestUrl = u;
+    }
+  }
+  return bestUrl;
+}
+
+function resolveImgUrlFromTag(tag: string, pageUrl: string, siteName = ''): { url: string; width: number; height: number; score: number } | null {
+  const alt = decodeEntities(tag.match(/\balt=["']([^"']*)["']/i)?.[1]?.trim() || '');
+  const cls = tag.match(/\bclass=["']([^"']*)["']/i)?.[1] || '';
+  const idAttr = tag.match(/\bid=["']([^"']*)["']/i)?.[1] || '';
+  const roleAttr = tag.match(/\brole=["']([^"']*)["']/i)?.[1] || '';
+
+  if (roleAttr.toLowerCase() === 'presentation') return null;
+  if (JUNK_IMAGE_ATTR_RE.test(alt) || JUNK_IMAGE_ATTR_RE.test(cls) || JUNK_IMAGE_ATTR_RE.test(idAttr)) {
+    return null;
+  }
+  if (siteName && alt && alt.toLowerCase().trim() === siteName.toLowerCase().trim()) {
+    return null;
+  }
+
+  const wMatch = tag.match(/\bwidth=["']?(\d+)(?:px)?["']?/i);
+  const hMatch = tag.match(/\bheight=["']?(\d+)(?:px)?["']?/i);
+  const width = wMatch ? Number(wMatch[1]) : 0;
+  const height = hMatch ? Number(hMatch[1]) : 0;
+  if ((width > 0 && width < 180) || (height > 0 && height < 110)) {
+    return null;
+  }
+
+  const srcsetMatch =
+    tag.match(/\bdata-lazy-srcset=["']([^"']+)["']/i) ||
+    tag.match(/\bdata-srcset=["']([^"']+)["']/i) ||
+    tag.match(/\bsrcset=["']([^"']+)["']/i);
   const srcMatch =
     tag.match(/\bdata-lazy-src=["']([^"']+)["']/i) ||
     tag.match(/\bdata-original=["']([^"']+)["']/i) ||
     tag.match(/\bdata-src=["']([^"']+)["']/i) ||
+    tag.match(/\bdata-full-url=["']([^"']+)["']/i) ||
     tag.match(/\bsrc=["']([^"']+)["']/i);
-  if (!srcMatch) return '';
-  let rawSrc = decodeEntities(srcMatch[1].trim());
-  if (!rawSrc || rawSrc.startsWith('data:') || /\.svg(\?|$)/i.test(rawSrc)) return '';
-  try {
-    rawSrc = new URL(rawSrc, pageUrl).toString();
-  } catch {
-    return '';
+
+  let rawSrc = '';
+  if (srcsetMatch?.[1]) {
+    rawSrc = pickBestSrcFromSrcset(decodeEntities(srcsetMatch[1]));
   }
-  if (/(?:logo|icon|avatar|emoji|spinner|loading|banner-ad|\/ads\/|doubleclick|gravatar|pixel|1x1)/i.test(rawSrc)) {
-    return '';
+  if (!rawSrc && srcMatch?.[1]) {
+    rawSrc = decodeEntities(srcMatch[1].trim());
   }
-  return rawSrc;
+  if (!rawSrc) return null;
+
+  const resolved = unwrapProxyImageUrl(rawSrc, pageUrl);
+  if (!resolved || isLikelyJunkImageUrl(resolved)) return null;
+
+  let score = 50;
+  if (width >= 600) score += 30;
+  else if (width >= 350) score += 15;
+  if (height >= 350) score += 20;
+  if (width > 0 && height > 0 && width / height >= 1.15 && width / height <= 2.4) score += 15;
+  if (alt.length >= 10) score += 12;
+  if (/\.(?:jpe?g|webp|avif)(\?|$)/i.test(resolved)) score += 10;
+  if (/\.png(\?|$)/i.test(resolved)) score += 4;
+  return { url: resolved, width, height, score };
 }
 
 function htmlToStructuredBlocks(
   mainHtml: string,
-  pageUrl: string
-): { blocks: Array<Record<string, unknown>>; images: ExtractedImage[] } {
+  pageUrl: string,
+  siteName = ''
+): { blocks: Array<Record<string, unknown>>; images: ExtractedImage[]; bestImageUrl: string } {
   const blocks: Array<Record<string, unknown>> = [];
   const images: ExtractedImage[] = [];
   const seenImg = new Set<string>();
+  let bestImageUrl = '';
+  let bestImageScore = -1;
 
-  const registerImg = (src: string, alt: string, caption: string) => {
-    if (!src) return;
+  const registerImg = (resolved: { url: string; score: number } | null, alt: string, caption: string) => {
+    if (!resolved || !resolved.url) return;
+    const src = resolved.url;
+    const finalScore = resolved.score + (caption ? 15 : 0) + (images.length === 0 ? 10 : 0);
+    if (finalScore > bestImageScore) {
+      bestImageScore = finalScore;
+      bestImageUrl = src;
+    }
     if (!seenImg.has(src)) {
       seenImg.add(src);
       images.push({ url: src, alt, caption, sourceUrl: pageUrl });
@@ -314,7 +416,6 @@ function htmlToStructuredBlocks(
     blocks.push({ type: 'image', src, alt, ...(caption ? { caption } : {}) });
   };
 
-  // Match semantic elements in exact document order
   const tokenRe =
     /<(h[2-6])\b[^>]*>([\s\S]*?)<\/\1>|<figure\b[^>]*>([\s\S]*?)<\/figure>|<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>|<(ul|ol)\b[^>]*>([\s\S]*?)<\/\5>|<p\b[^>]*>([\s\S]*?)<\/p>|<img\b[^>]*>/gi;
 
@@ -330,9 +431,9 @@ function htmlToStructuredBlocks(
       const capMatch = figHtml.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
       const caption = capMatch ? stripTags(capMatch[1]) : '';
       if (imgTag) {
-        const src = resolveImgUrlFromTag(imgTag, pageUrl);
+        const resolved = resolveImgUrlFromTag(imgTag, pageUrl, siteName);
         const alt = decodeEntities(imgTag.match(/\balt=["']([^"']*)["']/i)?.[1]?.trim() || '') || caption;
-        registerImg(src, alt, caption);
+        registerImg(resolved, alt, caption);
       }
     } else if (m[4] !== undefined) {
       const text = stripTags(m[4]);
@@ -349,28 +450,28 @@ function htmlToStructuredBlocks(
       if (items.length > 0) blocks.push({ type: 'list', style, items });
     } else if (m[7] !== undefined) {
       const pHtml = m[7];
-      // If paragraph embeds an image, extract image first
       const innerImg = pHtml.match(/<img\b[^>]*>/i)?.[0];
       if (innerImg) {
-        const src = resolveImgUrlFromTag(innerImg, pageUrl);
+        const resolved = resolveImgUrlFromTag(innerImg, pageUrl, siteName);
         const alt = decodeEntities(innerImg.match(/\balt=["']([^"']*)["']/i)?.[1]?.trim() || '');
         const pText = stripTags(pHtml);
-        registerImg(src, alt, pText.length > 0 && pText.length < 180 ? pText : '');
+        registerImg(resolved, alt, pText.length > 0 && pText.length < 180 ? pText : '');
         if (pText.length >= 180) blocks.push({ type: 'paragraph', text: pText });
       } else {
-        const text = stripTags(pHtml);
+        const normalizedHtml = pHtml.replace(/<br\s*\/?>/gi, '\n');
+        const text = decodeEntities(normalizedHtml.replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n\s+/g, '\n').trim());
         if (text.length >= 10) blocks.push({ type: 'paragraph', text });
       }
     } else {
-      const src = resolveImgUrlFromTag(m[0], pageUrl);
+      const resolved = resolveImgUrlFromTag(m[0], pageUrl, siteName);
       const alt = decodeEntities(m[0].match(/\balt=["']([^"']*)["']/i)?.[1]?.trim() || '');
-      if (src && !seenImg.has(src)) {
-        registerImg(src, alt, '');
+      if (resolved && !seenImg.has(resolved.url)) {
+        registerImg(resolved, alt, '');
       }
     }
   }
 
-  return { blocks, images };
+  return { blocks, images, bestImageUrl };
 }
 
 export function extractMainArticleFromHtml(html: string, pageUrl: string): ExtractedArticleData {
@@ -425,19 +526,19 @@ export function extractMainArticleFromHtml(html: string, pageUrl: string): Extra
     (typeof ld?.datePublished === 'string' && ld.datePublished.trim()) ||
     extractMetaContent(html, ['article:published_time', 'og:updated_time', 'pubdate']);
 
-  let featuredImageUrl = extractMetaContent(html, ['og:image', 'twitter:image']);
-  if (!featuredImageUrl && ld?.image) {
+  let rawMetaFeatured = extractMetaContent(html, ['og:image', 'twitter:image', 'og:image:secure_url']);
+  if (!rawMetaFeatured && ld?.image) {
     const imgObj = Array.isArray(ld.image) ? ld.image[0] : ld.image;
-    if (typeof imgObj === 'string') featuredImageUrl = imgObj;
+    if (typeof imgObj === 'string') rawMetaFeatured = imgObj;
     else if (imgObj && typeof imgObj === 'object' && typeof (imgObj as Record<string, unknown>).url === 'string') {
-      featuredImageUrl = String((imgObj as Record<string, unknown>).url);
+      rawMetaFeatured = String((imgObj as Record<string, unknown>).url);
     }
   }
-  if (featuredImageUrl) {
-    try {
-      featuredImageUrl = new URL(featuredImageUrl, pageUrl).toString();
-    } catch {
-      featuredImageUrl = '';
+  let featuredImageUrl = '';
+  if (rawMetaFeatured) {
+    const resolvedMeta = unwrapProxyImageUrl(rawMetaFeatured, pageUrl);
+    if (resolvedMeta && !isLikelyJunkImageUrl(resolvedMeta)) {
+      featuredImageUrl = resolvedMeta;
     }
   }
 
@@ -446,12 +547,12 @@ export function extractMainArticleFromHtml(html: string, pageUrl: string): Extra
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ');
 
-  // Score candidate containers using Readability-style density heuristic
   const candidateRules: Array<{ re: RegExp; bonus: number }> = [
-    { re: /<div\b[^>]+class=["'][^"']*elementor-widget-theme-post-content[^"']*["'][^>]*>/i, bonus: 500 },
+    { re: /<div\b[^>]+class=["'][^"']*(?:elementor-widget-theme-post-content|wb-post-body-content)[^"']*["'][^>]*>/i, bonus: 600 },
+    { re: /<(?:div|section|article)\b[^>]+itemprop=["']articleBody["'][^>]*>/i, bonus: 550 },
     {
-      re: /<(?:div|section)\b[^>]+class=["'][^"']*(?:entry-content|post-content|article-content|article-body|detail-content|fck_detail|cms-body|singular-content|content-detail|article__body|main-content-body)[^"']*["'][^>]*>/i,
-      bonus: 400
+      re: /<(?:div|section)\b[^>]+(?:class|id)=["'][^"']*(?:entry-content|post-content|post-body|article-content|article-body|detail-content|fck_detail|cms-body|singular-content|content-detail|article__body|main-content-body|news-content|news-detail|blog-content|content-post|single-content|story-body|ck-content|ql-editor|rich-text|prose)[^"']*["'][^>]*>/i,
+      bonus: 420
     },
     { re: /<article\b[^>]*>/i, bonus: 250 },
     { re: /<main\b[^>]*>/i, bonus: 150 }
@@ -469,8 +570,30 @@ export function extractMainArticleFromHtml(html: string, pageUrl: string): Extra
       }
     }
   }
+
+  if (bestScore < 300) {
+    const genericContainers = extractAllBalancedElements(
+      cleanedDoc,
+      /<(?:div|section)\b[^>]*(?:id=["']S:\d+["']|class=["'][^"']*(?:content|detail|body|post|article|news|text)[^"']*["'])[^>]*>/i
+    );
+    for (const cand of genericContainers) {
+      const score = scoreContentCandidate(cand, 100);
+      if (score > bestScore) {
+        bestScore = score;
+        bestHtml = cand;
+      }
+    }
+  }
+
   const mainHtml = removeNoiseBlocks(bestHtml || cleanedDoc);
-  const { blocks, images } = htmlToStructuredBlocks(mainHtml, pageUrl);
+  const { blocks, images, bestImageUrl } = htmlToStructuredBlocks(mainHtml, pageUrl, siteName);
+
+  if (!featuredImageUrl && bestImageUrl) {
+    featuredImageUrl = bestImageUrl;
+  }
+  if (featuredImageUrl && !images.some((im) => im.url === featuredImageUrl)) {
+    images.unshift({ url: featuredImageUrl, alt: title, caption: '', sourceUrl: pageUrl });
+  }
 
   // Extract YouTube video links and preserve original URLs
   const ytLinks: string[] = [];
