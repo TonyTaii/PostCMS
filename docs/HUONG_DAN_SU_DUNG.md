@@ -1,19 +1,21 @@
-# Hướng Dẫn Sử Dụng Toàn Diện — PostCMS Studio & StaticPress Engine
+# Hướng Dẫn Sử Dụng Toàn Diện — PostCMS Studio & StaticPress Engine (v1.4.0)
 
-Tài liệu này hướng dẫn từng bước từ cài đặt lần đầu, tham gia nhóm bằng **Mã mời Workspace**, chuyển đổi website WordPress sang Static, khởi tạo hạ tầng Bunny.net 1-Click + Custom Domain/SSL, thiết kế giao diện trong **Template Studio** (kèm **AI Template Crawler từ URL**), nhập bài cũ giữ top SEO (**Migration**), đến quy trình viết bài & xuất bản hằng ngày.
+Tài liệu này hướng dẫn từng bước từ cài đặt lần đầu, tham gia nhóm bằng **Mã mời Workspace**, **Quản lý User & Phân quyền 4 vai trò + Audit Log**, chuyển đổi website WordPress sang Static, khởi tạo hạ tầng Bunny.net 1-Click + Custom Domain/SSL, thiết kế giao diện trong **Template Studio** (phân tách **Kiểu bố cục Preset** & **Mẫu đã lưu**, kèm **AI Template Crawler từ URL**), nhập bài viết từ **Trang Tin tức Website bất kỳ / WordPress / Bunny** (**Migration Center** có kiểm soát hạn mức AI RPM/TPM/RPD), đến quy trình viết bài, xuất bản nhanh & tự động cập nhật trong app.
 
 ---
 
 ## Mục lục
 
 1. [Tổng quan kiến trúc & nguyên tắc lưu trữ](#1-tổng-quan-kiến-trúc--nguyên-tắc-lưu-trữ)
-2. [Cài đặt & Khởi chạy lần đầu (Onboarding Wizard)](#2-cài-đặt--khởi-chạy-lần-đầu-onboarding-wizard)
+2. [Cài đặt, Khởi chạy lần đầu & Cập nhật In-App](#2-cài-đặt-khởi-chạy-lần-đầu--cập-nhật-in-app)
 3. [Cấu hình ban đầu trong Cài đặt & Keys](#3-cấu-hình-ban-đầu-trong-cài-đặt--keys)
 4. [Quy trình A: Chuyển Website WordPress sang Static & Live trên Bunny CDN](#4-quy-trình-a-chuyển-website-wordpress-sang-static--live-trên-bunny-cdn)
-5. [Template Studio (3 bước) & AI Template Crawler từ URL](#5-template-studio-3-bước--ai-template-crawler-từ-url)
-6. [Quy trình B: Viết bài mới (URL AI / Thủ công Rich Paste) & Xuất bản hằng ngày](#6-quy-trình-b-viết-bài-mới-url-ai--thủ-công-rich-paste--xuất-bản-hằng-ngày)
-7. [Làm việc nhóm nhiều máy (Windows & macOS) với Cloudflare D1 Realtime Sync](#7-làm-việc-nhóm-nhiều-máy-windows--macos-với-cloudflare-d1-realtime-sync)
-8. [Sao lưu, Chuyển máy & Xử lý nhanh sự cố](#8-sao-lưu-chuyển-máy--xử-lý-nhanh-sự-cố)
+5. [WP & Static Migration Center (3 nguồn tách biệt + Crawl Trang Tin tức Website bất kỳ)](#5-wp--static-migration-center-3-nguồn-tách-biệt--crawl-trang-tin-tức-website-bất-kỳ)
+6. [Template Studio (Quy trình 3 bước, Preset vs Mẫu đã lưu & AI Template Crawler)](#6-template-studio-quy-trình-3-bước-preset-vs-mẫu-đã-lưu--ai-template-crawler)
+7. [Quy trình B: Viết bài mới (Crawl URL AI thông minh / Thủ công) & Xuất bản hằng ngày](#7-quy-trình-b-viết-bài-mới-crawl-url-ai-thông-minh--thủ-công--xuất-bản-hằng-ngày)
+8. [Quản lý User, Phân quyền theo Website & Nhật ký thao tác (Audit Log)](#8-quản-lý-user-phân-quyền-theo-website--nhật-ký-thao-tác-audit-log)
+9. [Làm việc nhóm nhiều máy (Windows & macOS) với Cloudflare D1 Realtime Sync](#9-làm-việc-nhóm-nhiều-máy-windows--macos-với-cloudflare-d1-realtime-sync)
+10. [Sao lưu, Chuyển máy & Xử lý nhanh sự cố](#10-sao-lưu-chuyển-máy--xử-lý-nhanh-sự-cố)
 
 ---
 
@@ -35,19 +37,29 @@ PostCMS Studio (Windows / macOS Electron Desktop App hoặc Local Web :3000)
 
 ---
 
-## 2. Cài đặt & Khởi chạy lần đầu (Onboarding Wizard)
+## 2. Cài đặt, Khởi chạy lần đầu & Cập nhật In-App
 
 ### 2.1. Cài bản Desktop (Khuyên dùng cho người dùng cuối — không cần Node/Rust)
 1. Tải bộ cài đặt mới nhất tại **[GitHub Releases](https://github.com/TonyTaii/PostCMS/releases)**:
-   - **Windows (x64)**: `PostCMS-Studio-<ver>-win-x64-nsis.exe` (bộ cài) hoặc `PostCMS-Studio-<ver>-win-x64-portable.exe` (chạy ngay).
    - **macOS (Apple Silicon M1/M2/M3/M4)**: `PostCMS-Studio-<ver>-mac-arm64.dmg` → kéo **PostCMS Studio.app** vào thư mục **Applications**.
-2. **Riêng macOS (lần mở đầu tiên)**: do app chưa ký Apple Developer Certificate, nếu macOS báo không xác minh được, mở Terminal chạy 1 lần:
-   ```bash
-   xattr -cr "/Applications/PostCMS Studio.app"
-   ```
-3. **Vị trí lưu dữ liệu bản Desktop**:
-   - Windows: `%APPDATA%\postcms-local-cms\data\cms.db` và `%APPDATA%\postcms-local-cms\dist-sites\`
-   - macOS: `~/Library/Application Support/postcms-local-cms/data/cms.db` và `~/Library/Application Support/postcms-local-cms/dist-sites/`
+   - **Windows (x64)**: `PostCMS-Studio-<ver>-win-x64-Setup.exe` (bộ cài đặt, mở nhanh 1–2s) hoặc `PostCMS-Studio-<ver>-win-x64-Portable.exe` (chạy ngay, tự giải nén ~6–10s mỗi lần mở).
+2. **Xử lý cảnh báo lần mở đầu tiên (do app chưa ký số thương mại)**:
+   - **macOS**: mở Terminal chạy 1 lần duy nhất:
+     ```bash
+     xattr -cr "/Applications/PostCMS Studio.app"
+     ```
+   - **Windows**: nếu nhấp đúp file `.exe` tải từ Internet bị SmartScreen chặn, mở PowerShell chạy 1 lần:
+     ```powershell
+     Unblock-File -Path "$env:USERPROFILE\Downloads\PostCMS-Studio-*-Portable.exe"
+     ```
+3. **Cập nhật trực tiếp trong app (In-App Self-Updater)**:
+   - Thanh Topbar hiển thị số phiên bản hiện tại (VD `v1.4.0`) và tự động kiểm tra bản mới trên GitHub.
+   - Khi có bản mới, bấm nút **Cập nhật mới** trên Topbar hoặc vào **Cài đặt & Keys → Cập nhật ứng dụng**:
+     - Chế độ **Mã nguồn (`git`)**: tự chạy `git pull --ff-only`, `npm ci`, `npm run build:all` và khởi động lại server.
+     - Chế độ **Bản đóng gói Desktop**: tự tải bộ cài mới nhất từ GitHub Releases về máy và mở cài đặt.
+4. **Vị trí lưu dữ liệu bản Desktop**:
+   - Windows: `%APPDATA%\PostCMS Studio\data\cms.db` và `%APPDATA%\PostCMS Studio\dist-sites\`
+   - macOS: `~/Library/Application Support/PostCMS Studio/data/cms.db` và `~/Library/Application Support/PostCMS Studio/dist-sites/`
 
 ### 2.2. Chạy từ mã nguồn (Developer)
 Yêu cầu **Node.js 24+** và **Google Chrome / Microsoft Edge**:
@@ -112,15 +124,10 @@ Mở menu **Cài đặt & Keys** bên trái và thiết lập 1 lần duy nhất
    - Bấm **Bật Free SSL / Force SSL** ngay trong PostCMS Studio (không cần mở Bunny Dashboard).
 
 ### Bước 4: Thiết kế / tinh chỉnh giao diện trong **Template Studio**
-- Xem chi tiết tại [Mục 5](#5-template-studio-3-bước--ai-template-crawler-từ-url) để hoàn thiện đủ 4 thành phần: **Post**, **Card**, **Home Grid**, **News Archive**.
+- Xem chi tiết tại [Mục 6](#6-template-studio-quy-trình-3-bước-preset-vs-mẫu-đã-lưu--ai-template-crawler) để hoàn thiện đủ 4 thành phần: **Post**, **Card**, **Home Grid**, **News Archive**.
 
 ### Bước 5: Nhập bài viết cũ giữ nguyên SEO trong **WP / Static Migration**
-1. Vào tab **🔄 WP / Static Migration** → chọn Website → chọn nguồn **Thư mục Static Local**.
-2. Chọn cấu hình khuyến nghị:
-   - **Chế độ ảnh**: `Giữ nguyên link ảnh hiện có (keep_bunny)` để giữ nguyên `/wp-content/uploads/...`, bảo toàn SEO hình ảnh & không trùng dung lượng.
-   - **Hành động**: `Adopt (Giữ nguyên HTML cũ)` nếu chỉ cần đưa bài vào mục lục/Grid/Sitemap, hoặc `Re-render` nếu muốn render lại bài cũ theo Template Studio mới.
-3. Bấm **Quét bài viết** (ưu tiên `post-sitemap*.xml`, tự lọc bỏ WP Page như `/lien-he/`, `/gioi-thieu/` và trang phân trang `/tin-tuc/2/`) → kiểm tra danh sách → bấm **Thực thi Migration**.
-4. Vào **Dự án Website** → bấm **Đưa vào Local Static & Xem thử** để kiểm tra Grid trang chủ + Archive + trang bài viết trên `127.0.0.1:4173`.
+- Xem chi tiết cả 3 nguồn nhập bài (Trang Tin tức Website bất kỳ / WordPress / Bunny Storage) tại [Mục 5](#5-wp--static-migration-center-3-nguồn-tách-biệt--crawl-trang-tin-tức-website-bất-kỳ).
 
 ### Bước 6: Upload toàn bộ Static lên Bunny (Lần đầu)
 1. Vào tab **⚡ Convert WP → Static** → mục **Đẩy toàn bộ Static lên Bunny**.
@@ -129,62 +136,94 @@ Mở menu **Cài đặt & Keys** bên trái và thiết lập 1 lần duy nhất
 
 ---
 
-## 5. Template Studio (3 bước) & AI Template Crawler từ URL
+## 5. WP & Static Migration Center (3 nguồn tách biệt + Crawl Trang Tin tức Website bất kỳ)
 
-Tab **🎨 Template Studio** được tổ chức theo **Quy trình 3 bước trực quan** cho 4 thành phần (`post_template_html`, `card_template_html`, `home_template_html`, `archive_template_html`):
+Tab **🔄 WP & Static Migration Center** được chia thành **3 mục lớn độc lập** — bấm vào mục nào chỉ hiện đúng công cụ của mục đó:
 
-### Bước 1 — Chọn nguồn giao diện (4 cách linh hoạt)
-1. **Trích từ Thư mục Static Local**: đọc trực tiếp HTML/Header/Footer/CSS từ `dist-sites/<website_id>`.
-2. **Trích trực tiếp từ Bunny Storage**: dùng khi máy tính của bạn **không có thư mục Static Local** (vd máy đồng nghiệp vừa join nhóm qua D1 Sync).
-3. **Áp dụng Preset dựng sẵn (giữ nguyên Header/Footer/Font thương hiệu)**:
-   - Chọn các Preset như `Elysian Biophilic Luxury`, `Modern Magazine`,... → hệ thống tự lấy Header/Footer từ trang con (tránh dính CSS trong suốt của trang chủ) và bọc CSS Responsive chuẩn Desktop/Tablet/Mobile.
-4. **🕷 AI Template Crawler từ bất kỳ URL nào (Tính năng mới)**:
-   - Dán URL trang chủ / trang tin tức / bài viết mẫu của một website tham khảo bất kỳ.
-   - Chọn chế độ render: `Auto` (tự động dùng **Headless Chrome** cho SPA/JS-heavy hoặc fetch nhanh cho HTML tĩnh).
-   - Chọn các phần cần tạo (`Card`, `Archive`, `Post`, `Home`) + ghi chú phong cách tùy chọn (`styleNotes`).
-   - Hệ thống tự trích xuất Design Tokens (framework, fonts, màu chủ đạo/accent/nền/chữ, cấu trúc Header/Footer/Grid/Article) và dùng AI tổng hợp thành HTML Template chuẩn placeholder động của PostCMS (`{{title}}`, `{{excerpt}}`, `{{featured_image}}`, `{{content}}`, `{{related_posts}}`,...).
+### Mục 1: Crawl Trang Tin tức từ Website bất kỳ *(Mới — 0 token AI mặc định)*
+Dùng để kéo toàn bộ bài viết từ **bất kỳ trang chuyên mục tin tức nào** (kể cả website Next.js / React / Vue SPA như `https://theparkavenue.novaland.com.vn/vi/tin-tuc?tab=...`, báo điện tử, trang dự án BĐS...).
+1. Chọn **Website đích** và **Route Pattern**.
+2. Dán **URL trang danh sách tin tức** (tùy chọn thêm **Lọc URL** như `/vi/posts/` và **Số trang tối đa**).
+3. Cơ chế quét 3 tầng thông minh:
+   - **Tầng 1 (HTML + Phân trang + Next.js/JSON-LD)**: đọc trực tiếp link bài viết + phân trang (`rel="next"`, `?page=2`).
+   - **Tầng 2 (Sitemap lọc đúng ngôn ngữ — 0 token AI)**: nếu trang render bằng JS/SPA không có thẻ `<a>` trong HTML ban đầu, hệ thống tự đối chiếu `sitemap.xml`, **tự giữ đúng ngôn ngữ từ URL đầu vào** (VD: `/vi/` chỉ lấy `/vi/posts/...`, bỏ qua `/en/` và các trang chính sách/liên hệ).
+   - **Tầng 3 (AI hỗ trợ — tùy chọn, có RPM / TPM / RPD Guard)**: mặc định **TẮT (0 token AI)**. Khi bật lên, bạn có thể giới hạn trực tiếp **RPM tối đa**, **TPM tối đa**, **RPD tối đa/ngày** và **Số ký tự tối đa/bài**; app tự giãn nhịp theo cửa sổ trượt 60s, tôn trọng `Retry-After` khi gặp 429 và tự dừng an toàn khi chạm RPD.
+4. Bấm **Crawl Trang Tin tức** → kiểm tra danh sách kết quả → chọn chế độ **Re-render** + **Tải ảnh về `/media/` trên Bunny** → bấm **Nhập bài vào dự án**.
 
-### Bước 2 — Chỉnh sửa & Xem thử Responsive
-- Chuyển qua lại giữa các tab **Bài viết (Post)**, **Thẻ tin (Card)**, **Trang chủ (Home)**, **Trang tin tức (Archive)**.
-- Dùng thanh **Responsive Preview Switcher** (`Desktop / Tablet / Mobile`) để kiểm tra giao diện ngay trong app.
-- Nếu máy không có thư mục Static Local, hệ thống tự kích hoạt **Bunny CDN CSS fallback** để hiển thị đúng font & CSS thật.
+### Mục 2: Từ WordPress / Static Local
+Bấm vào mục này để chọn 1 trong 3 công cụ chuyên biệt cho WordPress + cấu hình **Plugin SEO gốc** (`Tự động`, `Yoast SEO`, `RankMath SEO`):
+- **WordPress Live (`/wp-json/`)**: kéo hàng loạt qua REST API (tự dự phòng `sitemap.xml` nếu site tắt REST API).
+- **Danh sách URL WP lẻ**: dán từng link bài WordPress muốn chuyển lẻ.
+- **Thư mục Local (Static)**: đọc từ bản xuất StaticPress / Simply Static, ưu tiên `post-sitemap*.xml`, tự lọc bỏ trang tĩnh (`/lien-he/`, `/gioi-thieu/`) và phân trang (`/tin-tuc/2/`).
 
-### Bước 3 — Lưu, Đưa vào Thư viện & Đẩy lên Bunny
-- Bấm **Lưu Template** (tự đồng bộ sang Cloud D1 cho cả nhóm).
-- Bấm **Lưu vào Thư viện** để tái sử dụng nhanh cho các website khác.
-- Bấm **Đẩy Template lên Bunny** (hoặc **Build Local Static**) để áp dụng ngay ra site thật.
+### Mục 3: Từ Bunny Storage (Static sẵn · Ít dùng)
+- Dùng khi bài HTML tĩnh đã nằm sẵn trên Bunny Storage của dự án và bạn muốn **Adopt vào Index** (giữ nguyên HTML cũ, không ghi đè, không trùng bài).
 
 ---
 
-## 6. Quy trình B: Viết bài mới (URL AI / Thủ công Rich Paste) & Xuất bản hằng ngày
+## 6. Template Studio (Quy trình 3 bước, Preset vs Mẫu đã lưu & AI Template Crawler)
 
-Vào menu trái → chọn **Tên dự án Website** muốn đăng bài.
+Tab **🎨 Template Studio** phân định rõ 2 không gian lớn (**Quy trình 3 bước** & **AI Crawl Web mẫu**), mỗi tab có **Xem thử Live** và **Source HTML** độc lập — chỉ khi bạn bấm **Xác nhận / Lưu áp dụng** thì mẫu mới thực sự được gán cho website.
 
-### Cách 1: Nhập URL nguồn + AI Rewrite
-1. Dán 1 hoặc nhiều link bài báo vào ô **Nhập nhanh URL** (mỗi dòng 1 link) → bấm **Nhập URL**.
-2. Chọn chế độ **✍️ Có Rewrite** (hoặc **📄 Giữ nguồn**) và chọn **Văn phong (Tone)**.
-3. Tích chọn các bài → bấm **✨ Chạy AI trọn gói (Extract → Viết → SEO → Validate)**.
-   - Có thể chọn Tone khác và bấm **🔄 Rewrite lại** bất kỳ lúc nào.
+### Phân biệt Kiểu bố cục (Layout Preset) & Bản sao lưu / Mẫu đã lưu (Saved Snapshots)
+- **Kiểu bố cục (Layout Preset)**: các bố cục dựng sẵn (`NEWS01`, `Elysian Biophilic Luxury`, `Modern Magazine`...) — khi áp dụng, hệ thống luôn **giữ nguyên 100% Header, Footer, CSS và Font gốc của chính website hiện tại**, chỉ thay phần thân bài viết & lưới tin tức.
+- **Bản sao lưu / Mẫu đã lưu (Saved Snapshots)**: thư viện các bản template bạn đã lưu lại để dự phòng hoặc dùng lại cho dự án khác. Khi gán chéo một mẫu từ Website A sang Website B, hệ thống **tự động bảo vệ Header/Footer/CSS của Website B**, không bao giờ để rò rỉ Header/Footer từ Website A sang.
+
+### Quy trình 3 bước chuẩn
+1. **Bước 1 — Tách Header, Footer, CSS & Font gốc**: trích từ **Thư mục Static Local** hoặc trực tiếp từ **Bunny Storage** (khi máy không có Static Local).
+2. **Bước 2 — Chọn Kiểu bố cục (Layout Preset) & Tinh chỉnh**: chọn Preset phù hợp, kiểm tra Responsive (`Desktop / Tablet / Mobile`) với **Bunny CDN CSS fallback**.
+3. **Bước 3 — Lưu & Đồng bộ lên Bunny**: bấm **Lưu Template** (tự đồng bộ Cloud D1) → xác nhận đồng bộ lại các bài đang Live lên Bunny CDN nếu cần.
+
+---
+
+## 7. Quy trình B: Viết bài mới (Crawl URL AI thông minh / Thủ công) & Xuất bản hằng ngày
+
+Vào menu trái → chọn **Tên dự án Website** muốn đăng bài. Thanh **Pipeline Filter** ở đầu trang cho phép bấm lọc trực tiếp theo từng giai đoạn (*Nháp · Chờ duyệt · Đã duyệt · Đã Live · Hẹn giờ · Lỗi*) kèm số đếm trực quan.
+
+### Cách 1: Nhập URL nguồn + AI Crawl thông minh
+1. Dán 1 hoặc nhiều link bài viết bất kỳ vào ô **Nhập nhanh URL** → chọn **Nhập URL** hoặc **Nhập URL & Chạy AI ngay** (1 chạm).
+2. **Bộ lọc nội dung chính & Ảnh Featured thông minh (v1.4.0)**:
+   - Tự nhận diện container bài viết trên cả WordPress, báo chí lẫn site hiện đại/Next.js Suspense (`.wb-post-body-content`, `[itemprop="articleBody"]`, `prose`...).
+   - **Cấm tuyệt đối logo/Header/Footer**: mọi ảnh nằm trong `<header>`, `<nav>`, `<footer>` (kể cả tên file dạng UUID không có chữ `logo`) và ảnh `.svg`/icon nhỏ (`< 180px`)/`Loading...`/`social` đều bị chặn khỏi ảnh Featured và ảnh thân bài.
+   - Tự giải mã ảnh proxy Next.js (`/_next/image?url=...`) và chọn ảnh nét nhất từ `srcset`.
+   - Có bước **AI kiểm định nội dung & ảnh** + nút **Crawl lại URL** ngay trong cửa sổ biên tập (`ArticleModal`) để tải lại sạch sẽ nếu cần.
 
 ### Cách 2: Viết bài thủ công (Smart Rich Paste)
-1. Bấm **✍️ Viết bài thủ công** (mở bản nháp trong bộ nhớ, chưa ghi DB).
-2. Copy toàn bộ bài viết (chữ, heading, ảnh) từ Word / Google Docs / Web → dán (`Ctrl + V` / `Cmd + V`) vào **Khung Dán & Hiển thị Nội dung**.
-   - Hệ thống tự phân tích thành structured blocks, tự điền Tiêu đề, Slug, Excerpt, SEO Metadata.
-3. Nếu cần AI viết lại bản vừa dán: chọn Tone → bấm **🔄 Rewrite** để xem ngay kết quả trước khi lưu.
-4. Chọn **Tác giả** và **Ngày xuất bản** → bấm **💾 Lưu vào Database** (hoặc **✅ Lưu & Duyệt**).
-
-### Xuất bản bài viết (2 luồng)
-- **Luồng 1 — Có Thư mục Static Local (khuyên dùng khi muốn xem trước cục bộ)**:
-  1. Tích chọn bài → bấm **✅ Duyệt (Approved)**.
-  2. Bấm **🔗 Đưa vào Local Static & Xem thử** → tải ảnh về `/media/<article_id>/`, build trang bài viết + cập nhật Grid trang chủ + Archive + `posts-index.json` + `sitemap.xml`, bật Live Server `127.0.0.1:4173`.
-  3. Duyệt OK → bấm **🚀 Publish Batch** → chỉ đẩy phần thay đổi lên Bunny + tự **Purge Cache CDN**.
-- **Luồng 2 — Không có Thư mục Static Local (làm việc từ xa / máy thành viên)**:
-  1. Tích chọn bài → bấm **✅ Duyệt (Approved)**.
-  2. Bấm thẳng **🚀 Publish Batch** → Cloudflare Worker tự tải ảnh về Bunny `/media/<article_id>/`, render HTML theo Template Studio, cập nhật listing/sitemap và Purge Cache CDN.
+1. Bấm **✍️ Viết bài thủ công** → dán (`Ctrl + V` / `Cmd + V`) hoặc bấm **Dán từ Clipboard** từ Word / Google Docs / Web.
+2. Trong `ArticleModal`:
+   - Bấm **Xem trước trên Template thật** để thấy bài hiển thị đúng giao diện thật của website trước khi xuất bản.
+   - Mọi bài xuất bản tự động có đầy đủ **SEO & Social Metadata**: Google Discover (`max-image-preview:large`), Open Graph (Facebook/LinkedIn), Twitter/X Card, `NewsArticle` + `BreadcrumbList` JSON-LD.
+   - Bấm **Lưu** hoặc **Lưu & Xuất bản Live** (1 chạm cho Admin/Trưởng ban biên tập) với thanh **Live Progress** hiển thị từng bước chi tiết + tự động tải ảnh delta về `/media/` & xóa Cache CDN.
 
 ---
 
-## 7. Làm việc nhóm nhiều máy (Windows & macOS) với Cloudflare D1 Realtime Sync
+## 8. Quản lý User, Phân quyền theo Website & Nhật ký thao tác (Audit Log)
+
+Tab **👥 Users & Nhật ký** cho phép quản lý tài khoản đa người dùng chuẩn doanh nghiệp (đồng bộ real-time qua Cloudflare D1, không cần chạy thêm migration D1):
+
+### 8.1. Kích hoạt chế độ Đăng nhập (lần đầu trên máy Admin)
+1. Vào tab **Users & Nhật ký → Tài khoản & Phân quyền**.
+2. Tạo **Tài khoản Quản trị viên (Admin) đầu tiên** (Họ tên, Email, Mật khẩu ≥ 6 ký tự).
+3. Ngay sau khi tạo, nút khởi tạo Admin đầu tiên tự khóa vĩnh viễn và **màn hình Đăng nhập (Email + Mật khẩu)** được kích hoạt.
+
+### 8.2. Tạo nhân sự & Phân quyền 2 lớp
+Admin tạo tài khoản cho từng thành viên với:
+- **4 Vai trò (Role)**:
+  - **Quản trị viên (`admin`)**: toàn quyền (User, Settings/Keys, Websites, Templates, Xuất bản, Audit Log).
+  - **Trưởng ban biên tập (`chief_editor`)**: biên tập, duyệt bài & Xuất bản Live trên các Website được giao; xem Audit Log.
+  - **Biên tập viên (`editor`)**: tạo/sửa bài viết, chạy AI và gửi duyệt (`in_review`) trên các Website được giao (không tự đẩy Live, không sửa Settings/Keys).
+  - **Chỉ xem (`viewer`)**: chỉ xem dữ liệu trên các Website được giao, chặn mọi thao tác ghi/sửa/xóa.
+- **Phạm vi Website (`allowed_websites`)**: chọn chính xác những Website mà nhân sự đó được phép thấy và thao tác (để trống = toàn bộ Website).
+- **Khóa / Đổi mật khẩu tức thì**: khi Admin bấm **Khóa** hoặc đặt lại mật khẩu, mọi phiên đăng nhập của tài khoản đó trên các máy khác bị **thu hồi ngay lập tức**.
+
+### 8.3. Truy vết thao tác & Nhật ký Audit Log
+- **Trên từng bài viết**: tự động lưu và hiển thị ngay đầu `ArticleModal`: **`Tạo bởi · Sửa cuối · Duyệt · Xuất bản`**.
+- **Tab Nhật ký thao tác (Audit Log)**: ghi nhận toàn bộ hành động (*Tạo/Sửa/Xóa/Duyệt bài, Xuất bản Live, Lưu/Xóa Website, Đăng nhập/Đăng xuất, Tạo/Sửa/Khóa User*) với bộ lọc theo **Người dùng · Website · Từ khóa**.
+- **Tương thích ngược**: các máy đang chạy bản cũ `v1.3.1` vẫn hoạt động và đồng bộ bài viết bình thường; khi cập nhật lên `v1.4.0+` và kết nối Workspace, máy đó sẽ tự kéo danh sách `users` từ D1 và yêu cầu đăng nhập đúng tài khoản Admin cấp.
+
+---
+
+## 9. Làm việc nhóm nhiều máy (Windows & macOS) với Cloudflare D1 Realtime Sync
 
 ### 7.1. Đồng bộ dữ liệu CMS (Websites, Bài viết, Templates, Tác giả)
 1. **Trên máy chính (Admin)**:
@@ -202,19 +241,22 @@ Vào menu trái → chọn **Tên dự án Website** muốn đăng bài.
 
 ---
 
-## 8. Sao lưu, Chuyển máy & Xử lý nhanh sự cố
+## 10. Sao lưu, Chuyển máy & Xử lý nhanh sự cố
 
 ### Sao lưu 1 file duy nhất
-- Toàn bộ cấu hình, bài viết, template, tác giả và keys nằm trong 1 file duy nhất: **`cms.db`** (`local-cms/data/cms.db` ở chế độ dev, hoặc thư mục `userData` ở bản Desktop).
+- Toàn bộ cấu hình, bài viết, template, tài khoản, audit log và keys nằm trong 1 file duy nhất: **`cms.db`** (`local-cms/data/cms.db` ở chế độ dev, hoặc thư mục `userData` ở bản Desktop).
 - Nên sao lưu định kỳ `cms.db` lên Google Drive / OneDrive.
 
 ### Bảng xử lý nhanh sự cố phổ biến
 
 | Tình huống | Cách xử lý nhanh |
 | :--- | :--- |
+| Nhấp đúp file Portable `.exe` trên Windows không lên | Chạy `Unblock-File -Path "<đường_dẫn_file.exe>"` trong PowerShell để gỡ SmartScreen rồi chờ ~6–10s cho bản Portable giải nén (hoặc dùng bản `Setup.exe`). |
+| macOS chặn mở `PostCMS Studio.app` | Chạy 1 lần trong Terminal: `xattr -cr "/Applications/PostCMS Studio.app"`. |
 | Đã Publish nhưng web live vẫn hiện bản cũ | Bấm **⚡ Purge Cache** trên Website + nhấn `Ctrl + Shift + R` (`Cmd + Shift + R`). |
-| AI trả về `HTTP 503 UNAVAILABLE` | Đổi sang model khác (vd `gemini-2.5-flash` / `gemini-2.5-flash-lite`) trong **Cài đặt & Keys**. |
+| Crawl URL bài viết bị dính ảnh logo cũ | Mở bài viết trong `ArticleModal` → bấm **Crawl lại URL** (tự chặn logo Header/Footer/SVG & AI kiểm định lại ảnh Featured). |
+| AI trả về `HTTP 429` / `503 UNAVAILABLE` | Giảm **RPM / TPM** trong AI Guard hoặc đổi model (`gemini-2.5-flash` / `gemini-2.5-flash-lite`) trong **Cài đặt & Keys**. |
+| Quên mật khẩu tài khoản nhân sự | Nhờ **Admin** vào **Users & Nhật ký → Sửa / Đổi MK** để đặt lại mật khẩu mới. |
 | D1 Sync báo lỗi hoặc không đồng bộ `seq` | Chạy `npx wrangler d1 migrations apply postcms-publisher-db --remote` và `npx wrangler deploy` trong `publisher-worker/`. |
-| macOS chặn mở `PostCMS Studio.app` | Chạy 1 lần: `xattr -cr "/Applications/PostCMS Studio.app"`. |
 
 Xem bảng chẩn đoán chi tiết đầy đủ tại **[TROUBLESHOOTING.md](./TROUBLESHOOTING.md)**.
