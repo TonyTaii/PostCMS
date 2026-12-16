@@ -17,9 +17,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: Windows x64
-            os: windows-latest
-            platform: win
           - label: macOS Apple Silicon (arm64)
             os: macos-latest
             platform: mac
