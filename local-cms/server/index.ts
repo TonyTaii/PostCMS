@@ -58,6 +58,7 @@ import {
   checkWorkerHealth,
   computeArticleLiveUrl,
   createBatch,
+  deleteBunnyResourcesForWebsite,
   deleteWebsiteConfigOnWorker,
   getBunnyPullZoneInfo,
   getPublishLiveProgress,
@@ -642,10 +643,71 @@ app.post('/api/websites', async (c) => {
   return c.json({ ok: true, website: saved, workerSync });
 });
 
+function isSafeDeletableStaticDir(rawDir: string): boolean {
+  const trimmed = (rawDir || '').trim();
+  if (!trimmed) return false;
+  const resolved = path.resolve(trimmed);
+  const root = path.parse(resolved).root;
+  if (resolved === root) return false;
+  const segs = resolved
+    .slice(root.length)
+    .split(path.sep)
+    .filter(Boolean);
+  if (segs.length < 2) return false;
+  const lower = resolved.toLowerCase();
+  if (lower === path.resolve(process.cwd()).toLowerCase() || lower === path.resolve(DATA_DIR).toLowerCase()) {
+    return false;
+  }
+  return true;
+}
+
 app.delete('/api/websites/:websiteId', async (c) => {
   const actor = c.get('user');
   assertAdmin('Xóa Website', actor);
   const id = c.req.param('websiteId');
+  const body = (await c.req.json().catch(() => ({}))) as {
+    deleteBunny?: boolean;
+    deleteLocalStatic?: boolean;
+  };
+  const deleteBunny = Boolean(body.deleteBunny) || c.req.query('deleteBunny') === '1';
+  const deleteLocalStatic = Boolean(body.deleteLocalStatic) || c.req.query('deleteLocalStatic') === '1';
+
+  const site = getWebsite(id);
+  const tplMeta = getWebsiteTemplateMeta(id);
+  const staticPath = (tplMeta.static_folder_path || '').trim();
+  const warnings: string[] = [];
+
+  let deletedPullZone = false;
+  let deletedStorageZone = false;
+  if (deleteBunny && site) {
+    const bunnyRes = await deleteBunnyResourcesForWebsite(site);
+    deletedPullZone = bunnyRes.deletedPullZone;
+    deletedStorageZone = bunnyRes.deletedStorageZone;
+    warnings.push(...bunnyRes.warnings);
+  }
+
+  let deletedLocalStatic = false;
+  if (deleteLocalStatic && staticPath) {
+    if (!isSafeDeletableStaticDir(staticPath)) {
+      warnings.push(`Từ chối xóa thư mục "${staticPath}" vì đường dẫn quá gần thư mục gốc hệ thống.`);
+    } else if (fs.existsSync(staticPath)) {
+      try {
+        fs.rmSync(staticPath, { recursive: true, force: true });
+        deletedLocalStatic = true;
+      } catch (err) {
+        warnings.push(`Không thể xóa thư mục Local Static "${staticPath}": ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+  const siteMediaCache = path.join(DATA_DIR, 'media_cache', id);
+  if (isPathInsideRoot(DATA_DIR, siteMediaCache) && fs.existsSync(siteMediaCache)) {
+    try {
+      fs.rmSync(siteMediaCache, { recursive: true, force: true });
+    } catch {
+      // non-fatal
+    }
+  }
+
   deleteWebsite(id);
   recordAuditLog({
     actor,
@@ -653,10 +715,27 @@ app.delete('/api/websites/:websiteId', async (c) => {
     entityType: 'website',
     entityId: id,
     websiteId: id,
-    summary: `Xóa website "${id}"`
+    summary: `Xóa website "${site?.website_name || id}"${deleteBunny ? ' (+ Bunny Storage/CDN)' : ''}${deleteLocalStatic ? ' (+ Local Static Folder)' : ''}`,
+    changes: {
+      deleteBunny,
+      deletedPullZone,
+      deletedStorageZone,
+      deleteLocalStatic,
+      deletedLocalStatic,
+      staticPath
+    }
   });
   await deleteWebsiteConfigOnWorker(id);
-  return c.json({ ok: true });
+  return c.json({
+    ok: true,
+    cleanup: {
+      deletedPullZone,
+      deletedStorageZone,
+      deletedLocalStatic,
+      localStaticPath: staticPath,
+      warnings
+    }
+  });
 });
 
 app.post('/api/websites/:websiteId/rebuild', async (c) => {

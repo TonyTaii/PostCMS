@@ -599,6 +599,12 @@ export function upsertWebsite(site: WebsiteRecord): void {
 }
 
 export function deleteWebsite(websiteId: string): void {
+  db.prepare('DELETE FROM articles WHERE website_id = ?').run(websiteId);
+  db.prepare('DELETE FROM website_templates WHERE website_id = ?').run(websiteId);
+  db.prepare('DELETE FROM article_versions WHERE website_id = ?').run(websiteId);
+  db.prepare('DELETE FROM media_assets WHERE website_id = ?').run(websiteId);
+  db.prepare('DELETE FROM publish_queue WHERE website_id = ?').run(websiteId);
+  db.prepare('DELETE FROM settings WHERE key = ?').run(`BUNNY_STORAGE_KEY_${websiteId}`);
   db.prepare('DELETE FROM websites WHERE website_id = ?').run(websiteId);
   emitDbMutation({ entityType: 'website', entityKey: websiteId, deleted: true });
 }

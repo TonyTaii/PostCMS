@@ -1187,6 +1187,77 @@ export async function unpublishArticleFromBunny(
   return { deletedFromBunny, cdnPurged };
 }
 
+export async function deleteBunnyResourcesForWebsite(site: WebsiteRecord): Promise<{
+  deletedPullZone: boolean;
+  deletedStorageZone: boolean;
+  warnings: string[];
+}> {
+  const warnings: string[] = [];
+  let deletedPullZone = false;
+  let deletedStorageZone = false;
+
+  const accountKey = getSetting('BUNNY_ACCOUNT_KEY').trim();
+  if (!accountKey) {
+    warnings.push('Chưa cấu hình Bunny Account API Key trong Cài đặt nên không thể xóa Storage Zone / Pull Zone trên Bunny.net.');
+    return { deletedPullZone, deletedStorageZone, warnings };
+  }
+
+  // 1. Delete Pull Zone CDN first (must be removed before or independently of Storage Zone)
+  const pullZoneId = (site.bunny_pull_zone_id || '').trim();
+  if (pullZoneId) {
+    try {
+      const resp = await fetch(`https://api.bunny.net/pullzone/${encodeURIComponent(pullZoneId)}`, {
+        method: 'DELETE',
+        headers: { AccessKey: accountKey, Accept: 'application/json' }
+      });
+      if (resp.ok || resp.status === 404) {
+        deletedPullZone = true;
+      } else {
+        const txt = await resp.text().catch(() => '');
+        warnings.push(`Xóa Bunny Pull Zone #${pullZoneId} thất bại (HTTP ${resp.status}): ${txt.slice(0, 140)}`);
+      }
+    } catch (err) {
+      warnings.push(`Lỗi kết nối xóa Bunny Pull Zone #${pullZoneId}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // 2. Lookup & delete Storage Zone by name
+  const storageZoneName = (site.bunny_storage_zone || '').trim();
+  if (storageZoneName) {
+    try {
+      const listResp = await fetch('https://api.bunny.net/storagezone', {
+        headers: { AccessKey: accountKey, Accept: 'application/json' }
+      });
+      if (!listResp.ok) {
+        warnings.push(`Không thể tra cứu danh sách Storage Zone trên Bunny (HTTP ${listResp.status}).`);
+      } else {
+        const zones = (await listResp.json()) as Array<{ Id?: number; Name?: string; Deleted?: boolean }>;
+        const target = (Array.isArray(zones) ? zones : []).find(
+          (z) => !z.Deleted && String(z.Name || '').toLowerCase() === storageZoneName.toLowerCase()
+        );
+        if (!target?.Id) {
+          deletedStorageZone = true; // Already absent on Bunny
+        } else {
+          const delResp = await fetch(`https://api.bunny.net/storagezone/${encodeURIComponent(String(target.Id))}`, {
+            method: 'DELETE',
+            headers: { AccessKey: accountKey, Accept: 'application/json' }
+          });
+          if (delResp.ok || delResp.status === 404) {
+            deletedStorageZone = true;
+          } else {
+            const txt = await delResp.text().catch(() => '');
+            warnings.push(`Xóa Bunny Storage Zone "${storageZoneName}" thất bại (HTTP ${delResp.status}): ${txt.slice(0, 140)}`);
+          }
+        }
+      }
+    } catch (err) {
+      warnings.push(`Lỗi kết nối xóa Bunny Storage Zone "${storageZoneName}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  return { deletedPullZone, deletedStorageZone, warnings };
+}
+
 export async function deleteWebsiteConfigOnWorker(websiteId: string) {
   const baseUrl = getSetting('PUBLISHER_WORKER_URL').trim();
   const secret = getSetting('PUBLISHER_HMAC_SECRET').trim();

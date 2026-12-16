@@ -88,6 +88,14 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
   const [provisioningId, setProvisioningId] = useState('');
   const [syncingAllBunny, setSyncingAllBunny] = useState(false);
   const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
+  const [deleteModal, setDeleteModal] = useState<{
+    site: WebsiteWithStats;
+    deleteBunny: boolean;
+    deleteLocalStatic: boolean;
+    step: 1 | 2;
+    confirmInput: string;
+    deleting: boolean;
+  } | null>(null);
   const [msg, setMsg] = useState('');
 
   // Bunny Custom Domain & SSL/HTTPS panel state
@@ -224,26 +232,46 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
     }
   }
 
-  function handleDelete(websiteId: string) {
-    setConfirmDlg({
-      title: `Xóa website "${websiteId}"?`,
-      description: 'Cấu hình website này sẽ bị xóa khỏi SQLite cục bộ và Cloudflare Worker D1.',
-      confirmLabel: 'Xóa website',
-      tone: 'danger',
-      onConfirm: async () => {
-        try {
-          await api.deleteWebsite(websiteId);
-          if (editing?.website_id === websiteId) {
-            setEditing(null);
-            setFormDirty(false);
-          }
-          setMsg(`Đã xóa website "${websiteId}" thành công.`);
-          onChanged();
-        } catch (err) {
-          setMsg(`Lỗi xóa website "${websiteId}": ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
+  function handleDelete(site: WebsiteWithStats) {
+    setDeleteModal({
+      site,
+      deleteBunny: false,
+      deleteLocalStatic: false,
+      step: 1,
+      confirmInput: '',
+      deleting: false
     });
+  }
+
+  async function executeWebsiteDelete() {
+    if (!deleteModal) return;
+    const { site, deleteBunny, deleteLocalStatic } = deleteModal;
+    setDeleteModal((prev) => (prev ? { ...prev, deleting: true } : null));
+    try {
+      const res = await api.deleteWebsite(site.website_id, { deleteBunny, deleteLocalStatic });
+      if (editing?.website_id === site.website_id) {
+        setEditing(null);
+        setFormDirty(false);
+      }
+      const c = res.cleanup;
+      const details: string[] = [];
+      if (deleteBunny) {
+        if (c?.deletedPullZone) details.push('đã xóa Bunny Pull Zone CDN');
+        if (c?.deletedStorageZone) details.push('đã xóa Bunny Storage Zone');
+      }
+      if (deleteLocalStatic && c?.deletedLocalStatic) {
+        details.push(`đã xóa thư mục Local Static (${c.localStaticPath})`);
+      }
+      const warnTxt = c?.warnings?.length ? ` | Lưu ý: ${c.warnings.join('; ')}` : '';
+      setMsg(
+        `Đã xóa website "${site.website_name || site.website_id}"${details.length > 0 ? ` (${details.join(', ')})` : ''}.${warnTxt}`
+      );
+      setDeleteModal(null);
+      onChanged();
+    } catch (err) {
+      setMsg(`Lỗi xóa website "${site.website_id}": ${err instanceof Error ? err.message : String(err)}`);
+      setDeleteModal((prev) => (prev ? { ...prev, deleting: false } : null));
+    }
   }
 
   async function handlePurge(websiteId: string) {
@@ -994,7 +1022,7 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
                           type="button"
                           onClick={() => {
                             setOpenMenuSiteId('');
-                            handleDelete(w.website_id);
+                            handleDelete(w);
                           }}
                           className="flex w-full items-center gap-2 rounded-xl px-3 py-2 font-bold text-rose-600 hover:bg-rose-50"
                         >
@@ -1010,6 +1038,187 @@ export function WebsitesView({ websites, onChanged, onOpenWebsite }: Props) {
         </table>
       </div>
       <ConfirmDialog dialog={confirmDlg} onClose={() => setConfirmDlg(null)} />
+
+      {/* 2-Step Safe Delete Website Modal */}
+      {deleteModal && (
+        <div
+          onClick={() => !deleteModal.deleting && setDeleteModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="clay-card w-full max-w-lg space-y-4 border-2 border-rose-200 p-6"
+          >
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+                <Trash2 className="h-5 w-5" />
+              </span>
+              <div>
+                <h3 className="text-base font-extrabold text-rose-900">
+                  {deleteModal.step === 1
+                    ? `Bước 1/2 — Tùy chọn xóa website "${deleteModal.site.website_name || deleteModal.site.website_id}"`
+                    : `Bước 2/2 — Cảnh báo xác nhận xóa vĩnh viễn!`}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Website ID: <code className="font-mono font-bold text-rose-700">{deleteModal.site.website_id}</code> ·{' '}
+                  <strong>{deleteModal.site.stats?.total || 0}</strong> bài viết trong CMS.
+                </p>
+              </div>
+            </div>
+
+            {deleteModal.step === 1 ? (
+              <div className="space-y-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                  Mặc định sẽ xóa cấu hình website, bài viết và template của website này trong <strong>CMS (SQLite &amp; D1)</strong>. Bạn có muốn xóa thêm tài nguyên bên ngoài không?
+                </div>
+
+                {/* Option 1: Delete Bunny Storage & Pull Zone CDN */}
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-xl border-2 p-3.5 text-xs transition ${
+                    deleteModal.deleteBunny
+                      ? 'border-rose-500 bg-rose-50/70'
+                      : 'border-slate-200 bg-white hover:border-rose-200'
+                  } ${!deleteModal.site.bunny_storage_zone && !deleteModal.site.bunny_pull_zone_id ? 'cursor-not-allowed opacity-50' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={!deleteModal.site.bunny_storage_zone && !deleteModal.site.bunny_pull_zone_id}
+                    checked={deleteModal.deleteBunny}
+                    onChange={(e) => setDeleteModal({ ...deleteModal, deleteBunny: e.target.checked })}
+                    className="mt-0.5 h-4 w-4 rounded accent-rose-600"
+                  />
+                  <div className="flex-1">
+                    <div className="font-extrabold text-slate-900">
+                      Xóa luôn Bunny Storage Zone &amp; Pull Zone CDN trên Bunny.net
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-600">
+                      Storage Zone: <code className="font-mono">{deleteModal.site.bunny_storage_zone || '(không có)'}</code> · Pull Zone ID:{' '}
+                      <code className="font-mono">{deleteModal.site.bunny_pull_zone_id || '(không có)'}</code>
+                    </p>
+                    {deleteModal.deleteBunny && (
+                      <p className="mt-1 text-[11px] font-bold text-rose-700">
+                        Cảnh báo: Toàn bộ file HTML, ảnh và website đang Live trên Bunny sẽ bị xóa vĩnh viễn!
+                      </p>
+                    )}
+                  </div>
+                </label>
+
+                {/* Option 2: Delete Local Static Folder */}
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-xl border-2 p-3.5 text-xs transition ${
+                    deleteModal.deleteLocalStatic
+                      ? 'border-rose-500 bg-rose-50/70'
+                      : 'border-slate-200 bg-white hover:border-rose-200'
+                  } ${!deleteModal.site.static_folder_path ? 'cursor-not-allowed opacity-50' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={!deleteModal.site.static_folder_path}
+                    checked={deleteModal.deleteLocalStatic}
+                    onChange={(e) => setDeleteModal({ ...deleteModal, deleteLocalStatic: e.target.checked })}
+                    className="mt-0.5 h-4 w-4 rounded accent-rose-600"
+                  />
+                  <div className="flex-1">
+                    <div className="font-extrabold text-slate-900">
+                      Xóa luôn Thư mục Local Static trên máy tính này
+                    </div>
+                    <p className="mt-0.5 break-all font-mono text-[11px] text-slate-600">
+                      {deleteModal.site.static_folder_path || '(Website chưa gắn thư mục Local Static)'}
+                    </p>
+                  </div>
+                </label>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteModal(null)}
+                    className="clay-btn clay-btn-soft px-4 py-2 text-xs"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteModal({ ...deleteModal, step: 2, confirmInput: '' })}
+                    className="clay-btn bg-rose-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-rose-700"
+                  >
+                    Tiếp tục xóa →
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded-xl border-2 border-rose-300 bg-rose-50 p-4 text-xs text-rose-900">
+                  <div className="font-extrabold">Hành động này KHÔNG THỂ HOÀN TÁC! Các dữ liệu sau sẽ bị xóa vĩnh viễn:</div>
+                  <ul className="mt-2 list-disc space-y-1 pl-5 text-[11px]">
+                    <li>
+                      Cấu hình Website, <strong>{deleteModal.site.stats?.total || 0} bài viết</strong> và Template trong SQLite + Cloudflare D1.
+                    </li>
+                    {deleteModal.deleteBunny && (
+                      <li className="font-bold text-rose-700">
+                        Toàn bộ <strong>Bunny Storage Zone ({deleteModal.site.bunny_storage_zone || '—'})</strong> và{' '}
+                        <strong>Bunny Pull Zone CDN (#{deleteModal.site.bunny_pull_zone_id || '—'})</strong> trên Bunny.net (web live sẽ ngừng hoạt động ngay!).
+                      </li>
+                    )}
+                    {deleteModal.deleteLocalStatic && (
+                      <li className="font-bold text-rose-700">
+                        Toàn bộ thư mục Local Static trên ổ cứng: <code className="break-all">{deleteModal.site.static_folder_path}</code>.
+                      </li>
+                    )}
+                  </ul>
+                </div>
+
+                {(deleteModal.deleteBunny || deleteModal.deleteLocalStatic) && (
+                  <div>
+                    <label className="text-xs font-bold text-slate-700">
+                      Nhập chính xác Website ID <code className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-rose-800">{deleteModal.site.website_id}</code> để xác nhận:
+                    </label>
+                    <input
+                      autoFocus
+                      value={deleteModal.confirmInput}
+                      onChange={(e) => setDeleteModal({ ...deleteModal, confirmInput: e.target.value })}
+                      placeholder={deleteModal.site.website_id}
+                      className="mt-1.5 w-full rounded-xl border-2 border-rose-200 bg-white px-3 py-2 font-mono text-xs font-bold focus:border-rose-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={deleteModal.deleting}
+                    onClick={() => setDeleteModal({ ...deleteModal, step: 1 })}
+                    className="clay-btn clay-btn-soft px-4 py-2 text-xs disabled:opacity-50"
+                  >
+                    ← Quay lại
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={deleteModal.deleting}
+                      onClick={() => setDeleteModal(null)}
+                      className="clay-btn clay-btn-soft px-4 py-2 text-xs disabled:opacity-50"
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        deleteModal.deleting ||
+                        ((deleteModal.deleteBunny || deleteModal.deleteLocalStatic) &&
+                          deleteModal.confirmInput.trim() !== deleteModal.site.website_id)
+                      }
+                      onClick={() => void executeWebsiteDelete()}
+                      className="clay-btn bg-rose-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-rose-700 disabled:opacity-40"
+                    >
+                      {deleteModal.deleting ? 'Đang xóa...' : 'Xác nhận xóa vĩnh viễn'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -841,5 +841,23 @@ describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', ()
     const rawAiRow = dbCheck.prepare("SELECT value FROM settings WHERE key = 'AI_API_KEY'").get() as { value?: string } | undefined;
     dbCheck.close();
     assert.ok(rawAiRow?.value?.startsWith('enc:v1:'), 'AI_API_KEY must be encrypted with AES-256-GCM in SQLite');
+
+    // 18. Delete website with deleteLocalStatic: true cleans up local static folder & orphan records
+    const fakeStaticDir = path.join(TEMP_ROOT, 'dist-sites', 'qa-site-2');
+    fs.mkdirSync(fakeStaticDir, { recursive: true });
+    fs.writeFileSync(path.join(fakeStaticDir, 'index.html'), '<html>site2</html>', 'utf8');
+    await apiJson('/api/templates/qa-site-2', {
+      method: 'PUT',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({ static_folder_path: fakeStaticDir })
+    });
+    const delSite2 = await apiJson<{ ok: boolean; cleanup?: { deletedLocalStatic: boolean } }>('/api/websites/qa-site-2', {
+      method: 'DELETE',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({ deleteBunny: false, deleteLocalStatic: true })
+    });
+    assert.equal(delSite2.status, 200);
+    assert.equal(delSite2.data.cleanup?.deletedLocalStatic, true);
+    assert.equal(fs.existsSync(fakeStaticDir), false, 'Local static folder must be deleted when deleteLocalStatic=true');
   });
 });

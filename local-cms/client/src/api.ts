@@ -242,7 +242,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(site)
     }),
-  deleteWebsite: (websiteId: string) => req<{ ok: boolean }>(`/api/websites/${encodeURIComponent(websiteId)}`, { method: 'DELETE' }),
+  deleteWebsite: (websiteId: string, opts?: { deleteBunny?: boolean; deleteLocalStatic?: boolean }) =>
+    req<{
+      ok: boolean;
+      cleanup?: {
+        deletedPullZone: boolean;
+        deletedStorageZone: boolean;
+        deletedLocalStatic: boolean;
+        localStaticPath: string;
+        warnings: string[];
+      };
+    }>(`/api/websites/${encodeURIComponent(websiteId)}`, {
+      method: 'DELETE',
+      body: JSON.stringify(opts || {})
+    }),
   rebuildWebsite: (websiteId: string) =>
     req<{ rebuild: { published_articles_count: number; uploaded_files: string[] } }>(
       `/api/websites/${encodeURIComponent(websiteId)}/rebuild`,
