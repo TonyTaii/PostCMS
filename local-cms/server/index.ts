@@ -212,6 +212,9 @@ app.get('/api/auth/status', (c) => {
 });
 
 app.post('/api/auth/bootstrap', async (c) => {
+  if (getWorkspaceRole() !== 'admin') {
+    throw new Error('[RBAC_FORBIDDEN] Máy Editor không có quyền khởi tạo tài khoản Quản trị viên (Admin). Hãy đồng bộ D1 để nhận tài khoản do Admin cấp.');
+  }
   const body = (await c.req.json()) as { email: string; displayName: string; password: string };
   const admin = bootstrapFirstAdmin(body);
   const { token, user } = loginWithPassword(admin.email, body.password, c.req.header('user-agent') || '');

@@ -260,7 +260,9 @@ export type CmsSyncEntityType =
   | 'article'
   | 'website_template'
   | 'saved_template'
-  | 'setting';
+  | 'setting'
+  | 'user'
+  | 'audit_log';
 
 export interface CmsSyncRecord {
   entity_type: CmsSyncEntityType;

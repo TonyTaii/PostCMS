@@ -203,6 +203,7 @@ export function App() {
         setD1Sync(res.status);
         if (res.status.remoteChangeVersion > lastRemoteVersionRef.current) {
           lastRemoteVersionRef.current = res.status.remoteChangeVersion;
+          await refreshAuthStatus();
           await loadWebsites();
           if (activeSiteId) {
             await loadArticles(activeSiteId);
@@ -225,6 +226,7 @@ export function App() {
       const res = await api.syncD1Now(false);
       setD1Sync(res.status);
       lastRemoteVersionRef.current = res.status.remoteChangeVersion;
+      await refreshAuthStatus();
       await loadWebsites();
       if (activeSiteId) await loadArticles(activeSiteId);
       notify(
@@ -2568,10 +2570,15 @@ export function App() {
         open={showOnboarding}
         onClose={() => setShowOnboarding(false)}
         onJoined={async () => {
-          await loadWebsites();
-          const st = await api.getD1SyncStatus();
-          setD1Sync(st.status);
-          lastRemoteVersionRef.current = st.status.remoteChangeVersion;
+          await refreshAuthStatus();
+          try {
+            await loadWebsites();
+            const st = await api.getD1SyncStatus();
+            setD1Sync(st.status);
+            lastRemoteVersionRef.current = st.status.remoteChangeVersion;
+          } catch {
+            // Expected 401 if authEnabled just turned on after pulling users from D1
+          }
         }}
         onGoToSettings={() => setView('settings')}
         onGoToWebsites={() => setView('websites')}

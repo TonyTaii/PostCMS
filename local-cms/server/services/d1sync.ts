@@ -654,6 +654,28 @@ export async function pushAllLocalToD1(): Promise<{ pushed: number; status: D1Sy
       }
     }
 
+    const allUsers = db.prepare('SELECT * FROM users ORDER BY created_at ASC').all() as unknown as UserRecord[];
+    for (const u of allUsers) {
+      records.push({
+        entity_type: 'user',
+        entity_key: u.user_id,
+        payload_json: JSON.stringify(u),
+        deleted: false
+      });
+    }
+
+    const recentAudits = db
+      .prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 500')
+      .all() as unknown as AuditLogRecord[];
+    for (const log of recentAudits) {
+      records.push({
+        entity_type: 'audit_log',
+        entity_key: log.log_id,
+        payload_json: JSON.stringify(log),
+        deleted: false
+      });
+    }
+
     const clientId = getOrCreateClientId();
     let pushed = 0;
     for (const chunk of chunkRecordsByBytes(records)) {

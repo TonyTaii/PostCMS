@@ -344,7 +344,9 @@ export function createRouter(deps: AppDependencies = {}) {
           'article',
           'website_template',
           'saved_template',
-          'setting'
+          'setting',
+          'user',
+          'audit_log'
         ]);
         const clientId = String(parsed.client_id || '').slice(0, 80);
         const now = new Date().toISOString();
