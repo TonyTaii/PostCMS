@@ -1,11 +1,18 @@
 # Security Specification — Batch Static Publishing Engine
 
-## 1. Secret Management
+## 1. Secret Management & Local Encryption (v1.4.2)
 
 - **Zero Secrets in Git, JSON, HTML, or Logs**:
-  - PostCMS Studio (`local-cms`) stores `PUBLISHER_HMAC_SECRET`, AI API keys, GitHub PAT, Bunny keys, and Cloudflare tokens exclusively in the local SQLite database (`cms.db`, gitignored) and **never syncs secret keys** to Cloudflare D1 `cms_sync_records`.
+  - PostCMS Studio (`local-cms`) encrypts sensitive API keys (`AI_API_KEY`, `BUNNY_STORAGE_KEY`, `BUNNY_ACCOUNT_KEY`, `GITHUB_TOKEN`, `PUBLISHER_HMAC_SECRET`, `BUNNY_KEY_*`) at rest in local SQLite (`cms.db`) using **AES-256-GCM** (`enc:v1:...`) with a machine-bound key, and **never syncs secret keys** to Cloudflare D1 `cms_sync_records`.
   - Cloudflare Publisher Worker stores `PUBLISHER_HMAC_SECRET`, `BUNNY_ACCOUNT_API_KEY`, and encrypted per-website Bunny Storage AccessKeys exclusively in Cloudflare Worker Secrets (`wrangler secret put`) and encrypted D1 columns.
   - `GET /api/v1/health` returns only service metadata and never leaks credentials or environment variables.
+
+## 1.1. Multi-User Auth, RBAC, CSRF & Input Hardening (v1.4.2)
+
+- **Password & Session Security**: User passwords are hashed with `crypto.scryptSync` (16-byte random salt) and verified via `crypto.timingSafeEqual`. Sessions use 32-byte random tokens (`HttpOnly; SameSite=Lax` cookie + `X-PostCMS-Session`), immediately revoked on disable/password reset. `/api/auth/login` enforces rate-limiting (**5 failed attempts/minute** → `HTTP 429`).
+- **4-Role + Per-Website RBAC**: Every Admin/Chief-Editor/Website endpoint verifies the authenticated user's role (`admin | chief_editor | editor | viewer`) and `allowed_websites` scope.
+- **Signed Workspace Invite Tokens (`POSTCMS-WS2`)**: Signed with `HMAC-SHA256` and expire after **24 hours**, preventing client-side role tampering.
+- **SQLi, CSRF & Path Traversal Guards**: `updateArticleFields()` and `PATCH /articles/:id` enforce strict column allowlists; `/api/*` rejects non-localhost cross-origin `Origin` headers (`403 CSRF_FORBIDDEN`); static serving validates paths with `path.relative`; `safeFetchHtml()` enforces manual redirect SSRF checks, 15s timeout, and 5MB cap; local media uploads validate binary magic bytes (PNG/JPG/WebP/GIF, max 10MB).
 
 ## 2. Request Authentication & Replay Protection
 

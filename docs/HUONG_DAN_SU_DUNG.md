@@ -1,4 +1,4 @@
-# Hướng Dẫn Sử Dụng Toàn Diện — PostCMS Studio & StaticPress Engine (v1.4.0)
+# Hướng Dẫn Sử Dụng Toàn Diện — PostCMS Studio & StaticPress Engine (v1.4.2)
 
 Tài liệu này hướng dẫn từng bước từ cài đặt lần đầu, tham gia nhóm bằng **Mã mời Workspace**, **Quản lý User & Phân quyền 4 vai trò + Audit Log**, chuyển đổi website WordPress sang Static, khởi tạo hạ tầng Bunny.net 1-Click + Custom Domain/SSL, thiết kế giao diện trong **Template Studio** (phân tách **Kiểu bố cục Preset** & **Mẫu đã lưu**, kèm **AI Template Crawler từ URL**), nhập bài viết từ **Trang Tin tức Website bất kỳ / WordPress / Bunny** (**Migration Center** có kiểm soát hạn mức AI RPM/TPM/RPD), đến quy trình viết bài, xuất bản nhanh & tự động cập nhật trong app.
 
@@ -188,12 +188,18 @@ Vào menu trái → chọn **Tên dự án Website** muốn đăng bài. Thanh *
    - Tự giải mã ảnh proxy Next.js (`/_next/image?url=...`) và chọn ảnh nét nhất từ `srcset`.
    - Có bước **AI kiểm định nội dung & ảnh** + nút **Crawl lại URL** ngay trong cửa sổ biên tập (`ArticleModal`) để tải lại sạch sẽ nếu cần.
 
-### Cách 2: Viết bài thủ công (Smart Rich Paste)
+### Cách 2: Viết bài thủ công (Smart Rich Paste, Upload ảnh cục bộ & Phiên bản)
 1. Bấm **✍️ Viết bài thủ công** → dán (`Ctrl + V` / `Cmd + V`) hoặc bấm **Dán từ Clipboard** từ Word / Google Docs / Web.
-2. Trong `ArticleModal`:
-   - Bấm **Xem trước trên Template thật** để thấy bài hiển thị đúng giao diện thật của website trước khi xuất bản.
-   - Mọi bài xuất bản tự động có đầy đủ **SEO & Social Metadata**: Google Discover (`max-image-preview:large`), Open Graph (Facebook/LinkedIn), Twitter/X Card, `NewsArticle` + `BreadcrumbList` JSON-LD.
-   - Bấm **Lưu** hoặc **Lưu & Xuất bản Live** (1 chạm cho Admin/Trưởng ban biên tập) với thanh **Live Progress** hiển thị từng bước chi tiết + tự động tải ảnh delta về `/media/` & xóa Cache CDN.
+2. **Tải ảnh trực tiếp từ máy tính & dán ảnh Clipboard (`v1.4.2`)**:
+   - Trong tab **Hình ảnh**, bấm **Chọn ảnh từ máy** hoặc nhấn `Ctrl + V` để dán ảnh chụp màn hình trực tiếp (hỗ trợ PNG/JPG/WebP/GIF tối đa 10MB, kiểm tra magic bytes thật). Ảnh tự đóng gói đẩy lên Bunny CDN khi xuất bản.
+3. **Auto-save, Phím tắt & Lịch sử phiên bản (`v1.4.2`)**:
+   - Tự động lưu bản nháp mỗi **5 giây** (khi mở lại bài nếu lỡ đóng đột ngột sẽ hiện thanh **Khôi phục nháp**).
+   - Nhấn **`Ctrl + S`** để lưu nhanh, **`Esc`** để đóng modal (có hộp thoại xác nhận nếu chưa lưu), **`Ctrl + K`** ở bất kỳ đâu để mở **Command Palette** nhảy nhanh tới Website / màn hình.
+   - Tab **Lịch sử phiên bản** trong `ArticleModal` tự chụp tối đa **10 snapshot** trước mỗi lần AI Rewrite / khôi phục để bạn quay lại bản cũ chỉ với 1 click.
+4. **Xuất bản tin cậy & Gỡ bài sạch (`v1.4.2`)**:
+   - Bấm **Xem trước trên Template thật** để kiểm tra giao diện thật trước khi xuất bản.
+   - Bấm **Lưu & Xuất bản Live** — hệ thống **chỉ đánh dấu `PUBLISHED` sau khi upload Bunny thật thành công** (nếu rớt mạng giữa chừng sẽ đánh dấu `FAILED` để bạn bấm **Thử lại**). Đóng cửa sổ Electron lúc đang xuất bản sẽ hiện cảnh báo bảo vệ; nếu crash đột ngột, lần mở sau app tự phục hồi job treo `SENDING` về `FAILED`.
+   - Khi xóa bài: mặc định chuyển vào **Thùng rác (30 ngày)** để khôi phục nếu xóa nhầm; hỗ trợ tùy chọn **Unpublish** gỡ file HTML trên Bunny + cập nhật Sitemap/Index + Purge CDN.
 
 ---
 
@@ -216,10 +222,13 @@ Admin tạo tài khoản cho từng thành viên với:
 - **Phạm vi Website (`allowed_websites`)**: chọn chính xác những Website mà nhân sự đó được phép thấy và thao tác (để trống = toàn bộ Website).
 - **Khóa / Đổi mật khẩu tức thì**: khi Admin bấm **Khóa** hoặc đặt lại mật khẩu, mọi phiên đăng nhập của tài khoản đó trên các máy khác bị **thu hồi ngay lập tức**.
 
-### 8.3. Truy vết thao tác & Nhật ký Audit Log
+### 8.3. Truy vết thao tác, Mã mời `POSTCMS-WS2` & Bảo mật (`v1.4.2`)
+- **Mã mời Workspace mới (`POSTCMS-WS2-...`)**: có chữ ký **HMAC-SHA256** và **hạn dùng 24 giờ** — chống chỉnh sửa quyền từ Editor thành Admin. Nếu gửi mã mời quá 24h chưa dùng, Admin chỉ cần bấm tạo mã mới.
+- **Khóa đăng nhập tạm thời**: nhập sai mật khẩu quá **5 lần/phút** sẽ bị khóa tạm 1 phút để chống dò mật khẩu.
+- **Sidebar 3 nhóm theo vai trò**: *Nội dung* · *Xuất bản & Vận hành* · *Hạ tầng & Cài đặt* (nhóm Hạ tầng tự ẩn với Biên tập viên/Viewer để tránh rối mắt và thao tác nhầm).
 - **Trên từng bài viết**: tự động lưu và hiển thị ngay đầu `ArticleModal`: **`Tạo bởi · Sửa cuối · Duyệt · Xuất bản`**.
-- **Tab Nhật ký thao tác (Audit Log)**: ghi nhận toàn bộ hành động (*Tạo/Sửa/Xóa/Duyệt bài, Xuất bản Live, Lưu/Xóa Website, Đăng nhập/Đăng xuất, Tạo/Sửa/Khóa User*) với bộ lọc theo **Người dùng · Website · Từ khóa**.
-- **Tương thích ngược**: các máy đang chạy bản cũ `v1.3.1` vẫn hoạt động và đồng bộ bài viết bình thường; khi cập nhật lên `v1.4.0+` và kết nối Workspace, máy đó sẽ tự kéo danh sách `users` từ D1 và yêu cầu đăng nhập đúng tài khoản Admin cấp.
+- **Tab Nhật ký thao tác (Audit Log)**: ghi nhận toàn bộ hành động (*Tạo/Sửa/Xóa/Khôi phục/Duyệt/Nhân bản bài, Bulk Edit, Xuất bản Live, Lưu/Xóa Website, Đăng nhập/Đăng xuất, Tạo/Sửa/Khóa User*) với bộ lọc theo **Người dùng · Website · Từ khóa** (tự dọn log cũ > 90 ngày).
+- **Tương thích ngược**: các máy đang chạy bản cũ `v1.3.1` vẫn hoạt động và đồng bộ bài viết bình thường; khi cập nhật lên `v1.4.2+` và kết nối Workspace, máy đó sẽ tự kéo danh sách `users` từ D1 và tự khóa sang màn hình Đăng nhập.
 
 ---
 

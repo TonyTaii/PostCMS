@@ -13,7 +13,9 @@ Bảng chẩn đoán và xử lý sự cố được phân nhóm theo từng th�
 | `409 REPLAY_DETECTED` | Trùng `X-Publisher-Nonce` | Thực hiện lại thao tác (mỗi request mới tự sinh UUID nonce mới). |
 | `HTTP 404` khi bấm D1 Sync sau khi cập nhật code (dev mode) | Server Node `local-cms` bản cũ vẫn đang chạy trên port `3000`, hoặc chưa deploy Worker mới | Khởi động lại `local-cms` và chạy `npx wrangler d1 migrations apply postcms-publisher-db --remote && npx wrangler deploy` trong `publisher-worker/`. |
 | Đồng bộ nhiều máy không kéo bản ghi mới / báo lỗi cột `seq` | D1 chưa chạy migration `0005_cms_sync_seq.sql` | Chạy `cd publisher-worker && npx wrangler d1 migrations apply postcms-publisher-db --remote` rồi `npx wrangler deploy`. |
-| Mã mời Workspace (`POSTCMS-WS1-...`) báo không hợp lệ | Copy thiếu ký tự hoặc Worker chưa sẵn sàng | Tạo lại mã mời trong **Cài đặt & Keys** trên máy chính và đảm bảo Worker `/api/v1/health` trả `200 OK`. |
+| Mã mời Workspace (`POSTCMS-WS2-...`) báo hết hạn hoặc sai chữ ký | Mã mời v2 có hạn **24 giờ** và chữ ký HMAC chống sửa đổi; hoặc copy thiếu ký tự | Nhờ Admin tạo mã mời mới trong **Cài đặt & Keys** trên máy chính và copy nguyên chuỗi `POSTCMS-WS2-...`. |
+| Đăng nhập báo `429 RATE_LIMITED` | Nhập sai mật khẩu quá 5 lần trong 1 phút | Chờ 1 phút rồi đăng nhập lại (hoặc nhờ Admin đặt lại mật khẩu trong **Users & Nhật ký**). |
+| Máy thứ 2 đã nối Workspace nhưng không hiện tài khoản Admin của máy chính | Chưa deploy bản Worker mới nhất cho phép sync `user` & `audit_log`, hoặc máy chính chưa đẩy dữ liệu | Chạy `cd publisher-worker && npx wrangler deploy`, rồi bấm **"Đẩy toàn bộ dữ liệu máy này lên D1"** trên máy chính. |
 
 ---
 
@@ -51,4 +53,6 @@ Bảng chẩn đoán và xử lý sự cố được phân nhóm theo từng th�
 | Gemini trả về `HTTP 503 UNAVAILABLE` hoặc `429` | Model đang quá tải tạm thời hoặc chạm quota free | Vào **Cài đặt & Keys** → chuyển sang `gemini-2.5-flash` hoặc `gemini-2.5-flash-lite` (hoặc đổi Provider) rồi thử lại. |
 | StaticPress báo không tìm thấy binary `StaticPress` (dev mode) | Chưa biên dịch Rust Engine | Chạy `cd staticpress-engine && cargo build --release`. |
 | macOS chặn mở `PostCMS Studio.app` (*"damaged"* / *"could not verify"*) | Bản build chưa ký Apple Developer Certificate | Mở Terminal chạy 1 lần duy nhất: `xattr -cr "/Applications/PostCMS Studio.app"`. |
-| Windows Defender SmartScreen hiện cảnh báo khi cài `.exe` | Bộ cài chưa ký Code Signing Certificate | Bấm **More info → Run anyway** (file build trực tiếp từ GitHub Actions của repo). |
+| Bài hẹn giờ dừng tự đăng và báo `[Hẹn giờ dừng sau 3 lần lỗi]` | Hết 3 lần thử tự động do thiếu Bunny Key hoặc lỗi mạng | Kiểm tra lỗi chi tiết trên bài viết, sửa cấu hình Bunny/mạng rồi đặt lại lịch hẹn giờ hoặc bấm xuất bản thủ công. |
+| Job bị kẹt trạng thái `SENDING` sau khi tắt nóng app | App bị đóng đột ngột giữa lúc đang upload | Chỉ cần mở lại app — hệ thống tự chạy `recoverStuckJobs()` chuyển job treo về `FAILED` để bạn bấm **Thử lại (Retry)**. |
+| Windows Defender SmartScreen chặn mở file `.exe` tải về | Bộ cài chưa ký Code Signing Certificate (dính cờ `Zone.Identifier`) | Chạy `Unblock-File -Path "<đường_dẫn_file.exe>"` trong PowerShell (hoặc bấm **More info → Run anyway**). Bản Portable cần ~6–10s giải nén lần mở. |
