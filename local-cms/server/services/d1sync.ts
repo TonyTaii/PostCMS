@@ -719,11 +719,13 @@ export function exportWorkspaceInviteToken(opts?: {
     throw new Error('Cần cấu hình Publisher Worker URL & HMAC Secret trước khi tạo Mã mời Workspace.');
   }
   const role: 'admin' | 'editor' = opts?.role === 'editor' ? 'editor' : 'admin';
-  const payload: Record<string, string> = {
-    v: '1',
+  const payload: Record<string, string | number> = {
+    v: '2',
     role,
     workerUrl,
-    hmacSecret
+    hmacSecret,
+    iat: Date.now(),
+    exp: Date.now() + 24 * 60 * 60 * 1000 // 24-hour TTL
   };
   // Only include Bunny Account Key for Admin invites (or if explicitly requested)
   if (opts?.includeBunnyAccountKey && role === 'admin') {
@@ -735,7 +737,8 @@ export function exportWorkspaceInviteToken(opts?: {
     if (aiKey) payload.aiApiKey = aiKey;
   }
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  return `POSTCMS-WS1-${encoded}`;
+  const sig = crypto.createHmac('sha256', hmacSecret).update(encoded).digest('base64url');
+  return `POSTCMS-WS2-${encoded}.${sig}`;
 }
 
 export async function importWorkspaceInviteToken(rawToken: string): Promise<{
@@ -748,17 +751,49 @@ export async function importWorkspaceInviteToken(rawToken: string): Promise<{
   status: D1SyncStatus;
 }> {
   const trimmed = (rawToken || '').trim();
-  const encoded = trimmed.startsWith('POSTCMS-WS1-') ? trimmed.slice('POSTCMS-WS1-'.length) : trimmed;
-  let parsed: { workerUrl?: string; hmacSecret?: string; bunnyAccountKey?: string; aiApiKey?: string; role?: string };
+  let encoded = trimmed;
+  let providedSig = '';
+  const isV2 = trimmed.startsWith('POSTCMS-WS2-');
+  if (isV2) {
+    const rest = trimmed.slice('POSTCMS-WS2-'.length);
+    const dot = rest.lastIndexOf('.');
+    if (dot <= 0) {
+      throw new Error('Mã mời Workspace v2 thiếu chữ ký bảo mật HMAC.');
+    }
+    encoded = rest.slice(0, dot);
+    providedSig = rest.slice(dot + 1);
+  } else if (trimmed.startsWith('POSTCMS-WS1-')) {
+    encoded = trimmed.slice('POSTCMS-WS1-'.length);
+  }
+
+  let parsed: {
+    workerUrl?: string;
+    hmacSecret?: string;
+    bunnyAccountKey?: string;
+    aiApiKey?: string;
+    role?: string;
+    exp?: number;
+  };
   try {
     parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as typeof parsed;
   } catch {
-    throw new Error('Mã mời Workspace không hợp lệ. Hãy sao chép nguyên vẹn chuỗi bắt đầu bằng POSTCMS-WS1-.');
+    throw new Error('Mã mời Workspace không hợp lệ. Hãy sao chép nguyên vẹn chuỗi bắt đầu bằng POSTCMS-WS2-.');
   }
   const workerUrl = (parsed.workerUrl || '').trim().replace(/\/+$/, '');
   const hmacSecret = (parsed.hmacSecret || '').trim();
   if (!workerUrl || hmacSecret.length < 16) {
     throw new Error('Mã mời Workspace bị thiếu Worker URL hoặc HMAC Secret.');
+  }
+  if (isV2) {
+    const expectedSig = crypto.createHmac('sha256', hmacSecret).update(encoded).digest('base64url');
+    const a = Buffer.from(providedSig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      throw new Error('Mã mời Workspace đã bị chỉnh sửa trái phép (chữ ký HMAC không khớp).');
+    }
+    if (parsed.exp && Date.now() > Number(parsed.exp)) {
+      throw new Error('Mã mời Workspace đã hết hạn (quá 24 giờ). Vui lòng nhờ Admin tạo mã mời mới.');
+    }
   }
   const role: 'admin' | 'editor' = parsed.role === 'editor' ? 'editor' : 'admin';
 

@@ -2430,6 +2430,22 @@ export async function localizeArticleImagesToStaticFolder(
   const ensureLocalized = async (rawSrc: string, nameHint: string, fallbackRemoteUrl = ''): Promise<string> => {
     let src = (rawSrc || '').trim();
     if (!src) return '';
+    // Handle locally uploaded images (/api/media/<websiteId>/<filename>) -> copy into /media/<article_id>/ for Bunny CDN!
+    const localMediaMatch = src.match(/^\/api\/media\/([^/]+)\/([^/?#]+)$/i);
+    if (localMediaMatch) {
+      const mSite = decodeURIComponent(localMediaMatch[1]);
+      const mFile = path.basename(decodeURIComponent(localMediaMatch[2]));
+      const uploadedPath = path.join(DATA_DIR, 'media_cache', mSite, 'uploads', mFile);
+      if (fs.existsSync(uploadedPath)) {
+        fs.mkdirSync(articleMediaDir, { recursive: true });
+        const targetDisk = path.join(articleMediaDir, mFile);
+        fs.copyFileSync(uploadedPath, targetDisk);
+        const relOut = `/${mediaBase}/${article.article_id}/${mFile}`;
+        urlToLocalPath.set(src, relOut);
+        downloaded++;
+        return relOut;
+      }
+    }
     // Already localized root-relative path — verify it actually exists on disk!
     if (src.startsWith(`/${mediaBase}/`) || src.startsWith('/wp-content/') || src.startsWith('/assets/')) {
       const diskPath = path.join(outDir, src.replace(/^\/+/, ''));

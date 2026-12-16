@@ -1,7 +1,9 @@
 import type { CrawlTemplateRequest, CrawlTemplateResult } from '../../server/services/templateCrawler.js';
 import type {
   ArticleRecord,
+  ArticleVersionRecord,
   AuditLogRecord,
+  MediaAssetRecord,
   PublicSettings,
   PublicUser,
   PublishBatchRecord,
@@ -273,8 +275,61 @@ export const api = {
       body: JSON.stringify(opts || {})
     }),
 
-  listArticles: (websiteId: string) =>
-    req<{ articles: ArticleRecord[] }>(`/api/websites/${encodeURIComponent(websiteId)}/articles`),
+  listArticles: (websiteId: string, opts?: { trash?: boolean; slim?: boolean; page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (opts?.trash) qs.set('trash', '1');
+    if (opts?.slim) qs.set('slim', '1');
+    if (opts?.page) qs.set('page', String(opts.page));
+    if (opts?.limit) qs.set('limit', String(opts.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return req<{ articles: ArticleRecord[]; total?: number }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/articles${suffix}`
+    );
+  },
+  getArticle: (websiteId: string, articleId: string) =>
+    req<{ article: ArticleRecord }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}`
+    ),
+  bulkEditArticles: (
+    websiteId: string,
+    payload: {
+      articleIds: string[];
+      category?: string;
+      author?: string;
+      tags?: string;
+      editorial_status?: ArticleRecord['editorial_status'];
+    }
+  ) =>
+    req<{ updated: number }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/bulk-edit`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  restoreArticle: (websiteId: string, articleId: string) =>
+    req<{ article: ArticleRecord }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}/restore`,
+      { method: 'POST' }
+    ),
+  listArticleVersions: (websiteId: string, articleId: string) =>
+    req<{ versions: ArticleVersionRecord[] }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}/versions`
+    ),
+  restoreArticleVersion: (websiteId: string, articleId: string, versionId: string) =>
+    req<{ article: ArticleRecord }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}/versions/${encodeURIComponent(versionId)}/restore`,
+      { method: 'POST' }
+    ),
+  duplicateArticle: (websiteId: string, articleId: string, targetWebsiteId?: string) =>
+    req<{ article: ArticleRecord }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}/duplicate`,
+      { method: 'POST', body: JSON.stringify({ targetWebsiteId }) }
+    ),
+  uploadMedia: (websiteId: string, payload: { dataUrl: string; filename?: string }) =>
+    req<{ url: string; filename: string; assetId: string; mime: string; sizeBytes: number }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/media/upload`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  listMedia: (websiteId: string) =>
+    req<{ assets: MediaAssetRecord[] }>(`/api/websites/${encodeURIComponent(websiteId)}/media`),
   importUrls: (websiteId: string, urls: string[]) =>
     req<{ created: string[] }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/import`, {
       method: 'POST',
@@ -326,10 +381,16 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(fields)
     }),
-  deleteArticle: (websiteId: string, articleId: string) =>
-    req<{ ok: boolean }>(`/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}`, {
-      method: 'DELETE'
-    }),
+  deleteArticle: (websiteId: string, articleId: string, opts?: { permanent?: boolean; unpublish?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (opts?.permanent) qs.set('permanent', '1');
+    if (opts?.unpublish) qs.set('unpublish', '1');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return req<{ ok: boolean; unpublishResult?: { deletedFromBunny: boolean; cdnPurged: boolean; warning?: string } }>(
+      `/api/websites/${encodeURIComponent(websiteId)}/articles/${encodeURIComponent(articleId)}${suffix}`,
+      { method: 'DELETE' }
+    );
+  },
   extractArticle: (
     websiteId: string,
     articleId: string,

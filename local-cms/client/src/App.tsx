@@ -83,9 +83,26 @@ export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authEnabled, setAuthEnabled] = useState(false);
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState('');
+  const isSystemAdmin = authEnabled ? currentUser?.role === 'admin' : workspaceRole === 'admin';
   const isAdmin = authEnabled
     ? currentUser?.role === 'admin' || currentUser?.role === 'chief_editor'
     : workspaceRole === 'admin';
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+        setCmdQuery('');
+      } else if (e.key === 'Escape' && cmdOpen) {
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [cmdOpen]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light'
   );
@@ -782,21 +799,46 @@ export function App() {
               </span>
             </div>
           )}
+          {!sidebarCollapsed && (
+            <div className="px-3 pt-1 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-[#8A6450]">
+              Nội dung
+            </div>
+          )}
           <NavBtn collapsed={sidebarCollapsed} active={view === 'dashboard'} onClick={() => setView('dashboard')} icon={<LayoutDashboard className="h-4 w-4 shrink-0" />} label="Tổng quan" />
-          <NavBtn collapsed={sidebarCollapsed} active={view === 'websites'} onClick={() => setView('websites')} icon={<Globe className="h-4 w-4 shrink-0" />} label="Quản lý Websites" />
-          {isAdmin && (
-            <NavBtn collapsed={sidebarCollapsed} active={view === 'staticpress'} onClick={() => setView('staticpress')} icon={<Zap className="h-4 w-4 shrink-0" />} label="Convert WP → Static" />
-          )}
-          {isAdmin && (
-            <NavBtn collapsed={sidebarCollapsed} active={view === 'templates'} onClick={() => setView('templates')} icon={<LayoutTemplate className="h-4 w-4 shrink-0" />} label="Template Studio" />
-          )}
-          {isAdmin && (
-            <NavBtn collapsed={sidebarCollapsed} active={view === 'migration'} onClick={() => setView('migration')} icon={<ArrowRightLeft className="h-4 w-4 shrink-0" />} label="WP / Static Migration" />
+
+          {!sidebarCollapsed && (
+            <div className="px-3 pt-3 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-[#8A6450]">
+              Xuất bản &amp; Vận hành
+            </div>
           )}
           <NavBtn collapsed={sidebarCollapsed} active={view === 'batches'} onClick={() => setView('batches')} icon={<ListChecks className="h-4 w-4 shrink-0" />} label="Publish Queue" />
           <NavBtn collapsed={sidebarCollapsed} active={view === 'logs'} onClick={() => setView('logs')} icon={<ScrollText className="h-4 w-4 shrink-0" />} label="Lịch sử Publish" />
           <NavBtn collapsed={sidebarCollapsed} active={view === 'team_audit'} onClick={() => setView('team_audit')} icon={<Users className="h-4 w-4 shrink-0" />} label="Users & Nhật ký" />
-          <NavBtn collapsed={sidebarCollapsed} active={view === 'settings'} onClick={() => setView('settings')} icon={<Settings className="h-4 w-4 shrink-0" />} label="Cài đặt & Keys" />
+
+          {(isSystemAdmin || isAdmin) && (
+            <>
+              {!sidebarCollapsed && (
+                <div className="px-3 pt-3 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-[#8A6450]">
+                  Hạ tầng &amp; Cài đặt
+                </div>
+              )}
+              {isSystemAdmin && (
+                <NavBtn collapsed={sidebarCollapsed} active={view === 'websites'} onClick={() => setView('websites')} icon={<Globe className="h-4 w-4 shrink-0" />} label="Quản lý Websites" />
+              )}
+              {isAdmin && (
+                <NavBtn collapsed={sidebarCollapsed} active={view === 'templates'} onClick={() => setView('templates')} icon={<LayoutTemplate className="h-4 w-4 shrink-0" />} label="Template Studio" />
+              )}
+              {isSystemAdmin && (
+                <NavBtn collapsed={sidebarCollapsed} active={view === 'staticpress'} onClick={() => setView('staticpress')} icon={<Zap className="h-4 w-4 shrink-0" />} label="Convert WP → Static" />
+              )}
+              {isSystemAdmin && (
+                <NavBtn collapsed={sidebarCollapsed} active={view === 'migration'} onClick={() => setView('migration')} icon={<ArrowRightLeft className="h-4 w-4 shrink-0" />} label="WP / Static Migration" />
+              )}
+              {isSystemAdmin && (
+                <NavBtn collapsed={sidebarCollapsed} active={view === 'settings'} onClick={() => setView('settings')} icon={<Settings className="h-4 w-4 shrink-0" />} label="Cài đặt & Keys" />
+              )}
+            </>
+          )}
 
           {!sidebarCollapsed && (
             <div className="flex items-center justify-between px-3 pt-5 pb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#8A6450]">
@@ -2586,6 +2628,65 @@ export function App() {
       />
 
       <ConfirmDialog dialog={confirmDlg} onClose={() => setConfirmDlg(null)} />
+
+      {/* Quick Command Palette (Ctrl+K) */}
+      {cmdOpen && (
+        <div
+          onClick={() => setCmdOpen(false)}
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-4 pt-20 backdrop-blur-xs"
+        >
+          <div onClick={(e) => e.stopPropagation()} className="clay-card w-full max-w-lg overflow-hidden">
+            <div className="flex items-center gap-2 border-b border-orange-100 px-4 py-3">
+              <Search className="h-4 w-4 text-orange-500" />
+              <input
+                autoFocus
+                value={cmdQuery}
+                onChange={(e) => setCmdQuery(e.target.value)}
+                placeholder="Nhảy nhanh tới Website, màn hình... (Ctrl+K / Esc)"
+                className="flex-1 bg-transparent text-sm font-semibold focus:outline-none"
+              />
+              <kbd className="rounded bg-orange-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-orange-800">
+                ESC
+              </kbd>
+            </div>
+            <div className="max-h-72 overflow-y-auto p-2 text-xs">
+              {[
+                { label: 'Tổng quan (Dashboard)', run: () => setView('dashboard') },
+                { label: 'Publish Queue', run: () => setView('batches') },
+                { label: 'Lịch sử Publish', run: () => setView('logs') },
+                { label: 'Users & Nhật ký thao tác (Audit Log)', run: () => setView('team_audit') },
+                ...(isSystemAdmin
+                  ? [
+                      { label: 'Quản lý Websites', run: () => setView('websites') },
+                      { label: 'Convert WP → Static', run: () => setView('staticpress') },
+                      { label: 'WP / Static Migration Center', run: () => setView('migration') },
+                      { label: 'Cài đặt & Keys', run: () => setView('settings') }
+                    ]
+                  : []),
+                ...(isAdmin ? [{ label: 'Template Studio', run: () => setView('templates') }] : []),
+                ...websites.map((w) => ({
+                  label: `Dự án: ${w.website_name} (${w.website_id}) — ${w.stats.total} bài`,
+                  run: () => openProject(w.website_id)
+                }))
+              ]
+                .filter((it) => !cmdQuery.trim() || it.label.toLowerCase().includes(cmdQuery.trim().toLowerCase()))
+                .map((it, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      it.run();
+                      setCmdOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left font-bold text-[#2D1B12] hover:bg-orange-100/70 dark:text-orange-100 dark:hover:bg-[#332722]"
+                  >
+                    <span>{it.label}</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {editingArticle && (
         <ArticleModal

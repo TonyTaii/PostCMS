@@ -157,6 +157,34 @@ export interface ArticleRecord {
   updated_by?: string;
   approved_by?: string;
   published_by?: string;
+  deleted_at?: string;
+}
+
+export interface ArticleVersionRecord {
+  version_id: string;
+  website_id: string;
+  article_id: string;
+  title: string;
+  slug: string;
+  excerpt: string;
+  blocks_json: string;
+  seo_title: string;
+  meta_description: string;
+  reason: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface MediaAssetRecord {
+  asset_id: string;
+  website_id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  local_path: string;
+  public_url: string;
+  uploaded_by: string;
+  created_at: string;
 }
 
 export interface PublishBatchRecord {

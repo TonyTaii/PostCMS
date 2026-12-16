@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -246,6 +247,35 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_website ON audit_logs(website_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS article_versions (
+  version_id TEXT PRIMARY KEY,
+  website_id TEXT NOT NULL,
+  article_id TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  slug TEXT NOT NULL DEFAULT '',
+  excerpt TEXT NOT NULL DEFAULT '',
+  blocks_json TEXT NOT NULL DEFAULT '[]',
+  seo_title TEXT NOT NULL DEFAULT '',
+  meta_description TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_article_versions_lookup ON article_versions(website_id, article_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS media_assets (
+  asset_id TEXT PRIMARY KEY,
+  website_id TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL DEFAULT 'image/webp',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  local_path TEXT NOT NULL DEFAULT '',
+  public_url TEXT NOT NULL DEFAULT '',
+  uploaded_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_media_assets_site ON media_assets(website_id, created_at DESC);
 `);
 
 // Safe schema upgrade for existing local cms.db
@@ -283,7 +313,8 @@ for (const addl of [
   "ALTER TABLE articles ADD COLUMN created_by TEXT NOT NULL DEFAULT '';",
   "ALTER TABLE articles ADD COLUMN updated_by TEXT NOT NULL DEFAULT '';",
   "ALTER TABLE articles ADD COLUMN approved_by TEXT NOT NULL DEFAULT '';",
-  "ALTER TABLE articles ADD COLUMN published_by TEXT NOT NULL DEFAULT '';"
+  "ALTER TABLE articles ADD COLUMN published_by TEXT NOT NULL DEFAULT '';",
+  "ALTER TABLE articles ADD COLUMN deleted_at TEXT NOT NULL DEFAULT '';"
 ]) {
   try {
     db.exec(addl);
@@ -291,6 +322,13 @@ for (const addl of [
     // Column already exists
   }
 }
+
+db.exec(`
+CREATE INDEX IF NOT EXISTS idx_articles_site_status ON articles(website_id, editorial_status);
+CREATE INDEX IF NOT EXISTS idx_articles_site_slug ON articles(website_id, slug);
+CREATE INDEX IF NOT EXISTS idx_articles_site_publish ON articles(website_id, publish_status);
+CREATE INDEX IF NOT EXISTS idx_articles_deleted ON articles(website_id, deleted_at);
+`);
 
 // Fresh installations start clean (no auto-seeded dummy sites that could pollute team D1 sync).
 
@@ -389,17 +427,58 @@ export function clearAllSyncOutbox(): void {
   db.prepare('DELETE FROM sync_outbox').run();
 }
 
+const SENSITIVE_SETTING_KEYS = new Set([
+  'AI_API_KEY',
+  'BUNNY_STORAGE_KEY',
+  'BUNNY_ACCOUNT_KEY',
+  'GITHUB_TOKEN',
+  'PUBLISHER_HMAC_SECRET'
+]);
+
+function isSensitiveSetting(key: string): boolean {
+  return SENSITIVE_SETTING_KEYS.has(key) || key.startsWith('BUNNY_KEY_');
+}
+
+function getLocalSecretKey(): Buffer {
+  const seed = `postcms-v1|${os.hostname()}|${os.userInfo().username}|${DATA_DIR}`;
+  return crypto.scryptSync(seed, 'postcms-local-vault-salt-v1', 32);
+}
+
+function encryptSecretValue(plain: string): string {
+  if (!plain || plain.startsWith('enc:v1:')) return plain;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getLocalSecretKey(), iv);
+  const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+}
+
+function decryptSecretValue(stored: string): string {
+  if (!stored || !stored.startsWith('enc:v1:')) return stored;
+  try {
+    const [, , ivHex, tagHex, dataHex] = stored.split(':');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getLocalSecretKey(), Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    return Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
 export function getSetting(key: string): string {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-  return row ? row.value : '';
+  if (!row) return '';
+  return isSensitiveSetting(key) ? decryptSecretValue(row.value) : row.value;
 }
 
 export function setSetting(key: string, value: string): void {
+  const storedValue = isSensitiveSetting(key) && value ? encryptSecretValue(value) : value;
   const prevRow = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-  const changed = !prevRow || prevRow.value !== value;
+  const prevPlain = prevRow ? (isSensitiveSetting(key) ? decryptSecretValue(prevRow.value) : prevRow.value) : '';
+  const changed = !prevRow || prevPlain !== value;
   db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
     key,
-    value
+    storedValue
   );
   if (changed && SHARED_SYNC_SETTINGS.has(key)) {
     emitDbMutation({ entityType: 'setting', entityKey: key });
@@ -532,10 +611,119 @@ export function generateNextArticleId(_websiteId: string): string {
   return `ART-${ts}-${rnd}`;
 }
 
-export function listArticles(websiteId: string): ArticleRecord[] {
+export function listArticles(websiteId: string, opts?: { includeTrash?: boolean }): ArticleRecord[] {
+  if (opts?.includeTrash) {
+    return db
+      .prepare('SELECT * FROM articles WHERE website_id = ? ORDER BY id DESC')
+      .all(websiteId) as unknown as ArticleRecord[];
+  }
   return db
-    .prepare('SELECT * FROM articles WHERE website_id = ? ORDER BY id DESC')
+    .prepare("SELECT * FROM articles WHERE website_id = ? AND deleted_at = '' ORDER BY id DESC")
     .all(websiteId) as unknown as ArticleRecord[];
+}
+
+export function listTrashedArticles(websiteId: string): ArticleRecord[] {
+  return db
+    .prepare("SELECT * FROM articles WHERE website_id = ? AND deleted_at != '' ORDER BY deleted_at DESC")
+    .all(websiteId) as unknown as ArticleRecord[];
+}
+
+export function getArticleStatsByWebsite(): Map<
+  string,
+  { total: number; published: number; approved: number; errors: number; trashed: number }
+> {
+  const rows = db
+    .prepare(
+      `SELECT
+         website_id,
+         SUM(CASE WHEN deleted_at = '' THEN 1 ELSE 0 END) AS total,
+         SUM(CASE WHEN deleted_at = '' AND (editorial_status = 'published' OR publish_status = 'PUBLISHED') THEN 1 ELSE 0 END) AS published,
+         SUM(CASE WHEN deleted_at = '' AND editorial_status = 'approved' THEN 1 ELSE 0 END) AS approved,
+         SUM(CASE WHEN deleted_at = '' AND (processing_status = 'error' OR validation_status = 'ERROR') THEN 1 ELSE 0 END) AS errors,
+         SUM(CASE WHEN deleted_at != '' THEN 1 ELSE 0 END) AS trashed
+       FROM articles
+       GROUP BY website_id`
+    )
+    .all() as Array<{
+    website_id: string;
+    total: number;
+    published: number;
+    approved: number;
+    errors: number;
+    trashed: number;
+  }>;
+  const map = new Map<string, { total: number; published: number; approved: number; errors: number; trashed: number }>();
+  for (const r of rows) {
+    map.set(r.website_id, {
+      total: Number(r.total || 0),
+      published: Number(r.published || 0),
+      approved: Number(r.approved || 0),
+      errors: Number(r.errors || 0),
+      trashed: Number(r.trashed || 0)
+    });
+  }
+  return map;
+}
+
+export function softDeleteArticle(websiteId: string, articleId: string): void {
+  const now = new Date().toISOString();
+  db.prepare('UPDATE articles SET deleted_at = ?, modified_date = ? WHERE website_id = ? AND article_id = ?').run(
+    now,
+    now,
+    websiteId,
+    articleId
+  );
+  emitDbMutation({ entityType: 'article', entityKey: `${websiteId}::${articleId}` });
+}
+
+export function restoreArticle(websiteId: string, articleId: string): void {
+  const now = new Date().toISOString();
+  db.prepare("UPDATE articles SET deleted_at = '', modified_date = ? WHERE website_id = ? AND article_id = ?").run(
+    now,
+    websiteId,
+    articleId
+  );
+  emitDbMutation({ entityType: 'article', entityKey: `${websiteId}::${articleId}` });
+}
+
+export function saveArticleVersion(art: ArticleRecord, reason: string, createdBy: string): void {
+  const versionId = `VER-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO article_versions (
+      version_id, website_id, article_id, title, slug, excerpt, blocks_json,
+      seo_title, meta_description, reason, created_by, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    versionId,
+    art.website_id,
+    art.article_id,
+    art.title || '',
+    art.slug || '',
+    art.excerpt || '',
+    art.blocks_json || '[]',
+    art.seo_title || '',
+    art.meta_description || '',
+    reason,
+    createdBy,
+    now
+  );
+  // Keep latest 10 versions per article
+  db.prepare(`
+    DELETE FROM article_versions
+    WHERE website_id = ? AND article_id = ? AND version_id NOT IN (
+      SELECT version_id FROM article_versions
+      WHERE website_id = ? AND article_id = ?
+      ORDER BY created_at DESC LIMIT 10
+    )
+  `).run(art.website_id, art.article_id, art.website_id, art.article_id);
+}
+
+export function pruneOldLogs(days = 90): { auditDeleted: number; publishDeleted: number } {
+  const cutoff = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+  const r1 = db.prepare("DELETE FROM audit_logs WHERE created_at != '' AND created_at < ?").run(cutoff);
+  const r2 = db.prepare("DELETE FROM publish_logs WHERE publication_time != '' AND publication_time < ?").run(cutoff);
+  return { auditDeleted: Number(r1.changes || 0), publishDeleted: Number(r2.changes || 0) };
 }
 
 export function getArticle(websiteId: string, articleId: string): ArticleRecord | undefined {
@@ -599,7 +787,8 @@ const ALLOWED_ARTICLE_COLUMNS = new Set([
   'created_by',
   'updated_by',
   'approved_by',
-  'published_by'
+  'published_by',
+  'deleted_at'
 ]);
 
 export function updateArticleFields(websiteId: string, articleId: string, fields: Partial<ArticleRecord>): void {
@@ -673,7 +862,8 @@ export function upsertArticleFull(article: ArticleRecord): void {
     'created_by',
     'updated_by',
     'approved_by',
-    'published_by'
+    'published_by',
+    'deleted_at'
   ] as const;
 
   const placeholders = cols.map(() => '?').join(', ');

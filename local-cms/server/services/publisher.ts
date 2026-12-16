@@ -13,7 +13,7 @@ import {
   updateArticleFields,
   upsertWebsite
 } from '../db.js';
-import type { PublishQueueRecord, WebsiteRecord } from '../types.js';
+import { slugify, type PublishQueueRecord, type WebsiteRecord } from '../types.js';
 import fs from 'node:fs';
 import { resolveBunnyStorageAccessKey } from './staticpress.js';
 import {
@@ -1124,6 +1124,67 @@ export async function syncWebsiteConfigToWorker(site: WebsiteRecord, bunnyStorag
     }
   );
   return { synced: true, hasKey: res.has_bunny_storage_key };
+}
+
+export async function unpublishArticleFromBunny(
+  websiteId: string,
+  articleId: string
+): Promise<{ deletedFromBunny: boolean; cdnPurged: boolean; warning?: string }> {
+  const site = getWebsite(websiteId);
+  const article = getArticle(websiteId, articleId);
+  if (!site || !article) return { deletedFromBunny: false, cdnPurged: false };
+  if (!isWorkerStaticBunnySite(site)) {
+    return { deletedFromBunny: false, cdnPurged: false, warning: 'Website không dùng Bunny Static.' };
+  }
+  const zone = (site.bunny_storage_zone || '').trim();
+  const accessKey = zone ? await resolveBunnyStorageAccessKey(websiteId, zone) : '';
+  if (!zone || !accessKey) {
+    return { deletedFromBunny: false, cdnPurged: false, warning: 'Thiếu Bunny Storage Key nên chưa xóa được file HTML trên Bunny.' };
+  }
+
+  const region = (site.bunny_region || 'sg').trim().toLowerCase();
+  const host = !region || region === 'de' ? 'storage.bunnycdn.com' : `${region}.storage.bunnycdn.com`;
+  const slug = (article.slug || '').trim();
+  let deletedFromBunny = false;
+
+  if (slug) {
+    const relPath = (site.route_pattern || '/news/{slug}')
+      .replace('{slug}', slug)
+      .replace('{category}', slugify(article.category || 'tin-tuc') || 'tin-tuc')
+      .replace(/^\/+|\/+$/g, '');
+    const deleteUrl = `https://${host}/${zone}/${relPath}/index.html`;
+    try {
+      const resp = await fetch(deleteUrl, {
+        method: 'DELETE',
+        headers: { AccessKey: accessKey }
+      });
+      if (resp.ok || resp.status === 404) {
+        deletedFromBunny = true;
+      }
+    } catch (err) {
+      return {
+        deletedFromBunny: false,
+        cdnPurged: false,
+        warning: `Không thể xóa file HTML trên Bunny: ${err instanceof Error ? err.message : String(err)}`
+      };
+    }
+  }
+
+  // Mark unpublished locally first, then rebuild index/archive/sitemap + purge CDN
+  updateArticleFields(websiteId, articleId, {
+    publish_status: '',
+    editorial_status: 'draft',
+    published_url: ''
+  });
+
+  let cdnPurged = false;
+  try {
+    const res = await publishWebsiteTemplateToBunny(websiteId, []);
+    cdnPurged = res.cdnPurged;
+  } catch {
+    // non-fatal if rebuild fails; at least HTML file is deleted
+  }
+  return { deletedFromBunny, cdnPurged };
 }
 
 export async function deleteWebsiteConfigOnWorker(websiteId: string) {

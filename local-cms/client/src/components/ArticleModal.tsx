@@ -8,6 +8,7 @@ import {
   Clock,
   Eye,
   FileJson,
+  History,
   Image as ImageIcon,
   Loader2,
   Monitor,
@@ -19,9 +20,10 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Upload,
   X
 } from 'lucide-react';
-import type { ArticleRecord } from '../../../server/types.js';
+import type { ArticleRecord, ArticleVersionRecord, MediaAssetRecord } from '../../../server/types.js';
 import { REWRITE_TONES, slugify } from '../../../server/types.js';
 import { api } from '../api.js';
 import { SmartAlert } from './SmartAlert.js';
@@ -35,7 +37,7 @@ interface Props {
   onUpdated: (a: ArticleRecord) => void;
 }
 
-type TabKey = 'content' | 'seo' | 'images' | 'preview' | 'json';
+type TabKey = 'content' | 'seo' | 'images' | 'preview' | 'versions' | 'json';
 
 export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, onUpdated }: Props) {
   const [form, setForm] = useState<ArticleRecord>(article);
@@ -51,6 +53,9 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
   const [recoverableDraft, setRecoverableDraft] = useState<{ savedAt: string; form: ArticleRecord } | null>(null);
+  const [versions, setVersions] = useState<ArticleVersionRecord[]>([]);
+  const [mediaAssets, setMediaAssets] = useState<MediaAssetRecord[]>([]);
+  const [uploadingImg, setUploadingImg] = useState(false);
 
   const draftStorageKey = `postcms_draft_${article.website_id}_${article.article_id || 'new'}`;
 
@@ -118,6 +123,65 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
       // ignore
     }
     setRecoverableDraft(null);
+  }
+
+  async function loadVersionsTab() {
+    setTab('versions');
+    if (!form.article_id) return;
+    try {
+      const res = await api.listArticleVersions(form.website_id, form.article_id);
+      setVersions(res.versions);
+    } catch {
+      setVersions([]);
+    }
+  }
+
+  async function loadImagesTab() {
+    setTab('images');
+    try {
+      const res = await api.listMedia(form.website_id);
+      setMediaAssets(res.assets);
+    } catch {
+      setMediaAssets([]);
+    }
+  }
+
+  async function handleUploadImageFile(file: File, setAsFeaturedIfEmpty = true) {
+    if (!file || !file.type.startsWith('image/')) {
+      setMsg('Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WebP, GIF).');
+      return;
+    }
+    setUploadingImg(true);
+    setMsg('');
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.uploadMedia(form.website_id, { dataUrl, filename: file.name });
+      const curBlocks = safeParse<Array<Record<string, unknown>>>(form.blocks_json, []);
+      const nextBlocks = [
+        ...curBlocks,
+        { type: 'image', src: res.url, alt: form.title || file.name.replace(/\.[^.]+$/, ''), caption: '' }
+      ];
+      setForm((prev) => {
+        const synced = syncDerivedFields(prev, nextBlocks, { cleanEmpty: false });
+        return {
+          ...synced,
+          original_image_url:
+            setAsFeaturedIfEmpty && !prev.original_image_url.trim() ? res.url : synced.original_image_url
+        };
+      });
+      setHasUnsaved(true);
+      setMsg(`Đã tải ảnh "${res.filename}" lên thành công & chèn vào bài viết!`);
+      void api.listMedia(form.website_id).then((r) => setMediaAssets(r.assets)).catch(() => {});
+    } catch (err) {
+      setMsg(`Lỗi tải ảnh: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setUploadingImg(false);
+    }
   }
 
   function requestClose() {
@@ -940,12 +1004,15 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
               ['seo', 'SEO Metadata'],
               ['images', `Hình ảnh (${candidates.length})`],
               ['preview', 'Xem trước (Preview)'],
+              ...(form.article_id ? ([['versions', 'Lịch sử phiên bản']] as Array<[TabKey, string]>) : []),
               ['json', 'JSON & Validation']
             ] as Array<[TabKey, string]>
           ).map(([k, label]) => (
             <button
               key={k}
-              onClick={() => (k === 'json' ? loadJsonTab() : setTab(k))}
+              onClick={() =>
+                k === 'json' ? loadJsonTab() : k === 'versions' ? void loadVersionsTab() : k === 'images' ? void loadImagesTab() : setTab(k)
+              }
               className={`border-b-3 px-4 py-2.5 transition ${
                 tab === k
                   ? 'border-orange-500 text-orange-600 dark:text-orange-400'
@@ -954,6 +1021,7 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
             >
               {k === 'preview' && <Eye className="mr-1 inline h-3.5 w-3.5" />}
               {k === 'images' && <ImageIcon className="mr-1 inline h-3.5 w-3.5" />}
+              {k === 'versions' && <History className="mr-1 inline h-3.5 w-3.5" />}
               {k === 'json' && <FileJson className="mr-1 inline h-3.5 w-3.5" />}
               {label}
             </button>
@@ -1446,6 +1514,41 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
 
           {tab === 'images' && (
             <div className="space-y-4">
+              {/* Upload image from computer or paste from clipboard */}
+              <div
+                onPaste={(e) => {
+                  const item = Array.from(e.clipboardData?.items || []).find((it) => it.type.startsWith('image/'));
+                  const file = item?.getAsFile();
+                  if (file) {
+                    e.preventDefault();
+                    void handleUploadImageFile(file);
+                  }
+                }}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-dashed border-orange-300 bg-orange-50/50 p-4"
+              >
+                <div>
+                  <div className="text-xs font-extrabold text-[#2D1B12]">Tải ảnh trực tiếp từ máy tính hoặc dán Ctrl+V</div>
+                  <p className="mt-0.5 text-[11px] text-[#8A6450]">
+                    Hỗ trợ PNG, JPG, WebP, GIF (tối đa 10MB). Ảnh sẽ tự động đóng gói đẩy lên Bunny CDN khi xuất bản.
+                  </p>
+                </div>
+                <label className="clay-btn clay-btn-primary cursor-pointer px-4 py-2 text-xs">
+                  {uploadingImg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                  {uploadingImg ? 'Đang tải lên...' : 'Chọn ảnh từ máy'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    disabled={uploadingImg}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleUploadImageFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <div>
                   <label className="text-xs font-semibold text-slate-600">Original Image URL (Ảnh đại diện nguồn)</label>
@@ -1648,6 +1751,59 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
                     })}
                   </div>
                 </article>
+              )}
+            </div>
+          )}
+
+          {tab === 'versions' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-extrabold uppercase text-[#5C3D2E]">
+                  Lịch sử phiên bản bài viết (tự động chụp tối đa 10 bản gần nhất)
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => void loadVersionsTab()}
+                  className="clay-btn clay-btn-soft px-3 py-1 text-[11px]"
+                >
+                  <RefreshCw className="h-3 w-3" /> Làm mới
+                </button>
+              </div>
+              {versions.length === 0 ? (
+                <div className="rounded-2xl border border-orange-200 bg-white p-6 text-center text-xs text-slate-500">
+                  Chưa có phiên bản lịch sử nào cho bài viết này (snapshot tự động lưu trước khi AI Rewrite hoặc khôi phục).
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {versions.map((v) => (
+                    <div
+                      key={v.version_id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-200 bg-white p-3.5 text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900">{v.title || '(Không tiêu đề)'}</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {new Date(v.created_at).toLocaleString('vi-VN')} · {v.reason || 'Snapshot'} · bởi{' '}
+                          <strong>{v.created_by || 'Hệ thống'}</strong>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={Boolean(busy)}
+                        onClick={() =>
+                          runAction('Khôi phục phiên bản cũ', async () => {
+                            const res = await api.restoreArticleVersion(form.website_id, form.article_id, v.version_id);
+                            setHasUnsaved(false);
+                            return res.article;
+                          })
+                        }
+                        className="clay-btn clay-btn-soft px-3 py-1.5 text-[11px]"
+                      >
+                        <History className="h-3.5 w-3.5 text-orange-600" /> Khôi phục bản này
+                      </button>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           )}

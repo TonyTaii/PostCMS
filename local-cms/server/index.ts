@@ -3,6 +3,7 @@ import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import {
+  DATA_DIR,
   db,
   deleteArticle,
   deleteWebsite,
@@ -10,6 +11,7 @@ import {
   emitDbMutation,
   generateNextArticleId,
   getArticle,
+  getArticleStatsByWebsite,
   getPublicSettings,
   getSetting,
   getWebsite,
@@ -18,8 +20,13 @@ import {
   listBatches,
   listPublishLogs,
   listQueueJobs,
+  listTrashedArticles,
   listWebsites,
+  pruneOldLogs,
+  restoreArticle,
+  saveArticleVersion,
   setSetting,
+  softDeleteArticle,
   updateArticleFields,
   upsertWebsite
 } from './db.js';
@@ -67,6 +74,7 @@ import {
   retryFailedJobs,
   syncAllBunnySitesStatus,
   syncWebsiteConfigToWorker,
+  unpublishArticleFromBunny,
   updateBunnyDomainSsl
 } from './services/publisher.js';
 import {
@@ -523,10 +531,10 @@ app.use('/api/websites/:websiteId/*', async (c, next) => {
 
 app.get('/api/websites', (c) => {
   const actor = c.get('user');
+  const statsMap = getArticleStatsByWebsite();
   const sites = listWebsites()
     .filter((s) => canAccessWebsite(actor, s.website_id))
     .map((s) => {
-    const articles = listArticles(s.website_id);
     const tplMeta = getWebsiteTemplateMeta(s.website_id);
     const wf = analyzeWebsiteTemplateWorkflow(s.website_id);
     const hasLocalStatic = Boolean(tplMeta.static_folder_path && fs.existsSync(tplMeta.static_folder_path));
@@ -576,12 +584,7 @@ app.get('/api/websites', (c) => {
       live_bunny_template: metaCfg.liveBunnyTemplate || null,
       template_ready: wf.stage === 'ready',
       template_missing_count: wf.missingParts.length,
-      stats: {
-        total: articles.length,
-        published: articles.filter((a) => a.editorial_status === 'published' || a.publish_status === 'PUBLISHED').length,
-        approved: articles.filter((a) => a.editorial_status === 'approved').length,
-        errors: articles.filter((a) => a.processing_status === 'error' || a.validation_status === 'ERROR').length
-      }
+      stats: statsMap.get(s.website_id) || { total: 0, published: 0, approved: 0, errors: 0, trashed: 0 }
     };
   });
   return c.json({ ok: true, websites: sites });
@@ -721,7 +724,12 @@ app.post('/api/websites/:websiteId/bunny/domains/ssl', async (c) => {
 app.get('/api/websites/:websiteId/articles', (c) => {
   const websiteId = c.req.param('websiteId');
   const site = getWebsite(websiteId);
-  const articles = listArticles(websiteId).map((a) => {
+  const trashOnly = c.req.query('trash') === '1';
+  const slim = c.req.query('slim') === '1';
+  const page = Number(c.req.query('page') || '0');
+  const limit = Number(c.req.query('limit') || '0');
+  const rawList = trashOnly ? listTrashedArticles(websiteId) : listArticles(websiteId);
+  let articles = rawList.map((a) => {
     const isLive =
       a.publish_status === 'PUBLISHED' ||
       a.editorial_status === 'published' ||
@@ -733,12 +741,262 @@ app.get('/api/websites/:websiteId/articles', (c) => {
       isLive && site && a.slug
         ? computeArticleLiveUrl(site, a.slug) || a.published_url
         : a.published_url;
-    if (effectiveStatus !== a.publish_status || effectiveUrl !== a.published_url) {
-      return { ...a, publish_status: effectiveStatus, published_url: effectiveUrl };
+    const next = effectiveStatus !== a.publish_status || effectiveUrl !== a.published_url
+      ? { ...a, publish_status: effectiveStatus, published_url: effectiveUrl }
+      : a;
+    if (slim) {
+      return { ...next, extracted_text: '', candidate_images_json: '[]' };
     }
-    return a;
+    return next;
   });
-  return c.json({ ok: true, articles });
+  const total = articles.length;
+  if (page > 0 && limit > 0) {
+    const start = (page - 1) * limit;
+    articles = articles.slice(start, start + limit);
+  }
+  return c.json({ ok: true, articles, total });
+});
+
+app.get('/api/websites/:websiteId/articles/:articleId', (c) => {
+  const art = getArticle(c.req.param('websiteId'), c.req.param('articleId'));
+  if (!art) return c.json({ ok: false, error: 'Không tìm thấy bài viết.' }, 404);
+  return c.json({ ok: true, article: art });
+});
+
+app.post('/api/websites/:websiteId/articles/bulk-edit', async (c) => {
+  const actor = c.get('user');
+  const actorLabel = formatActorLabel(actor);
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as {
+    articleIds: string[];
+    category?: string;
+    author?: string;
+    tags?: string;
+    editorial_status?: ArticleRecord['editorial_status'];
+  };
+  const ids = Array.isArray(body.articleIds) ? body.articleIds : [];
+  let updated = 0;
+  const now = new Date().toISOString();
+  const canApprove = isAuthEnabled()
+    ? actor?.role === 'admin' || actor?.role === 'chief_editor'
+    : getWorkspaceRole() === 'admin';
+  for (const id of ids) {
+    const patch: Partial<ArticleRecord> = { updated_by: actorLabel, modified_date: now };
+    if (body.category !== undefined && body.category.trim()) patch.category = body.category.trim();
+    if (body.author !== undefined && body.author.trim()) patch.author = body.author.trim();
+    if (body.tags !== undefined && body.tags.trim()) patch.tags = body.tags.trim();
+    if (body.editorial_status) {
+      patch.editorial_status = !canApprove && body.editorial_status === 'approved' ? 'in_review' : body.editorial_status;
+      if (patch.editorial_status === 'approved' && canApprove) patch.approved_by = actorLabel;
+    }
+    updateArticleFields(websiteId, id, patch);
+    updated++;
+  }
+  if (updated > 0) {
+    recordAuditLog({
+      actor,
+      action: 'article.bulk_edit',
+      entityType: 'article',
+      entityId: `${updated} articles`,
+      websiteId,
+      summary: `Chỉnh sửa hàng loạt ${updated} bài viết (${[body.category && 'chuyên mục', body.author && 'tác giả', body.tags && 'tags', body.editorial_status && 'trạng thái'].filter(Boolean).join(', ')})`
+    });
+  }
+  return c.json({ ok: true, updated });
+});
+
+app.post('/api/websites/:websiteId/articles/:articleId/restore', (c) => {
+  const actor = c.get('user');
+  const websiteId = c.req.param('websiteId');
+  const articleId = c.req.param('articleId');
+  restoreArticle(websiteId, articleId);
+  recordAuditLog({
+    actor,
+    action: 'article.restore',
+    entityType: 'article',
+    entityId: articleId,
+    websiteId,
+    summary: `Khôi phục bài viết ${articleId} từ Thùng rác`
+  });
+  return c.json({ ok: true, article: getArticle(websiteId, articleId) });
+});
+
+app.get('/api/websites/:websiteId/articles/:articleId/versions', (c) => {
+  const rows = db
+    .prepare('SELECT * FROM article_versions WHERE website_id = ? AND article_id = ? ORDER BY created_at DESC LIMIT 10')
+    .all(c.req.param('websiteId'), c.req.param('articleId'));
+  return c.json({ ok: true, versions: rows });
+});
+
+app.post('/api/websites/:websiteId/articles/:articleId/versions/:versionId/restore', (c) => {
+  const actor = c.get('user');
+  const actorLabel = formatActorLabel(actor);
+  const websiteId = c.req.param('websiteId');
+  const articleId = c.req.param('articleId');
+  const versionId = c.req.param('versionId');
+  const ver = db
+    .prepare('SELECT * FROM article_versions WHERE website_id = ? AND article_id = ? AND version_id = ?')
+    .get(websiteId, articleId, versionId) as Record<string, string> | undefined;
+  if (!ver) return c.json({ ok: false, error: 'Không tìm thấy phiên bản bài viết.' }, 404);
+  const current = getArticle(websiteId, articleId);
+  if (current) saveArticleVersion(current, 'Trước khi khôi phục phiên bản cũ', actorLabel);
+  updateArticleFields(websiteId, articleId, {
+    title: ver.title,
+    slug: ver.slug,
+    excerpt: ver.excerpt,
+    blocks_json: ver.blocks_json,
+    seo_title: ver.seo_title,
+    meta_description: ver.meta_description,
+    updated_by: actorLabel,
+    modified_date: new Date().toISOString()
+  });
+  recordAuditLog({
+    actor,
+    action: 'article.restore_version',
+    entityType: 'article',
+    entityId: articleId,
+    websiteId,
+    summary: `Khôi phục phiên bản ${versionId} cho bài ${articleId}`
+  });
+  return c.json({ ok: true, article: getArticle(websiteId, articleId) });
+});
+
+app.post('/api/websites/:websiteId/articles/:articleId/duplicate', async (c) => {
+  const actor = c.get('user');
+  const actorLabel = formatActorLabel(actor);
+  const srcSiteId = c.req.param('websiteId');
+  const srcArticleId = c.req.param('articleId');
+  const body = (await c.req.json().catch(() => ({}))) as { targetWebsiteId?: string };
+  const targetSiteId = (body.targetWebsiteId || srcSiteId).trim();
+  assertWebsiteAccess(actor, targetSiteId);
+  const src = getArticle(srcSiteId, srcArticleId);
+  if (!src) return c.json({ ok: false, error: 'Không tìm thấy bài viết nguồn.' }, 404);
+
+  const newId = generateNextArticleId(targetSiteId);
+  const now = new Date().toISOString();
+  const newTitle = targetSiteId === srcSiteId ? `${src.title} (Bản sao)` : src.title;
+  const newSlug = slugify(targetSiteId === srcSiteId ? `${src.slug || src.title}-copy-${Date.now().toString(36).slice(-3)}` : src.slug || src.title);
+
+  db.prepare(`
+    INSERT INTO articles (
+      article_id, website_id, source_url, source_name, source_type, date_added,
+      processing_status, rewrite_mode, rewrite_tone, author, editorial_status, title, slug, excerpt,
+      blocks_json, category, tags, seo_title, meta_description, focus_keyphrase, keyphrase_synonyms,
+      schema_type, breadcrumb_title, original_image_url, image_filename, image_alt, image_caption,
+      candidate_images_json, publication_date, modified_date, created_by, updated_by
+    ) VALUES (?, ?, ?, ?, ?, ?, 'generated', ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    newId,
+    targetSiteId,
+    src.source_url,
+    src.source_name,
+    src.source_type,
+    now,
+    src.rewrite_mode,
+    src.rewrite_tone,
+    src.author,
+    newTitle,
+    newSlug,
+    src.excerpt,
+    src.blocks_json,
+    src.category,
+    src.tags,
+    newTitle,
+    src.meta_description,
+    src.focus_keyphrase,
+    src.keyphrase_synonyms,
+    src.schema_type,
+    newTitle,
+    src.original_image_url,
+    `${newSlug}.webp`,
+    src.image_alt,
+    src.image_caption,
+    src.candidate_images_json,
+    now,
+    now,
+    actorLabel,
+    actorLabel
+  );
+  emitDbMutation({ entityType: 'article', entityKey: `${targetSiteId}::${newId}` });
+  recordAuditLog({
+    actor,
+    action: 'article.duplicate',
+    entityType: 'article',
+    entityId: newId,
+    websiteId: targetSiteId,
+    summary: `Nhân bản bài ${srcArticleId} (${srcSiteId}) → ${newId} (${targetSiteId})`
+  });
+  return c.json({ ok: true, article: getArticle(targetSiteId, newId) });
+});
+
+// --- LOCAL MEDIA UPLOAD & LIBRARY (IMP-09 & IMP-14) ---
+function detectImageExtFromMagicBytes(buf: Buffer): { ext: string; mime: string } | null {
+  if (buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: '.png', mime: 'image/png' };
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: '.jpg', mime: 'image/jpeg' };
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return { ext: '.webp', mime: 'image/webp' };
+  }
+  if (buf.subarray(0, 4).toString('ascii') === 'GIF8') return { ext: '.gif', mime: 'image/gif' };
+  return null;
+}
+
+app.post('/api/websites/:websiteId/media/upload', async (c) => {
+  const actor = c.get('user');
+  const websiteId = c.req.param('websiteId');
+  const body = (await c.req.json()) as { dataUrl?: string; base64?: string; filename?: string };
+  let rawB64 = (body.base64 || '').trim();
+  if (!rawB64 && body.dataUrl) {
+    const comma = body.dataUrl.indexOf(',');
+    rawB64 = comma > -1 ? body.dataUrl.slice(comma + 1) : body.dataUrl;
+  }
+  if (!rawB64) throw new Error('Thiếu dữ liệu ảnh upload.');
+  const buf = Buffer.from(rawB64, 'base64');
+  if (buf.byteLength > 10 * 1024 * 1024) {
+    throw new Error('Ảnh vượt quá giới hạn 10MB.');
+  }
+  const detected = detectImageExtFromMagicBytes(buf);
+  if (!detected) {
+    throw new Error('Định dạng ảnh không hợp lệ (chỉ chấp nhận PNG, JPG, WebP, GIF thật).');
+  }
+  const safeBase = slugify((body.filename || 'upload').replace(/\.[^.]+$/, '')) || 'image';
+  const fileName = `${safeBase}-${Date.now().toString(36)}${detected.ext}`;
+  const mediaDir = path.join(DATA_DIR, 'media_cache', websiteId, 'uploads');
+  fs.mkdirSync(mediaDir, { recursive: true });
+  const fullPath = path.join(mediaDir, fileName);
+  fs.writeFileSync(fullPath, buf);
+
+  const publicUrl = `/api/media/${encodeURIComponent(websiteId)}/${encodeURIComponent(fileName)}`;
+  const assetId = `MED-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 900 + 100)}`;
+  db.prepare(`
+    INSERT INTO media_assets (asset_id, website_id, filename, mime_type, size_bytes, local_path, public_url, uploaded_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(assetId, websiteId, fileName, detected.mime, buf.byteLength, fullPath, publicUrl, formatActorLabel(actor), new Date().toISOString());
+
+  return c.json({ ok: true, url: publicUrl, filename: fileName, assetId, mime: detected.mime, sizeBytes: buf.byteLength });
+});
+
+app.get('/api/websites/:websiteId/media', (c) => {
+  const websiteId = c.req.param('websiteId');
+  const assets = db
+    .prepare('SELECT * FROM media_assets WHERE website_id = ? ORDER BY created_at DESC LIMIT 200')
+    .all(websiteId);
+  return c.json({ ok: true, assets });
+});
+
+app.get('/api/media/:websiteId/:filename', (c) => {
+  const websiteId = c.req.param('websiteId');
+  const filename = path.basename(c.req.param('filename'));
+  const mediaDir = path.join(DATA_DIR, 'media_cache', websiteId, 'uploads');
+  const fullPath = path.join(mediaDir, filename);
+  if (!isPathInsideRoot(mediaDir, fullPath) || !fs.existsSync(fullPath)) {
+    return c.text('Not found', 404);
+  }
+  const ext = path.extname(filename).toLowerCase();
+  return c.body(fs.readFileSync(fullPath), 200, {
+    'Content-Type': CLIENT_MIME[ext] || 'application/octet-stream',
+    'Cache-Control': 'public, max-age=31536000'
+  });
 });
 
 app.post('/api/websites/:websiteId/articles/import', async (c) => {
@@ -939,21 +1197,33 @@ app.patch('/api/websites/:websiteId/articles/:articleId', async (c) => {
   return c.json({ ok: true, article: getArticle(websiteId, articleId), scheduleSync });
 });
 
-app.delete('/api/websites/:websiteId/articles/:articleId', (c) => {
+app.delete('/api/websites/:websiteId/articles/:articleId', async (c) => {
   const actor = c.get('user');
   const websiteId = c.req.param('websiteId');
   const articleId = c.req.param('articleId');
+  const permanent = c.req.query('permanent') === '1';
+  const unpublish = c.req.query('unpublish') === '1';
   const prev = getArticle(websiteId, articleId);
-  deleteArticle(websiteId, articleId);
+
+  let unpublishResult: { deletedFromBunny: boolean; cdnPurged: boolean; warning?: string } | undefined;
+  if (unpublish && prev && (prev.publish_status === 'PUBLISHED' || prev.editorial_status === 'published')) {
+    unpublishResult = await unpublishArticleFromBunny(websiteId, articleId);
+  }
+
+  if (permanent) {
+    deleteArticle(websiteId, articleId);
+  } else {
+    softDeleteArticle(websiteId, articleId);
+  }
   recordAuditLog({
     actor,
-    action: 'article.delete',
+    action: permanent ? 'article.delete_permanent' : unpublish ? 'article.unpublish_trash' : 'article.trash',
     entityType: 'article',
     entityId: articleId,
     websiteId,
-    summary: `Xóa bài viết ${articleId}${prev?.title ? `: "${prev.title.slice(0, 70)}"` : ''}`
+    summary: `${permanent ? 'Xóa vĩnh viễn' : unpublish ? 'Gỡ khỏi Bunny Live & chuyển Thùng rác' : 'Chuyển vào Thùng rác'} bài ${articleId}${prev?.title ? `: "${prev.title.slice(0, 70)}"` : ''}`
   });
-  return c.json({ ok: true });
+  return c.json({ ok: true, unpublishResult });
 });
 
 app.post('/api/websites/:websiteId/articles/:articleId/extract', async (c) => {
@@ -966,13 +1236,20 @@ app.post('/api/websites/:websiteId/articles/:articleId/extract', async (c) => {
 });
 
 app.post('/api/websites/:websiteId/articles/:articleId/generate', async (c) => {
+  const actor = c.get('user');
+  const websiteId = c.req.param('websiteId');
+  const articleId = c.req.param('articleId');
+  const prev = getArticle(websiteId, articleId);
+  if (prev && prev.title) {
+    saveArticleVersion(prev, 'Trước khi AI Rewrite', formatActorLabel(actor));
+  }
   const opts = (await c.req.json().catch(() => ({}))) as {
     rewriteMode?: 'rewrite' | 'keep_source';
     tone?: string;
     isReRewrite?: boolean;
   };
-  const res = await generateArticle(c.req.param('websiteId'), c.req.param('articleId'), opts);
-  return c.json({ ok: true, result: res, article: getArticle(c.req.param('websiteId'), c.req.param('articleId')) });
+  const res = await generateArticle(websiteId, articleId, opts);
+  return c.json({ ok: true, result: res, article: getArticle(websiteId, articleId) });
 });
 
 app.post('/api/websites/:websiteId/articles/:articleId/seo', async (c) => {
@@ -1392,6 +1669,7 @@ export async function startServer(preferredPort = Number(process.env.PORT || '30
   if (recovered > 0) {
     console.log(`[PostCMS] Recovered ${recovered} stuck publish job(s) from previous shutdown.`);
   }
+  pruneOldLogs(90);
   startD1RealtimeSyncLoop();
   startScheduledPublishLoop();
   // Auto-sync live Bunny Pull Zone domain & SSL status in background on startup (if Bunny Account API Key is configured)

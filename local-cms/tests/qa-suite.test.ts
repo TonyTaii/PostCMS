@@ -779,5 +779,67 @@ describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', ()
       headers: { Origin: 'https://evil-attacker.example.com' }
     });
     assert.equal(csrfRes.status, 403, 'Cross-origin request must be blocked with 403 CSRF_FORBIDDEN');
+
+    // 14. IMP-07: Soft-delete Trash -> Restore lifecycle
+    const trashArtId = edArt.data.article.article_id;
+    const delTrash = await apiJson(`/api/websites/qa-site-1/articles/${encodeURIComponent(trashArtId)}`, {
+      method: 'DELETE',
+      headers: { 'X-PostCMS-Session': adminToken }
+    });
+    assert.equal(delTrash.status, 200);
+    const trashedList = await apiJson<{ articles: Array<{ article_id: string }> }>('/api/websites/qa-site-1/articles?trash=1', {
+      headers: { 'X-PostCMS-Session': adminToken }
+    });
+    assert.ok(trashedList.data.articles.some((a) => a.article_id === trashArtId), 'Soft-deleted article must appear in Trash');
+    const restoreRes = await apiJson(`/api/websites/qa-site-1/articles/${encodeURIComponent(trashArtId)}/restore`, {
+      method: 'POST',
+      headers: { 'X-PostCMS-Session': adminToken }
+    });
+    assert.equal(restoreRes.status, 200);
+
+    // 15. IMP-09 & IMP-14: Local Media Upload (magic-bytes validation + serve + list)
+    const validPngB64 = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52
+    ]).toString('base64');
+    const upOk = await apiJson<{ url: string; assetId: string }>('/api/websites/qa-site-1/media/upload', {
+      method: 'POST',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({ dataUrl: `data:image/png;base64,${validPngB64}`, filename: 'hero-test.png' })
+    });
+    assert.equal(upOk.status, 200);
+    assert.ok(upOk.data.url.startsWith('/api/media/qa-site-1/'));
+
+    const upFake = await apiJson('/api/websites/qa-site-1/media/upload', {
+      method: 'POST',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({ base64: Buffer.from('NOT_A_REAL_IMAGE_HTML_SCRIPT').toString('base64'), filename: 'evil.png' })
+    });
+    assert.equal(upFake.status, 400, 'Fake non-image payload must be rejected by magic-bytes check');
+
+    // 16. IMP-11 & IMP-12: Bulk Edit Metadata & Article Duplicate (Cross-site Syndication)
+    const bulkRes = await apiJson<{ updated: number }>('/api/websites/qa-site-1/articles/bulk-edit', {
+      method: 'POST',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({ articleIds: [trashArtId], category: 'Thị trường', author: 'Ban Biên Tập QA' })
+    });
+    assert.equal(bulkRes.status, 200);
+    assert.equal(bulkRes.data.updated, 1);
+
+    const dupRes = await apiJson<{ article: { article_id: string; website_id: string } }>(
+      `/api/websites/qa-site-1/articles/${encodeURIComponent(trashArtId)}/duplicate`,
+      {
+        method: 'POST',
+        headers: { 'X-PostCMS-Session': adminToken },
+        body: JSON.stringify({ targetWebsiteId: 'qa-site-2' })
+      }
+    );
+    assert.equal(dupRes.status, 200);
+    assert.equal(dupRes.data.article.website_id, 'qa-site-2');
+
+    // 17. IMP-08: Verify API keys are encrypted at rest in SQLite (not plaintext)
+    const dbCheck = new DatabaseSync(path.join(TEMP_ROOT, 'data', 'cms.db'));
+    const rawAiRow = dbCheck.prepare("SELECT value FROM settings WHERE key = 'AI_API_KEY'").get() as { value?: string } | undefined;
+    dbCheck.close();
+    assert.ok(rawAiRow?.value?.startsWith('enc:v1:'), 'AI_API_KEY must be encrypted with AES-256-GCM in SQLite');
   });
 });
