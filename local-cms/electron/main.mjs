@@ -34,6 +34,7 @@ async function startBackend() {
     process.env.POSTCMS_DATA_DIR = app.getPath('userData');
     process.env.POSTCMS_PACKAGED = '1';
   }
+  process.env.POSTCMS_APP_VERSION = app.getVersion();
   globalThis.__postcmsRelaunch = () => {
     app.relaunch();
     app.exit(0);

@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -74,13 +75,31 @@ function getLocalCmsDir(): string {
 }
 
 function getCurrentVersion(): string {
+  const envVer = (process.env.POSTCMS_APP_VERSION || '').trim();
+  if (envVer) return envVer;
+
+  const candidates: string[] = [];
   try {
-    const pkgPath = path.join(getLocalCmsDir(), 'package.json');
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return pkg.version || '1.3.0';
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    candidates.push(path.resolve(here, '..', 'package.json'));
+    candidates.push(path.resolve(here, '..', '..', 'package.json'));
   } catch {
-    return '1.3.0';
+    // ignore
   }
+  candidates.push(path.join(getLocalCmsDir(), 'package.json'));
+
+  for (const pkgPath of candidates) {
+    try {
+      if (!fs.existsSync(pkgPath)) continue;
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { name?: string; version?: string };
+      if (pkg.version && (!pkg.name || pkg.name === 'postcms-local-cms')) {
+        return pkg.version;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return '1.3.1';
 }
 
 function compareSemver(a: string, b: string): number {
