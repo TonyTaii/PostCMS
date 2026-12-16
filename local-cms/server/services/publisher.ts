@@ -1137,9 +1137,52 @@ export async function deleteWebsiteConfigOnWorker(websiteId: string) {
   }
 }
 
+const activePublishWebsites = new Set<string>();
+
+export function isWebsitePublishing(websiteId: string): boolean {
+  return activePublishWebsites.has(websiteId);
+}
+
+/**
+ * Crash recovery on server startup: any jobs left in SENDING/PROCESSING/UPLOADING
+ * from an abrupt shutdown/crash are transitioned to FAILED so users can immediately Retry.
+ */
+export function recoverStuckJobs(): number {
+  const stuck = db
+    .prepare("SELECT job_id, batch_id, website_id, article_id FROM publish_queue WHERE status IN ('SENDING', 'PROCESSING', 'UPLOADING')")
+    .all() as Array<{ job_id: string; batch_id: string; website_id: string; article_id: string }>;
+  if (stuck.length === 0) return 0;
+
+  const nowIso = new Date().toISOString();
+  const reason = 'Ứng dụng bị đóng đột ngột giữa lúc xuất bản — bấm Thử lại (Retry) để tiếp tục.';
+  const touchedBatches = new Set<string>();
+  for (const s of stuck) {
+    db.prepare('UPDATE publish_queue SET status = ?, error_message = ?, completed_at = ? WHERE job_id = ?').run(
+      'FAILED',
+      reason,
+      nowIso,
+      s.job_id
+    );
+    updateArticleFields(s.website_id, s.article_id, {
+      publish_status: 'FAILED',
+      last_publish_error: reason
+    });
+    touchedBatches.add(s.batch_id);
+  }
+  for (const bid of touchedBatches) {
+    recalculateBatchStats(bid);
+  }
+  return stuck.length;
+}
+
 export function createBatch(websiteId: string, articleIds: string[]) {
   const site = getWebsite(websiteId);
   if (!site) throw new Error(`Không tìm thấy website ${websiteId}`);
+
+  const activeJobs = db
+    .prepare("SELECT article_id FROM publish_queue WHERE website_id = ? AND status IN ('QUEUED', 'SENDING', 'RETRYING')")
+    .all(websiteId) as Array<{ article_id: string }>;
+  const activeArticleSet = new Set(activeJobs.map((j) => j.article_id));
 
   const now = new Date();
   const stamp = now.toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
@@ -1152,6 +1195,11 @@ export function createBatch(websiteId: string, articleIds: string[]) {
   for (const articleId of articleIds) {
     const row = getArticle(websiteId, articleId);
     if (!row) continue;
+
+    if (activeArticleSet.has(articleId)) {
+      skipped.push(`${articleId}: Đang có job xuất bản hoạt động (QUEUED/SENDING), bỏ qua để tránh trùng`);
+      continue;
+    }
 
     if (row.editorial_status !== 'approved' && row.editorial_status !== 'published') {
       skipped.push(`${articleId}: Editorial Status phải là "approved" (hiện tại: ${row.editorial_status})`);
@@ -1214,221 +1262,268 @@ export async function processBatch(optionalBatchId?: string) {
     };
   }
 
+  const batchWebsiteIds = [...new Set(pending.map((j) => j.website_id))];
+  const busySites = batchWebsiteIds.filter((wid) => activePublishWebsites.has(wid));
+  if (busySites.length > 0) {
+    throw new Error(
+      `Website "${busySites.join(', ')}" đang có tiến trình xuất bản khác đang chạy. Vui lòng chờ hoàn tất trước khi bấm Publish lần nữa.`
+    );
+  }
+  for (const wid of batchWebsiteIds) activePublishWebsites.add(wid);
+
+  interface StagedBunnyJob {
+    job: (typeof pending)[number];
+    articleUrl: string;
+    uploadedFiles: string[];
+    contentHash: string;
+  }
+
   const touched = new Map<string, Set<string>>();
+  const stagedBunnyJobs = new Map<string, StagedBunnyJob[]>();
   const imageWarningsBySite = new Map<string, string[]>();
   let succeeded = 0;
   let failed = 0;
   livePublishProgress.startedAt = Date.now();
   setPublishProgress('Bước 1/4: Chuẩn bị & tối ưu ảnh bài viết', 12, `${pending.length} bài trong hàng đợi`);
 
-  for (let jobIdx = 0; jobIdx < pending.length; jobIdx++) {
-    const job = pending[jobIdx];
-    if (!touched.has(job.batch_id)) touched.set(job.batch_id, new Set());
-    touched.get(job.batch_id)!.add(job.website_id);
-
-    const attempts = job.attempts + 1;
-    db.prepare('UPDATE publish_queue SET status = ?, attempts = ? WHERE job_id = ?').run('SENDING', attempts, job.job_id);
-    updateArticleFields(job.website_id, job.article_id, { publish_status: 'SENDING' });
-    const jobPct = 15 + Math.round(((jobIdx + 1) / Math.max(1, pending.length)) * 30);
-    setPublishProgress(
-      `Bước 1/4: Đang tải ảnh & xử lý bài ${job.article_id} (${jobIdx + 1}/${pending.length})`,
-      jobPct,
-      job.website_id
+  const markJobFailedNow = (job: (typeof pending)[number], msg: string) => {
+    const nowIso = new Date().toISOString();
+    db.prepare('UPDATE publish_queue SET status = ?, error_message = ?, completed_at = ? WHERE job_id = ?').run(
+      'FAILED',
+      msg,
+      nowIso,
+      job.job_id
     );
+    updateArticleFields(job.website_id, job.article_id, {
+      publish_status: 'FAILED',
+      last_publish_error: msg,
+      last_job_id: job.job_id
+    });
+    appendPublishLog({
+      article_id: job.article_id,
+      website_id: job.website_id,
+      storage_type: 'bunny_direct',
+      commit_sha: job.job_id,
+      published_files: '',
+      image_files: '',
+      publication_time: nowIso,
+      deployment_result: 'FAILED',
+      error_details: msg,
+      batch_id: job.batch_id,
+      job_id: job.job_id,
+      action: job.action,
+      article_url: ''
+    });
+    recalculateBatchStats(job.batch_id);
+  };
 
-    try {
-      const site = getWebsite(job.website_id);
-      const article = getArticle(job.website_id, job.article_id);
-      if (!site || !article) throw new Error('Không tìm thấy cấu hình website hoặc bài viết.');
+  try {
+    for (let jobIdx = 0; jobIdx < pending.length; jobIdx++) {
+      const job = pending[jobIdx];
+      if (!touched.has(job.batch_id)) touched.set(job.batch_id, new Set());
+      touched.get(job.batch_id)!.add(job.website_id);
 
-      // Local-first Static+Bunny publish: localize images locally (non-fatal on 522/hotlink errors)
-      // and publish directly from local-cms to Bunny Storage + CDN Purge; CF Worker handles D1 sync only.
-      let localizedArticle = article;
-      if (isWorkerStaticBunnySite(site)) {
-        const mediaRoot = getArticleMediaCacheRoot(site.website_id);
-        const loc = await localizeArticleImagesToStaticFolder(article, site, mediaRoot);
-        localizedArticle = loc.article;
-        if (loc.warnings.length > 0) {
-          imageWarningsBySite.set(site.website_id, [
-            ...(imageWarningsBySite.get(site.website_id) || []),
-            ...loc.warnings
-          ]);
-        }
-      }
-
-      const universalJson = buildUniversalJson(localizedArticle, site);
-      const contentHash = computeContentHash(universalJson);
-
-      if (isWorkerStaticBunnySite(site)) {
-        const zone = (site.bunny_storage_zone || '').trim();
-        if (!zone) {
-          throw new Error(`Website "${site.website_id}" chưa cấu hình Bunny Storage Zone.`);
-        }
-        const accessKey = await resolveBunnyStorageAccessKey(site.website_id, zone);
-        if (!accessKey) {
-          throw new Error(
-            `Thiếu Bunny Storage AccessKey cho "${site.website_id}". Hãy nhập Bunny Account API Key hoặc Storage Key trong Cài đặt.`
-          );
-        }
-        const domain = (site.domain || '').replace(/\/+$/, '');
-        const relPath = universalJson.seo.canonical && domain && universalJson.seo.canonical.startsWith(domain)
-          ? universalJson.seo.canonical.slice(domain.length)
-          : `/${(site.route_pattern || '/news/{slug}').replace('{slug}', universalJson.content.slug).replace('{category}', universalJson.content.category?.slug || 'tin-tuc').replace(/^\/+|\/+$/g, '')}/`;
-        const articleUrl = domain ? `${domain}${relPath.startsWith('/') ? relPath : `/${relPath}`}` : relPath;
-
-        markJobSuccess(job, {
-          workerJobId: job.job_id,
-          articleUrl,
-          uploadedFiles: [`${relPath.replace(/^\/+|\/+$/g, '')}/index.html`],
-          contentHash,
-          storageType: 'bunny_direct',
-          deploymentStatus: 'published_direct_bunny'
-        });
-      } else if (site.storage_type === 'github') {
-        const gh = await publishToGitHub(site, universalJson);
-        markJobSuccess(job, {
-          workerJobId: gh.commitSha,
-          articleUrl: `${site.domain.replace(/\/+$/, '')}/news/${universalJson.content.slug}/`,
-          uploadedFiles: [gh.filePath],
-          contentHash,
-          storageType: 'github',
-          deploymentStatus: 'committed_to_github'
-        });
-      } else {
-        throw new Error(`Storage type "${site.storage_type}" / framework "${site.framework}" chưa hỗ trợ batch.`);
-      }
-      succeeded++;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const nowIso = new Date().toISOString();
-      db.prepare('UPDATE publish_queue SET status = ?, error_message = ?, completed_at = ? WHERE job_id = ?').run(
-        'FAILED',
-        msg,
-        nowIso,
-        job.job_id
+      const attempts = job.attempts + 1;
+      db.prepare('UPDATE publish_queue SET status = ?, attempts = ? WHERE job_id = ?').run('SENDING', attempts, job.job_id);
+      updateArticleFields(job.website_id, job.article_id, { publish_status: 'SENDING' });
+      const jobPct = 15 + Math.round(((jobIdx + 1) / Math.max(1, pending.length)) * 30);
+      setPublishProgress(
+        `Bước 1/4: Đang tải ảnh & xử lý bài ${job.article_id} (${jobIdx + 1}/${pending.length})`,
+        jobPct,
+        job.website_id
       );
-      updateArticleFields(job.website_id, job.article_id, {
-        publish_status: 'FAILED',
-        last_publish_error: msg,
-        last_job_id: job.job_id
-      });
-      appendPublishLog({
-        article_id: job.article_id,
-        website_id: job.website_id,
-        storage_type: 'bunny_worker',
-        commit_sha: job.job_id,
-        published_files: '',
-        image_files: '',
-        publication_time: nowIso,
-        deployment_result: 'FAILED',
-        error_details: msg,
-        batch_id: job.batch_id,
-        job_id: job.job_id,
-        action: job.action,
-        article_url: ''
-      });
-      recalculateBatchStats(job.batch_id);
-      failed++;
-    }
-  }
-
-  // Finalize ONCE per touched (batchId, websiteId) for Static+Bunny sites
-  const finalizedWebsites: string[] = [];
-  const localSyncedWebsites: string[] = [];
-  const cdnPurgedWebsites: string[] = [];
-  const finalizeWarnings: string[] = [];
-
-  for (const [batchId, siteIds] of touched.entries()) {
-    for (const websiteId of siteIds) {
-      const site = getWebsite(websiteId);
-      if (!site || !isWorkerStaticBunnySite(site)) continue;
-      const siteJobs = listQueueJobs(batchId).filter((j) => j.website_id === websiteId);
-      const publishedIds = siteJobs.filter((j) => j.status === 'PUBLISHED').map((j) => j.article_id);
-      if (publishedIds.length === 0) continue;
-
-      const tpl = getWebsiteTemplate(websiteId);
-      // 1. If this machine has a Local Static Folder, keep it in sync automatically (delta-only image localization!)
-      if (tpl.static_folder_path && fs.existsSync(tpl.static_folder_path)) {
-        setPublishProgress(
-          `Bước 2/4: Đang đồng bộ nhanh thư mục Static Local (${websiteId})`,
-          55,
-          `${publishedIds.length} bài mới`
-        );
-        try {
-          await buildLocalStaticSite(websiteId, publishedIds);
-          localSyncedWebsites.push(websiteId);
-        } catch (localErr) {
-          finalizeWarnings.push(
-            `[${websiteId}] Đồng bộ Local Static lỗi (vẫn tiếp tục đẩy Bunny): ${localErr instanceof Error ? localErr.message : String(localErr)}`
-          );
-        }
-      }
 
       try {
-        // 2. Render & upload directly from local-cms to Bunny Storage + Purge Bunny CDN (supports both NEWS01 and Custom WP/AI Templates)
-        setPublishProgress(
-          `Bước 3/4: Đang đẩy HTML, ảnh & Sitemap lên Bunny Storage (${websiteId})`,
-          74,
-          `${publishedIds.length} bài viết`
-        );
-        const tplRes = await publishWebsiteTemplateToBunny(websiteId, publishedIds);
-        setPublishProgress(`Bước 4/4: Hoàn tất Bunny Storage & Xóa Cache CDN (${websiteId})`, 95, `${tplRes.uploadedCount} files`);
-        if (tplRes.cdnPurged) cdnPurgedWebsites.push(websiteId);
-        finalizedWebsites.push(websiteId);
+        const site = getWebsite(job.website_id);
+        const article = getArticle(job.website_id, job.article_id);
+        if (!site || !article) throw new Error('Không tìm thấy cấu hình website hoặc bài viết.');
 
-        const siteImgWarnings = imageWarningsBySite.get(websiteId) || [];
-        for (const w of siteImgWarnings) {
-          finalizeWarnings.push(`${w} (đã giữ link ảnh gốc để bài vẫn xuất bản)`);
+        let localizedArticle = article;
+        if (isWorkerStaticBunnySite(site)) {
+          const mediaRoot = getArticleMediaCacheRoot(site.website_id);
+          const loc = await localizeArticleImagesToStaticFolder(article, site, mediaRoot);
+          localizedArticle = loc.article;
+          if (loc.warnings.length > 0) {
+            imageWarningsBySite.set(site.website_id, [
+              ...(imageWarningsBySite.get(site.website_id) || []),
+              ...loc.warnings
+            ]);
+          }
         }
 
-        appendPublishLog({
-          article_id: 'BATCH-FINALIZE',
-          website_id: websiteId,
-          storage_type: 'bunny_direct',
-          commit_sha: batchId,
-          published_files: `${tplRes.uploadedCount} files (${publishedIds.length} bài mới + index/archive/sitemap)`,
-          image_files: '',
-          publication_time: new Date().toISOString(),
-          deployment_result: 'FINALIZED',
-          error_details: siteImgWarnings.join(' | '),
-          batch_id: batchId,
-          job_id: `FINALIZE-${websiteId}`,
-          action: 'finalize',
-          article_url: site.domain
-        });
-      } catch (finErr) {
-        const errMsg = finErr instanceof Error ? finErr.message : String(finErr);
-        finalizeWarnings.push(`[${websiteId}] Đẩy trực tiếp Bunny/Purge CDN lỗi: ${errMsg}`);
-        appendPublishLog({
-          article_id: 'BATCH-FINALIZE',
-          website_id: websiteId,
-          storage_type: 'bunny_worker',
-          commit_sha: batchId,
-          published_files: '',
-          image_files: '',
-          publication_time: new Date().toISOString(),
-          deployment_result: 'FINALIZE_FAILED',
-          error_details: errMsg,
-          batch_id: batchId,
-          job_id: `FINALIZE-${websiteId}`,
-          action: 'finalize',
-          article_url: ''
-        });
+        const universalJson = buildUniversalJson(localizedArticle, site);
+        const contentHash = computeContentHash(universalJson);
+
+        if (isWorkerStaticBunnySite(site)) {
+          const zone = (site.bunny_storage_zone || '').trim();
+          if (!zone) {
+            throw new Error(`Website "${site.website_id}" chưa cấu hình Bunny Storage Zone.`);
+          }
+          const accessKey = await resolveBunnyStorageAccessKey(site.website_id, zone);
+          if (!accessKey) {
+            throw new Error(
+              `Thiếu Bunny Storage AccessKey cho "${site.website_id}". Hãy nhập Bunny Account API Key hoặc Storage Key trong Cài đặt.`
+            );
+          }
+          const domain = (site.domain || '').replace(/\/+$/, '');
+          const relPath = universalJson.seo.canonical && domain && universalJson.seo.canonical.startsWith(domain)
+            ? universalJson.seo.canonical.slice(domain.length)
+            : `/${(site.route_pattern || '/news/{slug}').replace('{slug}', universalJson.content.slug).replace('{category}', universalJson.content.category?.slug || 'tin-tuc').replace(/^\/+|\/+$/g, '')}/`;
+          const articleUrl = domain ? `${domain}${relPath.startsWith('/') ? relPath : `/${relPath}`}` : relPath;
+
+          // IMPORTANT (PUB-01): Defer markJobSuccess until publishWebsiteTemplateToBunny succeeds!
+          const stageKey = `${job.batch_id}::${job.website_id}`;
+          const list = stagedBunnyJobs.get(stageKey) || [];
+          list.push({
+            job,
+            articleUrl,
+            uploadedFiles: [`${relPath.replace(/^\/+|\/+$/g, '')}/index.html`],
+            contentHash
+          });
+          stagedBunnyJobs.set(stageKey, list);
+        } else if (site.storage_type === 'github') {
+          const gh = await publishToGitHub(site, universalJson);
+          markJobSuccess(job, {
+            workerJobId: gh.commitSha,
+            articleUrl: `${site.domain.replace(/\/+$/, '')}/news/${universalJson.content.slug}/`,
+            uploadedFiles: [gh.filePath],
+            contentHash,
+            storageType: 'github',
+            deploymentStatus: 'committed_to_github'
+          });
+          succeeded++;
+        } else {
+          throw new Error(`Storage type "${site.storage_type}" / framework "${site.framework}" chưa hỗ trợ batch.`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        markJobFailedNow(job, msg);
+        failed++;
       }
     }
+
+    // Finalize ONCE per touched (batchId, websiteId) for Static+Bunny sites
+    const finalizedWebsites: string[] = [];
+    const localSyncedWebsites: string[] = [];
+    const cdnPurgedWebsites: string[] = [];
+    const finalizeWarnings: string[] = [];
+
+    for (const [batchId, siteIds] of touched.entries()) {
+      for (const websiteId of siteIds) {
+        const site = getWebsite(websiteId);
+        if (!site || !isWorkerStaticBunnySite(site)) continue;
+        const stageKey = `${batchId}::${websiteId}`;
+        const staged = stagedBunnyJobs.get(stageKey) || [];
+        if (staged.length === 0) continue;
+        const stagedIds = staged.map((s) => s.job.article_id);
+
+        const tpl = getWebsiteTemplate(websiteId);
+        if (tpl.static_folder_path && fs.existsSync(tpl.static_folder_path)) {
+          setPublishProgress(
+            `Bước 2/4: Đang đồng bộ nhanh thư mục Static Local (${websiteId})`,
+            55,
+            `${stagedIds.length} bài mới`
+          );
+          try {
+            await buildLocalStaticSite(websiteId, stagedIds);
+            localSyncedWebsites.push(websiteId);
+          } catch (localErr) {
+            finalizeWarnings.push(
+              `[${websiteId}] Đồng bộ Local Static lỗi (vẫn tiếp tục đẩy Bunny): ${localErr instanceof Error ? localErr.message : String(localErr)}`
+            );
+          }
+        }
+
+        try {
+          setPublishProgress(
+            `Bước 3/4: Đang đẩy HTML, ảnh & Sitemap lên Bunny Storage (${websiteId})`,
+            74,
+            `${stagedIds.length} bài viết`
+          );
+          const tplRes = await publishWebsiteTemplateToBunny(websiteId, stagedIds);
+          setPublishProgress(`Bước 4/4: Hoàn tất Bunny Storage & Xóa Cache CDN (${websiteId})`, 95, `${tplRes.uploadedCount} files`);
+          if (tplRes.cdnPurged) {
+            cdnPurgedWebsites.push(websiteId);
+          } else {
+            finalizeWarnings.push(`[${websiteId}] Đã đẩy file lên Bunny Storage nhưng chưa xóa được Cache CDN (kiểm tra Bunny Account Key / Pull Zone ID).`);
+          }
+          finalizedWebsites.push(websiteId);
+
+          // ONLY NOW mark staged jobs & articles as PUBLISHED!
+          for (const st of staged) {
+            markJobSuccess(st.job, {
+              workerJobId: st.job.job_id,
+              articleUrl: st.articleUrl,
+              uploadedFiles: st.uploadedFiles,
+              contentHash: st.contentHash,
+              storageType: 'bunny_direct',
+              deploymentStatus: 'published_direct_bunny'
+            });
+            succeeded++;
+          }
+
+          const siteImgWarnings = imageWarningsBySite.get(websiteId) || [];
+          for (const w of siteImgWarnings) {
+            finalizeWarnings.push(`${w} (đã giữ link ảnh gốc để bài vẫn xuất bản)`);
+          }
+
+          appendPublishLog({
+            article_id: 'BATCH-FINALIZE',
+            website_id: websiteId,
+            storage_type: 'bunny_direct',
+            commit_sha: batchId,
+            published_files: `${tplRes.uploadedCount} files (${stagedIds.length} bài mới + index/archive/sitemap)`,
+            image_files: '',
+            publication_time: new Date().toISOString(),
+            deployment_result: 'FINALIZED',
+            error_details: siteImgWarnings.join(' | '),
+            batch_id: batchId,
+            job_id: `FINALIZE-${websiteId}`,
+            action: 'finalize',
+            article_url: site.domain
+          });
+        } catch (finErr) {
+          const errMsg = finErr instanceof Error ? finErr.message : String(finErr);
+          finalizeWarnings.push(`[${websiteId}] Đẩy trực tiếp Bunny/Purge CDN lỗi: ${errMsg}`);
+          // Mark ALL staged jobs for this website FAILED so user sees true state & can Retry!
+          for (const st of staged) {
+            markJobFailedNow(st.job, `Upload Bunny thất bại: ${errMsg}`);
+            failed++;
+          }
+          appendPublishLog({
+            article_id: 'BATCH-FINALIZE',
+            website_id: websiteId,
+            storage_type: 'bunny_direct',
+            commit_sha: batchId,
+            published_files: '',
+            image_files: '',
+            publication_time: new Date().toISOString(),
+            deployment_result: 'FINALIZE_FAILED',
+            error_details: errMsg,
+            batch_id: batchId,
+            job_id: `FINALIZE-${websiteId}`,
+            action: 'finalize',
+            article_url: ''
+          });
+        }
+      }
+    }
+
+    setPublishProgress('Hoàn tất xuất bản!', 100, '', false);
+
+    return {
+      processed: pending.length,
+      succeeded,
+      failed,
+      finalizedWebsites,
+      localSyncedWebsites,
+      cdnPurgedWebsites,
+      finalizeWarnings
+    };
+  } finally {
+    for (const wid of batchWebsiteIds) activePublishWebsites.delete(wid);
+    setPublishProgress('', 0, '', false);
   }
-
-  setPublishProgress('Hoàn tất xuất bản!', 100, '', false);
-
-  return {
-    processed: pending.length,
-    succeeded,
-    failed,
-    finalizedWebsites,
-    localSyncedWebsites,
-    cdnPurgedWebsites,
-    finalizeWarnings
-  };
 }
 
 function markJobSuccess(

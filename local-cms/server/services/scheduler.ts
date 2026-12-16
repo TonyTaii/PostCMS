@@ -5,6 +5,8 @@ import { buildUniversalJson, computeContentHash } from './universal.js';
 
 let schedulerTimer: ReturnType<typeof setInterval> | null = null;
 let runningTick = false;
+const scheduleFailures = new Map<string, { attempts: number; nextRetryAt: number }>();
+const MAX_SCHEDULE_RETRIES = 3;
 
 export async function syncArticleScheduleToWorker(
   websiteId: string,
@@ -79,30 +81,58 @@ export async function runScheduledPublishTick(): Promise<number> {
 
     if (dueRows.length === 0) return 0;
 
-    // Group due articles by website_id
+    const nowMs = Date.now();
+    // Group due articles by website_id (skipping articles currently in failure backoff)
     const bySite = new Map<string, ArticleRecord[]>();
     for (const art of dueRows) {
+      const failKey = `${art.website_id}::${art.article_id}`;
+      const f = scheduleFailures.get(failKey);
+      if (f && nowMs < f.nextRetryAt) continue;
       const list = bySite.get(art.website_id) || [];
       list.push(art);
       bySite.set(art.website_id, list);
     }
 
     for (const [websiteId, arts] of bySite.entries()) {
+      const ids = arts.map((a) => a.article_id);
+      const recordFail = (id: string, reason: string) => {
+        const failKey = `${websiteId}::${id}`;
+        const prev = scheduleFailures.get(failKey) || { attempts: 0, nextRetryAt: 0 };
+        const attempts = prev.attempts + 1;
+        if (attempts >= MAX_SCHEDULE_RETRIES) {
+          scheduleFailures.delete(failKey);
+          updateArticleFields(websiteId, id, {
+            scheduled_at: '',
+            last_publish_error: `[Hẹn giờ dừng sau ${MAX_SCHEDULE_RETRIES} lần lỗi] ${reason}`
+          });
+        } else {
+          const backoffMs = attempts * 2 * 60_000; // 2m, 4m
+          scheduleFailures.set(failKey, { attempts, nextRetryAt: Date.now() + backoffMs });
+          updateArticleFields(websiteId, id, {
+            last_publish_error: `[Hẹn giờ lỗi lần ${attempts}/${MAX_SCHEDULE_RETRIES}, thử lại sau ${attempts * 2}p] ${reason}`
+          });
+        }
+      };
+
       try {
-        const ids = arts.map((a) => a.article_id);
         const batch = createBatch(websiteId, ids);
         if (batch.queuedCount > 0) {
           await processBatch(batch.batchId);
           for (const id of ids) {
             const refreshed = getArticle(websiteId, id);
             if (refreshed?.publish_status === 'PUBLISHED') {
+              scheduleFailures.delete(`${websiteId}::${id}`);
               updateArticleFields(websiteId, id, { scheduled_at: '' });
+            } else {
+              recordFail(id, refreshed?.last_publish_error || 'Xuất bản hẹn giờ thất bại');
             }
           }
           triggered += batch.queuedCount;
         }
       } catch (err) {
-        console.error(`[Scheduler] Auto-publish failed for ${websiteId}:`, err);
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[Scheduler] Auto-publish failed for ${websiteId}:`, msg);
+        for (const id of ids) recordFail(id, msg);
       }
     }
   } finally {

@@ -544,8 +544,66 @@ export function getArticle(websiteId: string, articleId: string): ArticleRecord 
     .get(websiteId, articleId) as unknown as ArticleRecord | undefined;
 }
 
+const ALLOWED_ARTICLE_COLUMNS = new Set([
+  'source_url',
+  'source_name',
+  'source_type',
+  'date_added',
+  'processing_status',
+  'rewrite_mode',
+  'rewrite_tone',
+  'rewrite_count',
+  'extracted_text',
+  'error_message',
+  'title',
+  'slug',
+  'excerpt',
+  'blocks_json',
+  'category',
+  'tags',
+  'author',
+  'source_attribution_json',
+  'editorial_status',
+  'modified_date',
+  'seo_title',
+  'meta_description',
+  'focus_keyphrase',
+  'keyphrase_synonyms',
+  'canonical',
+  'robots_json',
+  'og_json',
+  'twitter_json',
+  'schema_type',
+  'breadcrumb_title',
+  'featured_image_path',
+  'original_image_url',
+  'image_filename',
+  'image_alt',
+  'image_caption',
+  'image_credit',
+  'image_width',
+  'image_height',
+  'image_mime_type',
+  'candidate_images_json',
+  'validation_status',
+  'validation_report',
+  'publication_date',
+  'scheduled_at',
+  'last_commit_id',
+  'deployment_status',
+  'publish_status',
+  'published_url',
+  'content_hash',
+  'last_publish_error',
+  'last_job_id',
+  'created_by',
+  'updated_by',
+  'approved_by',
+  'published_by'
+]);
+
 export function updateArticleFields(websiteId: string, articleId: string, fields: Partial<ArticleRecord>): void {
-  const keys = Object.keys(fields).filter((k) => k !== 'id' && k !== 'website_id' && k !== 'article_id');
+  const keys = Object.keys(fields).filter((k) => ALLOWED_ARTICLE_COLUMNS.has(k));
   if (keys.length === 0) return;
   const setClause = keys.map((k) => `${k} = ?`).join(', ');
   const values = keys.map((k) => (fields as Record<string, string | number>)[k]);

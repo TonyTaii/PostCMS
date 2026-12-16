@@ -57,6 +57,37 @@ export interface ExtractSourceOptions {
   useAiVerify?: boolean;
 }
 
+export async function safeFetchHtml(rawUrl: string, maxBytes = 5_000_000, timeoutMs = 15_000): Promise<{ html: string; finalUrl: string }> {
+  let currentUrl = assertSafeUrl(rawUrl).toString();
+  for (let hop = 0; hop <= 5; hop++) {
+    const resp = await fetch(currentUrl, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml'
+      }
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get('location');
+      if (!loc) throw new Error(`Trang nguồn trả về redirect (${resp.status}) nhưng thiếu Location.`);
+      currentUrl = assertSafeUrl(new URL(loc, currentUrl).toString()).toString();
+      continue;
+    }
+    if (!resp.ok) throw new Error(`Tải trang nguồn thất bại (HTTP ${resp.status})`);
+    const cl = Number(resp.headers.get('content-length') || '0');
+    if (cl > maxBytes) {
+      throw new Error(`Trang nguồn quá lớn (${Math.round(cl / 1024 / 1024)}MB > giới hạn 5MB).`);
+    }
+    const buf = Buffer.from(await resp.arrayBuffer());
+    if (buf.byteLength > maxBytes) {
+      throw new Error(`Nội dung trang nguồn vượt quá giới hạn 5MB.`);
+    }
+    return { html: buf.toString('utf8'), finalUrl: currentUrl };
+  }
+  throw new Error('Quá nhiều chuyển hướng (redirect > 5 lần).');
+}
+
 export async function extractSourceForArticle(
   websiteId: string,
   articleId: string,
@@ -64,20 +95,13 @@ export async function extractSourceForArticle(
 ) {
   const row = getArticle(websiteId, articleId);
   if (!row) throw new Error(`Không tìm thấy bài viết ${articleId}`);
-  const url = assertSafeUrl(row.source_url).toString();
+  const initialUrl = assertSafeUrl(row.source_url).toString();
   const forceRefresh = Boolean(opts?.forceRefresh);
 
   updateArticleFields(websiteId, articleId, { processing_status: 'extracting', error_message: '' });
 
   try {
-    const resp = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml'
-      }
-    });
-    if (!resp.ok) throw new Error(`Tải trang nguồn thất bại (HTTP ${resp.status})`);
-    const html = await resp.text();
+    const { html, finalUrl: url } = await safeFetchHtml(initialUrl);
     const extracted = extractMainArticleFromHtml(html, url);
 
     let verifiedTitle = extracted.title;

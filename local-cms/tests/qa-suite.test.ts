@@ -741,5 +741,43 @@ describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', ()
     assert.equal(audit.status, 200);
     assert.ok(audit.data.logs.some((l) => l.action === 'article.create' && l.actor_email === 'editor1@postcms.test'));
     assert.ok(audit.data.logs.some((l) => l.action === 'user.update' && l.actor_email === 'admin@postcms.test'));
+
+    // 11. IMP-01 Regression: Admin MUST NOT get 403 on assertAdmin routes when Multi-User Auth is active
+    const adminRetry = await apiJson('/api/publish/retry', {
+      method: 'POST',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({})
+    });
+    assert.equal(adminRetry.status, 200, 'Admin must be allowed to call /api/publish/retry under Multi-User Auth');
+
+    const adminTplSave = await apiJson('/api/templates/qa-site-1', {
+      method: 'PUT',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({ home_grid_limit: 6 })
+    });
+    assert.equal(adminTplSave.status, 200, 'Admin must be allowed to call PUT /api/templates/:id under Multi-User Auth');
+
+    // 12. IMP-03 Regression: SQLi column injection & protected field override via PATCH must be blocked/ignored
+    const sqliPatch = await apiJson<{ article: { publish_status: string; title: string } }>(
+      `/api/websites/qa-site-1/articles/${encodeURIComponent(edArt.data.article.article_id)}`,
+      {
+        method: 'PATCH',
+        headers: { 'X-PostCMS-Session': adminToken },
+        body: JSON.stringify({
+          title: 'Safe Updated Title',
+          publish_status: 'PUBLISHED',
+          "title = 'HACKED' --": 'evil'
+        })
+      }
+    );
+    assert.equal(sqliPatch.status, 200);
+    assert.equal(sqliPatch.data.article.title, 'Safe Updated Title');
+    assert.notEqual(sqliPatch.data.article.publish_status, 'PUBLISHED', 'PATCH must not allow forging publish_status');
+
+    // 13. IMP-03 Regression: Cross-origin CSRF Origin header MUST be blocked with 403
+    const csrfRes = await apiJson('/api/auth/status', {
+      headers: { Origin: 'https://evil-attacker.example.com' }
+    });
+    assert.equal(csrfRes.status, 403, 'Cross-origin request must be blocked with 403 CSRF_FORBIDDEN');
   });
 });

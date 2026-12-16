@@ -62,6 +62,7 @@ import {
   purgeWebsiteCache,
   rebuildWebsite,
   reconcileBunnyPublishedArticles,
+  recoverStuckJobs,
   removeBunnyCustomDomain,
   retryFailedJobs,
   syncAllBunnySitesStatus,
@@ -152,7 +153,39 @@ const PUBLIC_API_PATHS = new Set([
   '/api/auth/logout'
 ]);
 
+const loginAttempts = new Map<string, number[]>();
+
+function checkLoginRateLimit(key: string): void {
+  const now = Date.now();
+  const recent = (loginAttempts.get(key) || []).filter((ts) => now - ts < 60_000);
+  if (recent.length >= 5) {
+    throw new Error('[RATE_LIMITED] Quá nhiều lần đăng nhập sai. Vui lòng thử lại sau 1 phút.');
+  }
+  loginAttempts.set(key, recent);
+}
+
+function recordFailedLogin(key: string): void {
+  const now = Date.now();
+  const recent = (loginAttempts.get(key) || []).filter((ts) => now - ts < 60_000);
+  recent.push(now);
+  loginAttempts.set(key, recent);
+}
+
 app.use('/api/*', async (c, next) => {
+  // Strict Origin/CSRF protection for local server (blocks malicious web pages calling 127.0.0.1)
+  const origin = c.req.header('origin');
+  if (origin) {
+    try {
+      const o = new URL(origin);
+      const isLocalOrigin = o.hostname === '127.0.0.1' || o.hostname === 'localhost';
+      if (!isLocalOrigin) {
+        return c.json({ ok: false, error: '[CSRF_FORBIDDEN] Chặn yêu cầu cross-origin không hợp lệ.' }, 403);
+      }
+    } catch {
+      return c.json({ ok: false, error: '[CSRF_FORBIDDEN] Header Origin không hợp lệ.' }, 403);
+    }
+  }
+
   const token = extractSessionToken(c);
   const user = token ? getSessionUser(token) : null;
   c.set('user', user);
@@ -197,7 +230,11 @@ function assertWebsiteAccess(user: PublicUser | null, websiteId: string): void {
 }
 
 app.onError((err, c) => {
-  const status = err.message?.includes('[RBAC_FORBIDDEN]') ? 403 : 400;
+  const status = err.message?.includes('[RBAC_FORBIDDEN]')
+    ? 403
+    : err.message?.includes('[RATE_LIMITED]')
+      ? 429
+      : 400;
   return c.json({ ok: false, error: err.message || 'Unexpected server error' }, status);
 });
 
@@ -231,7 +268,17 @@ app.post('/api/auth/bootstrap', async (c) => {
 
 app.post('/api/auth/login', async (c) => {
   const body = (await c.req.json()) as { email: string; password: string };
-  const { token, user } = loginWithPassword(body.email || '', body.password || '', c.req.header('user-agent') || '');
+  const rateKey = (body.email || 'unknown').trim().toLowerCase();
+  checkLoginRateLimit(rateKey);
+  let loginRes: { token: string; user: PublicUser };
+  try {
+    loginRes = loginWithPassword(body.email || '', body.password || '', c.req.header('user-agent') || '');
+  } catch (err) {
+    recordFailedLogin(rateKey);
+    throw err;
+  }
+  loginAttempts.delete(rateKey);
+  const { token, user } = loginRes;
   setSessionCookie(c, token);
   recordAuditLog({
     actor: user,
@@ -411,13 +458,13 @@ app.get('/api/app/update/status', (c) => {
 });
 
 app.post('/api/app/update/apply', async (c) => {
-  assertAdmin('Cập nhật ứng dụng PostCMS');
+  assertAdmin('Cập nhật ứng dụng PostCMS', c.get('user'));
   const job = await applyAppUpdateInApp();
   return c.json({ ok: job.state !== 'error', job, ...(job.error ? { error: job.error } : {}) });
 });
 
 app.post('/api/app/restart', (c) => {
-  assertAdmin('Khởi động lại ứng dụng PostCMS');
+  assertAdmin('Khởi động lại ứng dụng PostCMS', c.get('user'));
   const res = triggerAppRestart();
   return c.json({ ok: true, ...res });
 });
@@ -432,13 +479,13 @@ app.post('/api/d1-sync/sync', async (c) => {
 });
 
 app.post('/api/d1-sync/push-all', async (c) => {
-  assertAdmin('Đẩy toàn bộ dữ liệu lên Cloud D1');
+  assertAdmin('Đẩy toàn bộ dữ liệu lên Cloud D1', c.get('user'));
   const result = await pushAllLocalToD1();
   return c.json({ ok: true, ...result });
 });
 
 app.post('/api/workspace/invite-token', async (c) => {
-  assertAdmin('Tạo Mã mời Workspace');
+  assertAdmin('Tạo Mã mời Workspace', c.get('user'));
   const body = (await c.req.json().catch(() => ({}))) as {
     includeBunnyAccountKey?: boolean;
     includeAiKey?: boolean;
@@ -610,17 +657,19 @@ app.delete('/api/websites/:websiteId', async (c) => {
 });
 
 app.post('/api/websites/:websiteId/rebuild', async (c) => {
+  assertAdmin('Rebuild Website', c.get('user'), true);
   const res = await rebuildWebsite(c.req.param('websiteId'));
   return c.json({ ok: true, rebuild: res.rebuild });
 });
 
 app.post('/api/websites/:websiteId/purge-cache', async (c) => {
+  assertAdmin('Xóa Cache CDN', c.get('user'), true);
   const res = await purgeWebsiteCache(c.req.param('websiteId'));
   return c.json({ ok: true, purge: res });
 });
 
 app.post('/api/websites/:websiteId/provision-bunny', async (c) => {
-  assertAdmin('Khởi tạo Bunny tự động');
+  assertAdmin('Khởi tạo Bunny tự động', c.get('user'));
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json().catch(() => ({}))) as {
     zoneName?: string;
@@ -637,6 +686,7 @@ app.get('/api/websites/:websiteId/bunny/domains', async (c) => {
 });
 
 app.post('/api/websites/:websiteId/bunny/domains', async (c) => {
+  assertAdmin('Thêm Custom Domain Bunny', c.get('user'));
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json()) as {
     hostname: string;
@@ -652,6 +702,7 @@ app.post('/api/websites/:websiteId/bunny/domains', async (c) => {
 });
 
 app.delete('/api/websites/:websiteId/bunny/domains', async (c) => {
+  assertAdmin('Gỡ Custom Domain Bunny', c.get('user'));
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json()) as { hostname: string };
   const result = await removeBunnyCustomDomain(websiteId, body.hostname || '');
@@ -659,6 +710,7 @@ app.delete('/api/websites/:websiteId/bunny/domains', async (c) => {
 });
 
 app.post('/api/websites/:websiteId/bunny/domains/ssl', async (c) => {
+  assertAdmin('Cấu hình SSL Bunny', c.get('user'));
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json()) as { hostname: string; forceSsl: boolean; requestFreeCert?: boolean };
   const result = await updateBunnyDomainSsl(websiteId, body);
@@ -795,13 +847,62 @@ app.post('/api/websites/:websiteId/articles/manual', async (c) => {
   return c.json({ ok: true, article: getArticle(websiteId, articleId) });
 });
 
+const USER_EDITABLE_ARTICLE_FIELDS = new Set([
+  'source_url',
+  'source_name',
+  'source_type',
+  'rewrite_mode',
+  'rewrite_tone',
+  'rewrite_count',
+  'extracted_text',
+  'title',
+  'slug',
+  'excerpt',
+  'blocks_json',
+  'category',
+  'tags',
+  'author',
+  'source_attribution_json',
+  'editorial_status',
+  'seo_title',
+  'meta_description',
+  'focus_keyphrase',
+  'keyphrase_synonyms',
+  'canonical',
+  'robots_json',
+  'og_json',
+  'twitter_json',
+  'schema_type',
+  'breadcrumb_title',
+  'featured_image_path',
+  'original_image_url',
+  'image_filename',
+  'image_alt',
+  'image_caption',
+  'image_credit',
+  'candidate_images_json',
+  'publication_date',
+  'scheduled_at'
+]);
+
+function isPathInsideRoot(rootDir: string, targetPath: string): boolean {
+  const rel = path.relative(path.resolve(rootDir), path.resolve(targetPath));
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
 app.patch('/api/websites/:websiteId/articles/:articleId', async (c) => {
   const actor = c.get('user');
   const actorLabel = formatActorLabel(actor);
   const websiteId = c.req.param('websiteId');
   const articleId = c.req.param('articleId');
   const prev = getArticle(websiteId, articleId);
-  const fields = (await c.req.json()) as Partial<ArticleRecord>;
+  const rawFields = (await c.req.json()) as Record<string, unknown>;
+  const fields: Partial<ArticleRecord> = {};
+  for (const [k, v] of Object.entries(rawFields || {})) {
+    if (USER_EDITABLE_ARTICLE_FIELDS.has(k)) {
+      (fields as Record<string, unknown>)[k] = v;
+    }
+  }
   const canApprove = isAuthEnabled()
     ? actor?.role === 'admin' || actor?.role === 'chief_editor'
     : getWorkspaceRole() === 'admin';
@@ -932,13 +1033,14 @@ app.post('/api/publish/run', async (c) => {
 });
 
 app.post('/api/publish/retry', async (c) => {
-  assertAdmin('Thử lại các job xuất bản lỗi');
+  assertAdmin('Thử lại các job xuất bản lỗi', c.get('user'), true);
   const body = (await c.req.json().catch(() => ({}))) as { batchId?: string };
   const res = await retryFailedJobs(body.batchId);
   return c.json({ ok: true, result: res });
 });
 
 app.post('/api/publish/cancel', async (c) => {
+  assertAdmin('Hủy các job đang chờ', c.get('user'), true);
   const body = (await c.req.json().catch(() => ({}))) as { batchId?: string };
   const cancelled = cancelPendingJobs(body.batchId);
   return c.json({ ok: true, cancelled });
@@ -964,7 +1066,7 @@ app.post('/api/migration/scan', async (c) => {
 });
 
 app.post('/api/migration/execute', async (c) => {
-  assertAdmin('Thực thi WP / Static Migration');
+  assertAdmin('Thực thi WP / Static Migration', c.get('user'));
   const body = (await c.req.json()) as ExecuteMigrationRequest;
   const result = await executeMigration(body);
   return c.json({ ok: true, result });
@@ -981,7 +1083,7 @@ app.get('/api/templates/:websiteId', (c) => {
 });
 
 app.put('/api/templates/:websiteId', async (c) => {
-  assertAdmin('Lưu Template Website');
+  assertAdmin('Lưu Template Website', c.get('user'), true);
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json()) as Partial<WebsiteTemplateRecord>;
   const current = getWebsiteTemplate(websiteId);
@@ -1092,7 +1194,7 @@ app.post('/api/templates/:websiteId/build-local', async (c) => {
 });
 
 app.post('/api/templates/:websiteId/publish-bunny', async (c) => {
-  assertAdmin('Xuất bản Template lên Bunny Live');
+  assertAdmin('Xuất bản Template lên Bunny Live', c.get('user'), true);
   const res = await publishWebsiteTemplateToBunny(c.req.param('websiteId'));
   return c.json({ ok: true, result: res });
 });
@@ -1157,11 +1259,13 @@ app.post('/api/saved-templates', async (c) => {
 });
 
 app.delete('/api/saved-templates/:id', (c) => {
+  assertAdmin('Xóa mẫu trong Thư viện Template', c.get('user'));
   deleteSavedTemplate(c.req.param('id'));
   return c.json({ ok: true });
 });
 
 app.post('/api/websites/:websiteId/assign-template', async (c) => {
+  assertAdmin('Gán Template cho Website', c.get('user'), true);
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json()) as { templateId: string };
   const template = assignSavedTemplateToWebsite(websiteId, body.templateId);
@@ -1181,19 +1285,21 @@ app.post('/api/staticpress/discover', async (c) => {
 });
 
 app.post('/api/staticpress/export', async (c) => {
-  assertAdmin('Convert WP sang Static');
+  assertAdmin('Convert WP sang Static', c.get('user'));
   const body = (await c.req.json()) as StartExportRequest;
   const job = startStaticPressExport(body);
   return c.json({ ok: true, job });
 });
 
 app.post('/api/staticpress/bunny-upload', async (c) => {
+  assertAdmin('Upload Static lên Bunny', c.get('user'));
   const body = (await c.req.json()) as StartBunnyUploadRequest;
   const job = await startStaticPressBunnyUpload(body);
   return c.json({ ok: true, job });
 });
 
 app.post('/api/staticpress/bunny-download', async (c) => {
+  assertAdmin('Tải Static từ Bunny về Local', c.get('user'));
   const body = (await c.req.json()) as StartBunnyDownloadRequest;
   const job = await startStaticPressBunnyDownload(body);
   return c.json({ ok: true, job });
@@ -1248,7 +1354,7 @@ if (fs.existsSync(distDir)) {
     }
     const rel = reqPath.replace(/^\/+/, '');
     const candidate = path.resolve(distDir, rel);
-    if (rel && candidate.startsWith(distDir) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+    if (rel && isPathInsideRoot(distDir, candidate) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
       const ext = path.extname(candidate).toLowerCase();
       const body = fs.readFileSync(candidate);
       return c.body(body, 200, {
@@ -1282,6 +1388,10 @@ export async function startServer(preferredPort = Number(process.env.PORT || '30
     bound = await tryListen(0);
   }
 
+  const recovered = recoverStuckJobs();
+  if (recovered > 0) {
+    console.log(`[PostCMS] Recovered ${recovered} stuck publish job(s) from previous shutdown.`);
+  }
   startD1RealtimeSyncLoop();
   startScheduledPublishLoop();
   // Auto-sync live Bunny Pull Zone domain & SSL status in background on startup (if Bunny Account API Key is configured)

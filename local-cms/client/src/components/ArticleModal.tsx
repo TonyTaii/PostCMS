@@ -25,6 +25,7 @@ import type { ArticleRecord } from '../../../server/types.js';
 import { REWRITE_TONES, slugify } from '../../../server/types.js';
 import { api } from '../api.js';
 import { SmartAlert } from './SmartAlert.js';
+import { ConfirmDialog, type ConfirmDialogState } from './ui/index.js';
 
 interface Props {
   article: ArticleRecord;
@@ -48,10 +49,92 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
   const [templatePreviewHtml, setTemplatePreviewHtml] = useState<string>('');
   const [templatePreviewLoading, setTemplatePreviewLoading] = useState<boolean>(false);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
+  const [recoverableDraft, setRecoverableDraft] = useState<{ savedAt: string; form: ArticleRecord } | null>(null);
+
+  const draftStorageKey = `postcms_draft_${article.website_id}_${article.article_id || 'new'}`;
 
   const isUnsavedNew = !form.article_id;
   const isPublishedLive = form.publish_status === 'PUBLISHED' || form.editorial_status === 'published';
   const hasUnpublishedEdits = isPublishedLive && (hasUnsaved || form.editorial_status !== 'published');
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(draftStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { savedAt?: string; form?: ArticleRecord };
+        if (parsed?.form && parsed.savedAt && (parsed.form.title !== article.title || parsed.form.blocks_json !== article.blocks_json)) {
+          setRecoverableDraft({ savedAt: parsed.savedAt, form: parsed.form });
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [draftStorageKey]);
+
+  // Auto-save unsaved edits every 5s into localStorage so accidental closes/crashes never lose writing
+  useEffect(() => {
+    if (!hasUnsaved) return;
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem(draftStorageKey, JSON.stringify({ savedAt: new Date().toISOString(), form }));
+      } catch {
+        // ignore quota error
+      }
+    }, 5000);
+    return () => clearTimeout(t);
+  }, [form, hasUnsaved, draftStorageKey]);
+
+  // Warn browser tab close when unsaved
+  useEffect(() => {
+    if (!hasUnsaved) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasUnsaved]);
+
+  // Keyboard shortcuts: Ctrl+S / Cmd+S to save, Esc to close (with unsaved guard)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!busy) void saveChanges(false);
+      } else if (e.key === 'Escape' && !confirmDlg) {
+        e.preventDefault();
+        requestClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  function clearAutoSavedDraft() {
+    try {
+      localStorage.removeItem(draftStorageKey);
+    } catch {
+      // ignore
+    }
+    setRecoverableDraft(null);
+  }
+
+  function requestClose() {
+    if (hasUnsaved) {
+      setConfirmDlg({
+        title: 'Bạn có thay đổi chưa lưu',
+        description: 'Nội dung bạn vừa chỉnh sửa chưa được lưu vào cơ sở dữ liệu (đã có bản nháp tự động trong trình duyệt). Bạn có chắc muốn đóng cửa sổ biên tập?',
+        confirmLabel: 'Đóng không lưu',
+        tone: 'danger',
+        onConfirm: () => {
+          onClose();
+        }
+      });
+      return;
+    }
+    onClose();
+  }
 
   useEffect(() => {
     void api.getSettings().then((res) => {
@@ -392,6 +475,7 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
         // non-fatal
       }
       setHasUnsaved(false);
+      clearAutoSavedDraft();
       finalSaved = saved;
       return saved;
     });
@@ -632,13 +716,42 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
             </h2>
           </div>
           <button
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Đóng cửa sổ biên tập"
             className="rounded-xl bg-white/10 p-2 text-orange-100 transition hover:bg-white/20"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {recoverableDraft && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2 text-xs text-amber-900">
+            <span>
+              <strong>Phát hiện bản nháp tự động lưu</strong> lúc {new Date(recoverableDraft.savedAt).toLocaleTimeString('vi-VN')} (chưa lưu vào DB).
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setForm(recoverableDraft.form);
+                  setHasUnsaved(true);
+                  setRecoverableDraft(null);
+                  setMsg('Đã khôi phục bản nháp tự động lưu! Hãy bấm Lưu để ghi vào DB.');
+                }}
+                className="rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+              >
+                Khôi phục nháp
+              </button>
+              <button
+                type="button"
+                onClick={clearAutoSavedDraft}
+                className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-800"
+              >
+                Bỏ qua
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Data Completeness & Live Sync Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-orange-100 bg-[#FFFBF5] px-5 py-2 text-xs dark:border-[#3A2D28] dark:bg-[#211916]">
@@ -1566,6 +1679,7 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
           )}
         </div>
       </div>
+      <ConfirmDialog dialog={confirmDlg} onClose={() => setConfirmDlg(null)} />
     </div>
   );
 }

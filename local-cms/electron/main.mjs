@@ -142,6 +142,35 @@ async function createMainWindow() {
     return { action: 'deny' };
   });
 
+  mainWindow.on('close', (e) => {
+    if (!serverHandle) return;
+    e.preventDefault();
+    const port = serverHandle.port;
+    fetch(`http://127.0.0.1:${port}/api/publish/live-progress`)
+      .then((r) => r.json())
+      .then(async (data) => {
+        if (data?.progress?.active) {
+          const choice = await dialog.showMessageBox(mainWindow, {
+            type: 'warning',
+            buttons: ['Chờ xuất bản xong', 'Vẫn đóng ứng dụng'],
+            defaultId: 0,
+            cancelId: 0,
+            title: 'Đang xuất bản bài viết lên Web Live',
+            message: `PostCMS Studio đang chạy: ${data.progress.step || 'Publish Batch'} (${data.progress.progress || 0}%).`,
+            detail: 'Nếu đóng ngay lúc này, tiến trình xuất bản sẽ bị gián đoạn (lần mở sau app sẽ tự đánh dấu FAILED để bạn thử lại).'
+          });
+          if (choice.response === 1) {
+            mainWindow?.destroy();
+          }
+        } else {
+          mainWindow?.destroy();
+        }
+      })
+      .catch(() => {
+        mainWindow?.destroy();
+      });
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
