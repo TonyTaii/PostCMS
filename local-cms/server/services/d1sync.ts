@@ -21,7 +21,8 @@ import {
   type DbMutationEntityType,
   type DbMutationEvent
 } from '../db.js';
-import type { ArticleRecord, WebsiteRecord } from '../types.js';
+import type { ArticleRecord, AuditLogRecord, UserRecord, WebsiteRecord } from '../types.js';
+import { getUserRecordById, upsertAuditLogFromSync, upsertUserFromSync } from './auth.js';
 import { callPublisherWorker, computeArticleLiveUrl } from './publisher.js';
 
 interface RemoteSyncRecord {
@@ -156,6 +157,16 @@ function serializeEntityForPush(entityType: DbMutationEntityType, entityKey: str
   if (entityType === 'setting') {
     if (!isSharedSyncSetting(entityKey)) return null;
     return JSON.stringify({ key: entityKey, value: getSetting(entityKey) });
+  }
+  if (entityType === 'user') {
+    const u = getUserRecordById(entityKey);
+    return u ? JSON.stringify(u) : null;
+  }
+  if (entityType === 'audit_log') {
+    const row = db
+      .prepare('SELECT * FROM audit_logs WHERE log_id = ?')
+      .get(entityKey) as Record<string, unknown> | undefined;
+    return row ? JSON.stringify(row) : null;
   }
   return null;
 }
@@ -308,6 +319,24 @@ function applyRemoteRecord(rec: RemoteSyncRecord): void {
     if (typeof parsed.value === 'string') {
       setSetting(rec.entity_key, parsed.value);
     }
+    return;
+  }
+
+  if (rec.entity_type === 'user') {
+    if (rec.deleted) {
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(rec.entity_key);
+      db.prepare('DELETE FROM users WHERE user_id = ?').run(rec.entity_key);
+      return;
+    }
+    const u = JSON.parse(rec.payload_json) as UserRecord;
+    if (u?.user_id) upsertUserFromSync(u);
+    return;
+  }
+
+  if (rec.entity_type === 'audit_log') {
+    if (rec.deleted) return;
+    const log = JSON.parse(rec.payload_json) as AuditLogRecord;
+    if (log?.log_id) upsertAuditLogFromSync(log);
   }
 }
 

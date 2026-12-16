@@ -606,4 +606,140 @@ describe('PostCMS Studio — Real-World QA Suite (Isolated Server & SQLite)', ()
     assert.ok(extracted.text.includes('hoàn thành đổ bê tông tầng 5'), 'Main content from Next.js Suspense container was missed');
     assert.ok(!extracted.text.includes('All rights reserved'), 'Footer noise leaked into main article text');
   });
+
+  test('TC-30: Multi-user Auth (Bootstrap -> Login -> Per-Website RBAC -> Viewer/Editor blocks -> Revoke -> Audit Log)', async () => {
+    // 1. Before bootstrap: authEnabled = false
+    const st0 = await apiJson<{ authEnabled: boolean; userCount: number }>('/api/auth/status');
+    assert.equal(st0.status, 200);
+    assert.equal(st0.data.authEnabled, false);
+
+    // 2. Bootstrap first Admin
+    const boot = await apiJson<{ ok: boolean; token: string; user: { user_id: string; role: string } }>('/api/auth/bootstrap', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'admin@postcms.test', displayName: 'Tai Admin', password: 'AdminPassword123' })
+    });
+    assert.equal(boot.status, 200);
+    assert.equal(boot.data.user.role, 'admin');
+    const adminToken = boot.data.token;
+    assert.ok(adminToken.length >= 32);
+
+    // 3. Unauthenticated request MUST now return 401 AUTH_REQUIRED
+    const unauth = await apiJson<{ ok: boolean; code?: string }>('/api/websites');
+    assert.equal(unauth.status, 401);
+    assert.equal(unauth.data.code, 'AUTH_REQUIRED');
+
+    // 4. Create second website qa-site-2 as Admin
+    const site2 = await apiJson<{ ok: boolean }>('/api/websites', {
+      method: 'POST',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({ website_id: 'qa-site-2', website_name: 'QA Site Two', domain: 'https://site2.test' })
+    });
+    assert.equal(site2.status, 200);
+
+    // 5. Create Editor scoped ONLY to qa-site-1, and Viewer scoped to qa-site-1
+    const edCreate = await apiJson<{ user: { user_id: string } }>('/api/users', {
+      method: 'POST',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({
+        email: 'editor1@postcms.test',
+        displayName: 'Minh Editor',
+        password: 'EditorPassword123',
+        role: 'editor',
+        allowedWebsites: ['qa-site-1']
+      })
+    });
+    assert.equal(edCreate.status, 200);
+    const editorUserId = edCreate.data.user.user_id;
+
+    const vwCreate = await apiJson<{ user: { user_id: string } }>('/api/users', {
+      method: 'POST',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({
+        email: 'viewer1@postcms.test',
+        displayName: 'Lan Viewer',
+        password: 'ViewerPassword123',
+        role: 'viewer',
+        allowedWebsites: ['qa-site-1']
+      })
+    });
+    assert.equal(vwCreate.status, 200);
+
+    // 6. Login as Editor -> can only see qa-site-1, blocked from qa-site-2, blocked from /api/users
+    const edLogin = await apiJson<{ token: string; user: { display_name: string } }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'editor1@postcms.test', password: 'EditorPassword123' })
+    });
+    assert.equal(edLogin.status, 200);
+    const edToken = edLogin.data.token;
+
+    const edSites = await apiJson<{ websites: Array<{ website_id: string }> }>('/api/websites', {
+      headers: { 'X-PostCMS-Session': edToken }
+    });
+    assert.equal(edSites.status, 200);
+    assert.deepEqual(
+      edSites.data.websites.map((w) => w.website_id),
+      ['qa-site-1'],
+      'Editor must only see allowed websites'
+    );
+
+    const edBlockedSite2 = await apiJson('/api/websites/qa-site-2/articles', {
+      headers: { 'X-PostCMS-Session': edToken }
+    });
+    assert.equal(edBlockedSite2.status, 403, 'Editor must be blocked from non-allowed website qa-site-2');
+
+    const edBlockedUsers = await apiJson('/api/users', {
+      headers: { 'X-PostCMS-Session': edToken }
+    });
+    assert.equal(edBlockedUsers.status, 403, 'Editor must be blocked from user management');
+
+    // 7. Editor creates an article on qa-site-1 -> created_by & updated_by stamped with Minh Editor
+    const edArt = await apiJson<{ article: { article_id: string; created_by?: string; updated_by?: string } }>(
+      '/api/websites/qa-site-1/articles/manual',
+      {
+        method: 'POST',
+        headers: { 'X-PostCMS-Session': edToken },
+        body: JSON.stringify({ title: 'Bài viết của Minh Editor' })
+      }
+    );
+    assert.equal(edArt.status, 200);
+    assert.ok(edArt.data.article.created_by?.includes('Minh Editor'), 'created_by must record Minh Editor');
+    assert.ok(edArt.data.article.updated_by?.includes('Minh Editor'), 'updated_by must record Minh Editor');
+
+    // 8. Viewer can read qa-site-1 articles, but is blocked from creating/editing
+    const vwLogin = await apiJson<{ token: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'viewer1@postcms.test', password: 'ViewerPassword123' })
+    });
+    assert.equal(vwLogin.status, 200);
+    const vwRead = await apiJson('/api/websites/qa-site-1/articles', {
+      headers: { 'X-PostCMS-Session': vwLogin.data.token }
+    });
+    assert.equal(vwRead.status, 200);
+    const vwWrite = await apiJson('/api/websites/qa-site-1/articles/manual', {
+      method: 'POST',
+      headers: { 'X-PostCMS-Session': vwLogin.data.token },
+      body: JSON.stringify({ title: 'Viewer should not write' })
+    });
+    assert.equal(vwWrite.status, 403, 'Viewer must be blocked from all write operations');
+
+    // 9. Admin disables Editor -> Editor session is IMMEDIATELY invalidated (401)
+    const disableRes = await apiJson('/api/users/' + encodeURIComponent(editorUserId), {
+      method: 'PATCH',
+      headers: { 'X-PostCMS-Session': adminToken },
+      body: JSON.stringify({ status: 'disabled' })
+    });
+    assert.equal(disableRes.status, 200);
+    const edAfterDisable = await apiJson('/api/websites', {
+      headers: { 'X-PostCMS-Session': edToken }
+    });
+    assert.equal(edAfterDisable.status, 401, 'Disabled user session must be revoked immediately');
+
+    // 10. Audit Logs recorded all actions with actor identity
+    const audit = await apiJson<{ logs: Array<{ action: string; actor_email: string; summary: string }> }>('/api/audit-logs', {
+      headers: { 'X-PostCMS-Session': adminToken }
+    });
+    assert.equal(audit.status, 200);
+    assert.ok(audit.data.logs.some((l) => l.action === 'article.create' && l.actor_email === 'editor1@postcms.test'));
+    assert.ok(audit.data.logs.some((l) => l.action === 'user.update' && l.actor_email === 'admin@postcms.test'));
+  });
 });

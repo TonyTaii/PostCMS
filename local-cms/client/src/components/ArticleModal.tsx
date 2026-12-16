@@ -672,6 +672,15 @@ export function ArticleModal({ article, isAdmin = true, onPublishNow, onClose, o
           </button>
         </div>
 
+        {(form.created_by || form.updated_by || form.approved_by || form.published_by) && (
+          <div className="flex flex-wrap items-center gap-3 border-b border-orange-100/80 bg-white/70 px-5 py-1.5 text-[11px] text-[#8A6450] dark:border-[#3A2D28] dark:bg-[#1C1614] dark:text-orange-200/70">
+            {form.created_by && <span>Tạo bởi: <strong className="text-[#2D1B12] dark:text-orange-100">{form.created_by}</strong></span>}
+            {form.updated_by && <span>· Sửa cuối: <strong className="text-[#2D1B12] dark:text-orange-100">{form.updated_by}</strong></span>}
+            {form.approved_by && <span>· Duyệt: <strong className="text-emerald-700 dark:text-emerald-300">{form.approved_by}</strong></span>}
+            {form.published_by && <span>· Xuất bản: <strong className="text-sky-700 dark:text-sky-300">{form.published_by}</strong></span>}
+          </div>
+        )}
+
         {/* Unified AI Toolbar (Rewrite Mode & Tone live here instead of above Title!) + Save & Publish */}
         <div className="flex flex-wrap items-center gap-2 border-b-2 border-orange-100 bg-orange-50/50 px-5 py-2.5 text-xs dark:border-[#3A2D28] dark:bg-[#1E1714]">
           <div className="flex flex-wrap items-center gap-1.5">

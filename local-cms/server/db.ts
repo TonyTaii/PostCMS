@@ -206,6 +206,46 @@ CREATE TABLE IF NOT EXISTS sync_outbox (
   dirty_version INTEGER NOT NULL DEFAULT 1,
   updated_at TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS users (
+  user_id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'editor',
+  allowed_websites_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT '',
+  last_login_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT '',
+  expires_at TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  log_id TEXT PRIMARY KEY,
+  actor_id TEXT NOT NULL DEFAULT '',
+  actor_name TEXT NOT NULL DEFAULT '',
+  actor_email TEXT NOT NULL DEFAULT '',
+  actor_role TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL DEFAULT '',
+  entity_id TEXT NOT NULL DEFAULT '',
+  website_id TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  changes_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_website ON audit_logs(website_id, created_at DESC);
 `);
 
 // Safe schema upgrade for existing local cms.db
@@ -238,15 +278,23 @@ try {
 } catch {
   // Column already exists
 }
-try {
-  db.exec("ALTER TABLE articles ADD COLUMN scheduled_at TEXT NOT NULL DEFAULT '';");
-} catch {
-  // Column already exists
+for (const addl of [
+  "ALTER TABLE articles ADD COLUMN scheduled_at TEXT NOT NULL DEFAULT '';",
+  "ALTER TABLE articles ADD COLUMN created_by TEXT NOT NULL DEFAULT '';",
+  "ALTER TABLE articles ADD COLUMN updated_by TEXT NOT NULL DEFAULT '';",
+  "ALTER TABLE articles ADD COLUMN approved_by TEXT NOT NULL DEFAULT '';",
+  "ALTER TABLE articles ADD COLUMN published_by TEXT NOT NULL DEFAULT '';"
+]) {
+  try {
+    db.exec(addl);
+  } catch {
+    // Column already exists
+  }
 }
 
 // Fresh installations start clean (no auto-seeded dummy sites that could pollute team D1 sync).
 
-export type DbMutationEntityType = 'website' | 'article' | 'website_template' | 'saved_template' | 'setting';
+export type DbMutationEntityType = 'website' | 'article' | 'website_template' | 'saved_template' | 'setting' | 'user' | 'audit_log';
 
 export interface DbMutationEvent {
   entityType: DbMutationEntityType;
@@ -563,7 +611,11 @@ export function upsertArticleFull(article: ArticleRecord): void {
     'published_url',
     'content_hash',
     'last_publish_error',
-    'last_job_id'
+    'last_job_id',
+    'created_by',
+    'updated_by',
+    'approved_by',
+    'published_by'
   ] as const;
 
   const placeholders = cols.map(() => '?').join(', ');

@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   LayoutTemplate,
   ListChecks,
+  LogOut,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -25,22 +26,25 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Users,
   Zap
 } from 'lucide-react';
-import type { ArticleRecord, PublishBatchRecord, PublishLogRecord, PublishQueueRecord } from '../../server/types.js';
+import type { ArticleRecord, PublicUser, PublishBatchRecord, PublishLogRecord, PublishQueueRecord } from '../../server/types.js';
 import { REWRITE_TONES } from '../../server/types.js';
 import { api, type WebsiteWithStats } from './api.js';
 import { ArticleModal } from './components/ArticleModal.js';
+import { LoginScreen } from './components/LoginScreen.js';
 import { MigrationView } from './components/MigrationView.js';
 import { OnboardingWizard } from './components/OnboardingWizard.js';
 import { SettingsView } from './components/SettingsView.js';
 import { SmartAlert } from './components/SmartAlert.js';
 import { StaticPressView } from './components/StaticPressView.js';
+import { TeamAuditView } from './components/TeamAuditView.js';
 import { TemplateStudioView } from './components/TemplateStudioView.js';
 import { ConfirmDialog, type ConfirmDialogState } from './components/ui/index.js';
 import { WebsitesView } from './components/WebsitesView.js';
 
-type NavView = 'dashboard' | 'project' | 'websites' | 'staticpress' | 'templates' | 'migration' | 'batches' | 'logs' | 'settings';
+type NavView = 'dashboard' | 'project' | 'websites' | 'staticpress' | 'templates' | 'migration' | 'batches' | 'logs' | 'team_audit' | 'settings';
 type StatusFilter = 'all' | 'draft' | 'in_review' | 'approved' | 'published' | 'scheduled' | 'error';
 type SortBy = 'newest' | 'oldest' | 'errors_first' | 'title_asc';
 const ARTICLES_PAGE_SIZE = 50;
@@ -76,7 +80,12 @@ export function App() {
   const onboardingCheckedRef = useRef(false);
   const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogState | null>(null);
   const [workspaceRole, setWorkspaceRole] = useState<'admin' | 'editor'>('admin');
-  const isAdmin = workspaceRole === 'admin';
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
+  const isAdmin = authEnabled
+    ? currentUser?.role === 'admin' || currentUser?.role === 'chief_editor'
+    : workspaceRole === 'admin';
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light'
   );
@@ -155,6 +164,34 @@ export function App() {
       .then((res) => setAppUpdate(res.info))
       .catch(() => {});
   }, [loadWebsites]);
+
+  const refreshAuthStatus = useCallback(async () => {
+    try {
+      const res = await api.getAuthStatus();
+      setAuthEnabled(res.authEnabled);
+      setCurrentUser(res.user);
+    } catch {
+      // non-fatal
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAuthStatus();
+    const onAuthReq = () => {
+      setAuthEnabled(true);
+      setCurrentUser(null);
+    };
+    window.addEventListener('postcms-auth-required', onAuthReq);
+    return () => window.removeEventListener('postcms-auth-required', onAuthReq);
+  }, [refreshAuthStatus]);
+
+  async function handleLogout() {
+    await api.logout();
+    setCurrentUser(null);
+    setView('dashboard');
+  }
 
   // Poll D1 Realtime Sync status every 10s (local memory read, 0 D1 cost); auto-refresh UI when remote changes arrive
   useEffect(() => {
@@ -668,6 +705,17 @@ export function App() {
     .map((s) => s.trim())
     .filter(Boolean).length;
 
+  if (authChecked && authEnabled && !currentUser) {
+    return (
+      <LoginScreen
+        onLoggedIn={(u) => {
+          setCurrentUser(u);
+          void loadWebsites();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex h-screen overflow-hidden bg-[#FFF7ED] text-[#2D1B12] transition-colors duration-200 dark:bg-[#1A1412] dark:text-[#FFF5EB]">
       {/* Claymorphism Sidebar */}
@@ -745,6 +793,7 @@ export function App() {
           )}
           <NavBtn collapsed={sidebarCollapsed} active={view === 'batches'} onClick={() => setView('batches')} icon={<ListChecks className="h-4 w-4 shrink-0" />} label="Publish Queue" />
           <NavBtn collapsed={sidebarCollapsed} active={view === 'logs'} onClick={() => setView('logs')} icon={<ScrollText className="h-4 w-4 shrink-0" />} label="Lịch sử Publish" />
+          <NavBtn collapsed={sidebarCollapsed} active={view === 'team_audit'} onClick={() => setView('team_audit')} icon={<Users className="h-4 w-4 shrink-0" />} label="Users & Nhật ký" />
           <NavBtn collapsed={sidebarCollapsed} active={view === 'settings'} onClick={() => setView('settings')} icon={<Settings className="h-4 w-4 shrink-0" />} label="Cài đặt & Keys" />
 
           {!sidebarCollapsed && (
@@ -941,7 +990,9 @@ export function App() {
                             ? 'Publish Queue'
                             : view === 'logs'
                               ? 'Lịch sử Publish'
-                              : 'Cài đặt & Keys'}
+                              : view === 'team_audit'
+                                ? 'Users & Nhật ký thao tác'
+                                : 'Cài đặt & Keys'}
             </span>
             {view === 'project' && activeSite && (
               <span className="clay-pill hidden border-orange-200 bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-orange-700 sm:inline-block">
@@ -999,10 +1050,23 @@ export function App() {
                   ? 'border-orange-300 bg-orange-50 text-orange-800'
                   : 'border-amber-300 bg-amber-50 text-amber-800'
               }`}
+              title={currentUser ? `${currentUser.display_name} (${currentUser.email})` : undefined}
             >
               {isAdmin ? <Crown className="h-3.5 w-3.5" /> : <PenLine className="h-3.5 w-3.5" />}
-              {isAdmin ? 'Admin' : 'Editor'}
+              {currentUser ? `${currentUser.display_name} · ${currentUser.role}` : isAdmin ? 'Admin' : 'Editor'}
             </span>
+
+            {authEnabled && currentUser && (
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                title="Đăng xuất tài khoản"
+                className="clay-btn clay-btn-soft px-2.5 py-1.5 text-[11px]"
+              >
+                <LogOut className="h-3.5 w-3.5 text-rose-600" />
+                <span className="hidden sm:inline">Đăng xuất</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -2467,6 +2531,18 @@ export function App() {
               </div>
             );
           })()}
+
+          {view === 'team_audit' && (
+            <TeamAuditView
+              websites={websites}
+              authEnabled={authEnabled}
+              currentUser={currentUser}
+              onAuthChanged={async () => {
+                await refreshAuthStatus();
+                await loadWebsites();
+              }}
+            />
+          )}
 
           {view === 'settings' && <SettingsView />}
         </div>

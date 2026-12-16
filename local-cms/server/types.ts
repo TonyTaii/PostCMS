@@ -56,6 +56,47 @@ export interface WebsiteRecord {
 }
 
 export type WorkspaceRole = 'admin' | 'editor';
+export type UserRole = 'admin' | 'chief_editor' | 'editor' | 'viewer';
+
+export interface UserRecord {
+  user_id: string;
+  email: string;
+  display_name: string;
+  password_hash: string;
+  role: UserRole;
+  allowed_websites_json: string;
+  status: 'active' | 'disabled';
+  created_at: string;
+  updated_at: string;
+  last_login_at: string;
+}
+
+export interface PublicUser {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: UserRole;
+  allowed_websites: string[];
+  status: 'active' | 'disabled';
+  created_at: string;
+  updated_at: string;
+  last_login_at: string;
+}
+
+export interface AuditLogRecord {
+  log_id: string;
+  actor_id: string;
+  actor_name: string;
+  actor_email: string;
+  actor_role: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  website_id: string;
+  summary: string;
+  changes_json: string;
+  created_at: string;
+}
 
 export interface ArticleRecord {
   id: number;
@@ -112,6 +153,10 @@ export interface ArticleRecord {
   content_hash: string;
   last_publish_error: string;
   last_job_id: string;
+  created_by?: string;
+  updated_by?: string;
+  approved_by?: string;
+  published_by?: string;
 }
 
 export interface PublishBatchRecord {

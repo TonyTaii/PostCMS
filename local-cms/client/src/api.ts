@@ -1,10 +1,13 @@
 import type { CrawlTemplateRequest, CrawlTemplateResult } from '../../server/services/templateCrawler.js';
 import type {
   ArticleRecord,
+  AuditLogRecord,
   PublicSettings,
+  PublicUser,
   PublishBatchRecord,
   PublishLogRecord,
   PublishQueueRecord,
+  UserRole,
   WebsiteRecord
 } from '../../server/types.js';
 import type {
@@ -47,19 +50,49 @@ export interface WebsiteWithStats extends WebsiteRecord {
   stats: { total: number; published: number; approved: number; errors: number };
 }
 
+const SESSION_STORAGE_KEY = 'postcms_session_token';
+
+export function getStoredSessionToken(): string {
+  try {
+    return localStorage.getItem(SESSION_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredSessionToken(token: string): void {
+  try {
+    if (token) localStorage.setItem(SESSION_STORAGE_KEY, token);
+    else localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const token = getStoredSessionToken();
+  const baseHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) baseHeaders['X-PostCMS-Session'] = token;
   const resp = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
-    ...init
+    credentials: 'same-origin',
+    ...init,
+    headers: {
+      ...baseHeaders,
+      ...(init?.headers ? (init.headers as Record<string, string>) : {})
+    }
   });
   const text = await resp.text();
-  let data: ({ ok?: boolean; error?: string } & T) | null = null;
+  let data: ({ ok?: boolean; error?: string; code?: string } & T) | null = null;
   try {
-    data = JSON.parse(text) as { ok?: boolean; error?: string } & T;
+    data = JSON.parse(text) as { ok?: boolean; error?: string; code?: string } & T;
   } catch {
     throw new Error(
       `HTTP ${resp.status}: ${text.slice(0, 120) || 'Phản hồi không phải JSON'} (nếu vừa cập nhật app, hãy khởi động lại server local-cms)`
     );
+  }
+  if (resp.status === 401 && data.code === 'AUTH_REQUIRED') {
+    setStoredSessionToken('');
+    window.dispatchEvent(new CustomEvent('postcms-auth-required'));
   }
   if (!resp.ok || data.ok === false) {
     throw new Error(data.error || `HTTP ${resp.status}`);
@@ -68,6 +101,66 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getAuthStatus: () =>
+    req<{ authEnabled: boolean; userCount: number; user: PublicUser | null }>('/api/auth/status'),
+  bootstrapAdmin: async (payload: { email: string; displayName: string; password: string }) => {
+    const res = await req<{ token: string; user: PublicUser }>('/api/auth/bootstrap', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    if (res.token) setStoredSessionToken(res.token);
+    return res;
+  },
+  login: async (payload: { email: string; password: string }) => {
+    const res = await req<{ token: string; user: PublicUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    if (res.token) setStoredSessionToken(res.token);
+    return res;
+  },
+  logout: async () => {
+    try {
+      await req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+    } finally {
+      setStoredSessionToken('');
+    }
+  },
+  listUsers: () => req<{ users: PublicUser[] }>('/api/users'),
+  createUser: (payload: {
+    email: string;
+    displayName: string;
+    password: string;
+    role: UserRole;
+    allowedWebsites?: string[];
+  }) => req<{ user: PublicUser }>('/api/users', { method: 'POST', body: JSON.stringify(payload) }),
+  updateUser: (
+    userId: string,
+    payload: {
+      displayName?: string;
+      role?: UserRole;
+      allowedWebsites?: string[];
+      status?: 'active' | 'disabled';
+      password?: string;
+    }
+  ) =>
+    req<{ user: PublicUser }>(`/api/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }),
+  deleteUser: (userId: string) =>
+    req<{ ok: boolean }>(`/api/users/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
+  listAuditLogs: (params?: { actorId?: string; websiteId?: string; action?: string; search?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.actorId) qs.set('actorId', params.actorId);
+    if (params?.websiteId) qs.set('websiteId', params.websiteId);
+    if (params?.action) qs.set('action', params.action);
+    if (params?.search) qs.set('search', params.search);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return req<{ logs: AuditLogRecord[] }>(`/api/audit-logs${suffix}`);
+  },
+
   getSettings: () => req<{ settings: PublicSettings }>('/api/settings'),
   checkAppUpdate: (refresh = false) =>
     req<{

@@ -110,15 +110,89 @@ import {
   type WebsiteTemplateRecord
 } from './services/templates.js';
 import { buildUniversalJson, validateArticle } from './services/universal.js';
-import { slugify, type ArticleRecord, type WebsiteRecord } from './types.js';
+import {
+  bootstrapFirstAdmin,
+  canAccessWebsite,
+  countUsers,
+  createUser,
+  deleteUser,
+  formatActorLabel,
+  getSessionUser,
+  isAuthEnabled,
+  listAuditLogs,
+  listUsers,
+  loginWithPassword,
+  logoutSession,
+  recordAuditLog,
+  updateUser
+} from './services/auth.js';
+import { slugify, type ArticleRecord, type PublicUser, type UserRole, type WebsiteRecord } from './types.js';
 
-const app = new Hono();
+const app = new Hono<{ Variables: { user: PublicUser | null } }>();
 
-function assertAdmin(actionLabel?: string): void {
+function extractSessionToken(c: { req: { header: (name: string) => string | undefined } }): string {
+  const hdr = c.req.header('x-postcms-session');
+  if (hdr && hdr.trim()) return hdr.trim();
+  const auth = c.req.header('authorization') || '';
+  if (auth.toLowerCase().startsWith('bearer ')) return auth.slice(7).trim();
+  const cookie = c.req.header('cookie') || '';
+  const match = cookie.match(/(?:^|;\s*)postcms_session=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : '';
+}
+
+function setSessionCookie(c: { header: (k: string, v: string) => void }, token: string, maxAgeSec = 30 * 24 * 3600): void {
+  c.header('Set-Cookie', `postcms_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`);
+}
+
+const PUBLIC_API_PATHS = new Set([
+  '/api/health',
+  '/api/auth/status',
+  '/api/auth/login',
+  '/api/auth/bootstrap',
+  '/api/auth/logout'
+]);
+
+app.use('/api/*', async (c, next) => {
+  const token = extractSessionToken(c);
+  const user = token ? getSessionUser(token) : null;
+  c.set('user', user);
+
+  const reqPath = new URL(c.req.url).pathname;
+  if (isAuthEnabled() && !PUBLIC_API_PATHS.has(reqPath)) {
+    if (!user) {
+      return c.json({ ok: false, code: 'AUTH_REQUIRED', error: 'Vui lòng đăng nhập để sử dụng PostCMS Studio.' }, 401);
+    }
+    const isReadOnlyPreview = c.req.method === 'POST' && /\/preview-draft\//.test(reqPath);
+    if (user.role === 'viewer' && c.req.method !== 'GET' && !isReadOnlyPreview) {
+      return c.json(
+        { ok: false, error: '[RBAC_FORBIDDEN] Tài khoản Chỉ xem (Viewer) không có quyền thay đổi dữ liệu.' },
+        403
+      );
+    }
+  }
+  await next();
+});
+
+function assertAdmin(actionLabel?: string, user?: PublicUser | null, allowChiefEditor = false): void {
+  if (isAuthEnabled()) {
+    const allowed: UserRole[] = allowChiefEditor ? ['admin', 'chief_editor'] : ['admin'];
+    if (!user || !allowed.includes(user.role)) {
+      throw new Error(
+        `[RBAC_FORBIDDEN] Tính năng ${actionLabel ? `"${actionLabel}" ` : ''}chỉ dành cho ${allowChiefEditor ? 'Admin / Trưởng ban biên tập' : 'Quản trị viên (Admin)'}.`
+      );
+    }
+    return;
+  }
   if (getWorkspaceRole() !== 'admin') {
     throw new Error(
       `[RBAC_FORBIDDEN] Tính năng ${actionLabel ? `"${actionLabel}" ` : ''}chỉ dành cho Quản trị viên (Admin). Máy này đang hoạt động ở vai trò Biên tập viên (Editor).`
     );
+  }
+}
+
+function assertWebsiteAccess(user: PublicUser | null, websiteId: string): void {
+  if (!canAccessWebsite(user, websiteId)) {
+    throw new Error(`[RBAC_FORBIDDEN] Tài khoản của bạn không được cấp quyền truy cập website "${websiteId}".`);
   }
 }
 
@@ -127,15 +201,158 @@ app.onError((err, c) => {
   return c.json({ ok: false, error: err.message || 'Unexpected server error' }, status);
 });
 
+// --- AUTH, USERS & AUDIT LOGS ---
+app.get('/api/auth/status', (c) => {
+  return c.json({
+    ok: true,
+    authEnabled: isAuthEnabled(),
+    userCount: countUsers(),
+    user: c.get('user')
+  });
+});
+
+app.post('/api/auth/bootstrap', async (c) => {
+  const body = (await c.req.json()) as { email: string; displayName: string; password: string };
+  const admin = bootstrapFirstAdmin(body);
+  const { token, user } = loginWithPassword(admin.email, body.password, c.req.header('user-agent') || '');
+  setSessionCookie(c, token);
+  recordAuditLog({
+    actor: user,
+    action: 'user.bootstrap_admin',
+    entityType: 'user',
+    entityId: user.user_id,
+    summary: `Khởi tạo tài khoản Quản trị viên đầu tiên: ${user.display_name} (${user.email})`
+  });
+  return c.json({ ok: true, token, user });
+});
+
+app.post('/api/auth/login', async (c) => {
+  const body = (await c.req.json()) as { email: string; password: string };
+  const { token, user } = loginWithPassword(body.email || '', body.password || '', c.req.header('user-agent') || '');
+  setSessionCookie(c, token);
+  recordAuditLog({
+    actor: user,
+    action: 'auth.login',
+    entityType: 'user',
+    entityId: user.user_id,
+    summary: `Đăng nhập hệ thống (${user.role})`
+  });
+  return c.json({ ok: true, token, user });
+});
+
+app.post('/api/auth/logout', (c) => {
+  const token = extractSessionToken(c);
+  const user = c.get('user');
+  if (token) logoutSession(token);
+  setSessionCookie(c, '', 0);
+  if (user) {
+    recordAuditLog({
+      actor: user,
+      action: 'auth.logout',
+      entityType: 'user',
+      entityId: user.user_id,
+      summary: 'Đăng xuất khỏi hệ thống'
+    });
+  }
+  return c.json({ ok: true });
+});
+
+app.get('/api/users', (c) => {
+  assertAdmin('Xem danh sách tài khoản', c.get('user'));
+  return c.json({ ok: true, users: listUsers() });
+});
+
+app.post('/api/users', async (c) => {
+  const actor = c.get('user');
+  assertAdmin('Tạo tài khoản mới', actor);
+  const body = (await c.req.json()) as {
+    email: string;
+    displayName: string;
+    password: string;
+    role: UserRole;
+    allowedWebsites?: string[];
+  };
+  const created = createUser(body);
+  recordAuditLog({
+    actor,
+    action: 'user.create',
+    entityType: 'user',
+    entityId: created.user_id,
+    summary: `Tạo user ${created.display_name} (${created.email}) · Vai trò: ${created.role}`,
+    changes: { role: created.role, allowed_websites: created.allowed_websites }
+  });
+  return c.json({ ok: true, user: created });
+});
+
+app.patch('/api/users/:userId', async (c) => {
+  const actor = c.get('user');
+  assertAdmin('Cập nhật phân quyền tài khoản', actor);
+  const userId = c.req.param('userId');
+  const body = (await c.req.json()) as {
+    displayName?: string;
+    role?: UserRole;
+    allowedWebsites?: string[];
+    status?: 'active' | 'disabled';
+    password?: string;
+  };
+  const updated = updateUser(userId, body);
+  recordAuditLog({
+    actor,
+    action: 'user.update',
+    entityType: 'user',
+    entityId: updated.user_id,
+    summary: `Cập nhật user ${updated.display_name} (${updated.email}) · Vai trò: ${updated.role} · Trạng thái: ${updated.status}`,
+    changes: {
+      role: updated.role,
+      status: updated.status,
+      allowed_websites: updated.allowed_websites,
+      passwordReset: Boolean(body.password)
+    }
+  });
+  return c.json({ ok: true, user: updated });
+});
+
+app.delete('/api/users/:userId', (c) => {
+  const actor = c.get('user');
+  assertAdmin('Xóa tài khoản', actor);
+  const userId = c.req.param('userId');
+  deleteUser(userId);
+  recordAuditLog({
+    actor,
+    action: 'user.delete',
+    entityType: 'user',
+    entityId: userId,
+    summary: `Xóa tài khoản ${userId}`
+  });
+  return c.json({ ok: true });
+});
+
+app.get('/api/audit-logs', (c) => {
+  const user = c.get('user');
+  const url = new URL(c.req.url);
+  const actorId = url.searchParams.get('actorId') || undefined;
+  const websiteId = url.searchParams.get('websiteId') || undefined;
+  const action = url.searchParams.get('action') || undefined;
+  const search = url.searchParams.get('search') || undefined;
+  const limit = Number(url.searchParams.get('limit') || '200');
+  let logs = listAuditLogs({ actorId, websiteId, action, search, limit });
+  if (user && user.role !== 'admin' && user.allowed_websites.length > 0) {
+    const allowed = new Set(user.allowed_websites);
+    logs = logs.filter((l) => !l.website_id || allowed.has(l.website_id));
+  }
+  return c.json({ ok: true, logs });
+});
+
 // --- SETTINGS ---
 app.get('/api/settings', (c) => c.json({ ok: true, settings: getPublicSettings() }));
 
 app.post('/api/settings', async (c) => {
+  const actor = c.get('user');
   const body = (await c.req.json()) as Record<string, unknown>;
-  const isAdminRole = getWorkspaceRole() === 'admin';
+  const isAdminRole = isAuthEnabled() ? actor?.role === 'admin' : getWorkspaceRole() === 'admin';
   const hasAdminKeys = Object.keys(body).some((k) => k !== 'authors');
   if (!isAdminRole && hasAdminKeys) {
-    assertAdmin('Thay đổi cấu hình hệ thống & khóa bảo mật');
+    assertAdmin('Thay đổi cấu hình hệ thống & khóa bảo mật', actor);
   }
   const map: Record<string, string> = {
     aiProvider: 'AI_PROVIDER',
@@ -246,8 +463,19 @@ app.get('/api/worker/health', async (c) => {
 });
 
 // --- WEBSITES ---
+app.use('/api/websites/:websiteId/*', async (c, next) => {
+  const websiteId = c.req.param('websiteId');
+  if (websiteId && websiteId !== 'sync-bunny-all') {
+    assertWebsiteAccess(c.get('user'), websiteId);
+  }
+  await next();
+});
+
 app.get('/api/websites', (c) => {
-  const sites = listWebsites().map((s) => {
+  const actor = c.get('user');
+  const sites = listWebsites()
+    .filter((s) => canAccessWebsite(actor, s.website_id))
+    .map((s) => {
     const articles = listArticles(s.website_id);
     const tplMeta = getWebsiteTemplateMeta(s.website_id);
     const wf = analyzeWebsiteTemplateWorkflow(s.website_id);
@@ -327,7 +555,8 @@ app.post('/api/websites/:websiteId/sync-bunny-live', async (c) => {
 });
 
 app.post('/api/websites', async (c) => {
-  assertAdmin('Lưu cấu hình Website');
+  const actor = c.get('user');
+  assertAdmin('Lưu cấu hình Website', actor);
   const body = (await c.req.json()) as WebsiteRecord & { bunny_storage_key?: string };
   const cleanId = (body.website_id || '').trim();
   if (!cleanId) throw new Error('Website ID là bắt buộc.');
@@ -339,6 +568,14 @@ app.post('/api/websites', async (c) => {
   }
   body.website_id = cleanId;
   upsertWebsite(body);
+  recordAuditLog({
+    actor,
+    action: 'website.save',
+    entityType: 'website',
+    entityId: cleanId,
+    websiteId: cleanId,
+    summary: `Lưu cấu hình website "${body.website_name || cleanId}" (${body.domain || ''})`
+  });
   const saved = getWebsite(body.website_id.trim())!;
 
   let workerSync: { synced: boolean; hasKey?: boolean; warning?: string } = { synced: false };
@@ -353,9 +590,18 @@ app.post('/api/websites', async (c) => {
 });
 
 app.delete('/api/websites/:websiteId', async (c) => {
-  assertAdmin('Xóa Website');
+  const actor = c.get('user');
+  assertAdmin('Xóa Website', actor);
   const id = c.req.param('websiteId');
   deleteWebsite(id);
+  recordAuditLog({
+    actor,
+    action: 'website.delete',
+    entityType: 'website',
+    entityId: id,
+    websiteId: id,
+    summary: `Xóa website "${id}"`
+  });
   await deleteWebsiteConfigOnWorker(id);
   return c.json({ ok: true });
 });
@@ -441,6 +687,8 @@ app.get('/api/websites/:websiteId/articles', (c) => {
 });
 
 app.post('/api/websites/:websiteId/articles/import', async (c) => {
+  const actor = c.get('user');
+  const actorLabel = formatActorLabel(actor);
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json()) as { urls: string[] };
   const settings = getPublicSettings();
@@ -455,8 +703,8 @@ app.post('/api/websites/:websiteId/articles/import', async (c) => {
     db.prepare(`
       INSERT INTO articles (
         article_id, website_id, source_url, source_name, source_type, date_added,
-        processing_status, rewrite_mode, rewrite_tone, author, editorial_status
-      ) VALUES (?, ?, ?, ?, 'article', ?, 'new', ?, ?, ?, 'draft')
+        processing_status, rewrite_mode, rewrite_tone, author, editorial_status, created_by, updated_by
+      ) VALUES (?, ?, ?, ?, 'article', ?, 'new', ?, ?, ?, 'draft', ?, ?)
     `).run(
       articleId,
       websiteId,
@@ -465,10 +713,22 @@ app.post('/api/websites/:websiteId/articles/import', async (c) => {
       new Date().toISOString(),
       settings.defaultRewriteMode,
       settings.editorialStyle,
-      settings.defaultAuthor
+      settings.defaultAuthor,
+      actorLabel,
+      actorLabel
     );
     emitDbMutation({ entityType: 'article', entityKey: `${websiteId}::${articleId}` });
     created.push(articleId);
+  }
+  if (created.length > 0) {
+    recordAuditLog({
+      actor,
+      action: 'article.import',
+      entityType: 'article',
+      entityId: created.join(', '),
+      websiteId,
+      summary: `Nhập ${created.length} URL bài viết vào ${websiteId}`
+    });
   }
   return c.json({ ok: true, created });
 });
@@ -484,6 +744,8 @@ app.get('/api/ai/usage', (c) => {
 });
 
 app.post('/api/websites/:websiteId/articles/manual', async (c) => {
+  const actor = c.get('user');
+  const actorLabel = formatActorLabel(actor);
   const websiteId = c.req.param('websiteId');
   const body = (await c.req.json().catch(() => ({}))) as Partial<ArticleRecord>;
   const settings = getPublicSettings();
@@ -492,8 +754,9 @@ app.post('/api/websites/:websiteId/articles/manual', async (c) => {
   db.prepare(`
     INSERT INTO articles (
       article_id, website_id, source_url, source_name, source_type, date_added,
-      processing_status, rewrite_mode, rewrite_tone, author, editorial_status, title, publication_date, modified_date
-    ) VALUES (?, ?, '', 'Manual', 'manual', ?, 'generated', ?, ?, ?, 'draft', ?, ?, ?)
+      processing_status, rewrite_mode, rewrite_tone, author, editorial_status, title, publication_date, modified_date,
+      created_by, updated_by
+    ) VALUES (?, ?, '', 'Manual', 'manual', ?, 'generated', ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
   `).run(
     articleId,
     websiteId,
@@ -503,7 +766,9 @@ app.post('/api/websites/:websiteId/articles/manual', async (c) => {
     (body.author || settings.defaultAuthor || 'Ban Biên Tập').trim(),
     (body.title || '').trim(),
     body.publication_date || now,
-    now
+    now,
+    actorLabel,
+    actorLabel
   );
   const { article_id: _a, website_id: _w, id: _id, ...rest } = body;
   const autoSlug = !String(rest.slug || '').trim() && String(body.title || '').trim() ? slugify(String(body.title)) : '';
@@ -512,22 +777,57 @@ app.post('/api/websites/:websiteId/articles/manual', async (c) => {
     ...(autoSlug ? { slug: autoSlug } : {})
   };
   if (Object.keys(mergedRest).length > 0) {
-    updateArticleFields(websiteId, articleId, { ...mergedRest, modified_date: now });
+    updateArticleFields(websiteId, articleId, { ...mergedRest, updated_by: actorLabel, modified_date: now });
   } else {
     emitDbMutation({ entityType: 'article', entityKey: `${websiteId}::${articleId}` });
   }
+  recordAuditLog({
+    actor,
+    action: 'article.create',
+    entityType: 'article',
+    entityId: articleId,
+    websiteId,
+    summary: `Tạo bài viết mới ${articleId}${body.title ? `: "${String(body.title).slice(0, 80)}"` : ''}`
+  });
   return c.json({ ok: true, article: getArticle(websiteId, articleId) });
 });
 
 app.patch('/api/websites/:websiteId/articles/:articleId', async (c) => {
+  const actor = c.get('user');
+  const actorLabel = formatActorLabel(actor);
   const websiteId = c.req.param('websiteId');
   const articleId = c.req.param('articleId');
+  const prev = getArticle(websiteId, articleId);
   const fields = (await c.req.json()) as Partial<ArticleRecord>;
-  if (getWorkspaceRole() !== 'admin' && fields.editorial_status === 'approved') {
+  const canApprove = isAuthEnabled()
+    ? actor?.role === 'admin' || actor?.role === 'chief_editor'
+    : getWorkspaceRole() === 'admin';
+  if (!canApprove && fields.editorial_status === 'approved') {
     // Editors submit articles to 'in_review' instead of self-approving for live publish
     fields.editorial_status = 'in_review';
   }
-  updateArticleFields(websiteId, articleId, { ...fields, modified_date: new Date().toISOString() });
+  const patch: Partial<ArticleRecord> = {
+    ...fields,
+    updated_by: actorLabel,
+    modified_date: new Date().toISOString()
+  };
+  if (fields.editorial_status === 'approved' && canApprove) {
+    patch.approved_by = actorLabel;
+  }
+  updateArticleFields(websiteId, articleId, patch);
+  const changedKeys = Object.keys(fields).filter((k) => k !== 'modified_date');
+  recordAuditLog({
+    actor,
+    action: fields.editorial_status === 'approved' && canApprove ? 'article.approve' : 'article.update',
+    entityType: 'article',
+    entityId: articleId,
+    websiteId,
+    summary:
+      fields.editorial_status === 'approved' && canApprove
+        ? `Duyệt bài ${articleId}${prev?.title ? `: "${prev.title.slice(0, 70)}"` : ''}`
+        : `Chỉnh sửa bài ${articleId} (${changedKeys.slice(0, 6).join(', ')})`,
+    changes: { fields: changedKeys }
+  });
   let scheduleSync: { synced: boolean; warning?: string } | undefined;
   if ('scheduled_at' in fields || 'editorial_status' in fields) {
     scheduleSync = await syncArticleScheduleToWorker(websiteId, articleId);
@@ -536,7 +836,19 @@ app.patch('/api/websites/:websiteId/articles/:articleId', async (c) => {
 });
 
 app.delete('/api/websites/:websiteId/articles/:articleId', (c) => {
-  deleteArticle(c.req.param('websiteId'), c.req.param('articleId'));
+  const actor = c.get('user');
+  const websiteId = c.req.param('websiteId');
+  const articleId = c.req.param('articleId');
+  const prev = getArticle(websiteId, articleId);
+  deleteArticle(websiteId, articleId);
+  recordAuditLog({
+    actor,
+    action: 'article.delete',
+    entityType: 'article',
+    entityId: articleId,
+    websiteId,
+    summary: `Xóa bài viết ${articleId}${prev?.title ? `: "${prev.title.slice(0, 70)}"` : ''}`
+  });
   return c.json({ ok: true });
 });
 
@@ -580,15 +892,37 @@ app.get('/api/websites/:websiteId/articles/:articleId/universal-json', (c) => {
 
 // --- BATCH PUBLISHING & LOGS ---
 app.post('/api/publish/batch', async (c) => {
-  assertAdmin('Xuất bản Web Live');
+  const actor = c.get('user');
+  assertAdmin('Xuất bản Web Live', actor, true);
   const body = (await c.req.json()) as { websiteId: string; articleIds: string[]; runImmediately?: boolean };
+  assertWebsiteAccess(actor, body.websiteId);
   const created = createBatch(body.websiteId, body.articleIds);
   const run = body.runImmediately !== false ? await processBatch(created.batchId) : null;
+  const actorLabel = formatActorLabel(actor);
+  for (const id of body.articleIds || []) {
+    try {
+      const a = getArticle(body.websiteId, id);
+      if (a && (a.publish_status === 'PUBLISHED' || a.editorial_status === 'published')) {
+        updateArticleFields(body.websiteId, id, { published_by: actorLabel });
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+  recordAuditLog({
+    actor,
+    action: 'publish.batch',
+    entityType: 'publish_batch',
+    entityId: created.batchId,
+    websiteId: body.websiteId,
+    summary: `Xuất bản ${created.queuedCount} bài lên Web Live (${body.websiteId})`,
+    changes: { articleIds: body.articleIds, succeeded: run?.succeeded ?? 0, failed: run?.failed ?? 0 }
+  });
   return c.json({ ok: true, created, run });
 });
 
 app.post('/api/publish/run', async (c) => {
-  assertAdmin('Chạy hàng đợi xuất bản Web Live');
+  assertAdmin('Chạy hàng đợi xuất bản Web Live', c.get('user'), true);
   const body = (await c.req.json().catch(() => ({}))) as { batchId?: string };
   const run = await processBatch(body.batchId);
   return c.json({ ok: true, run });
